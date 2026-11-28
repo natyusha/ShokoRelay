@@ -41,7 +41,7 @@
     const label = `VFS [${seriesId}]`;
     const taskName = window._sr.tasks.vfsBuild;
 
-    showToast(`${label}: Refreshing...`, "info", TOAST_MS);
+    showToast(`${label}: Refreshing...`, "info", TOAST_MS, label);
     const response = await fetchJson(`${base}/vfs?run=true&clean=false&filter=${seriesId}`);
 
     // Immediately clear the task result on the server. This prevents syncActiveTasks in script.js from showing a redundant fallback toast for this operation.
@@ -492,7 +492,7 @@
           const physicalPath = getSeriesPhysicalDir(firstFile.source);
 
           const label = `Theme MP3 [${series.id}]`;
-          showToast(`${label}: Generating...`, "info", TOAST_MS);
+          showToast(`${label}: Generating...`, "info", TOAST_MS, label);
 
           const response = await fetchJson(`${base}/animethemes/mp3?path=${encodeURIComponent(physicalPath)}`);
           const themeData = getData(response);

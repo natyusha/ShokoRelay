@@ -337,13 +337,16 @@
    * @param {string} message - HTML message content.
    * @param {"info"|"success"|"warning"|"error"} [type="info"] - Toast severity.
    * @param {number} [timeout=5000] - Auto-dismiss delay in ms.
+   * @param {string|null} [key=null] - Optional deduplication key; any existing toast with the same key is dismissed first.
    * @returns {HTMLElement|null} The toast element.
    */
-  function showToast(message, type = "info", timeout = 5000) {
+  function showToast(message, type = "info", timeout = 5000, key = null) {
     const container = element("toast-container");
     if (!container) return null;
+    if (key) container.querySelectorAll(".toast").forEach((existing) => existing.dataset.toastKey === key && (existing._dismiss ? existing._dismiss(true) : existing.click()));
     const toast = document.createElement("div");
     toast.className = `toast ${type || "info"}`;
+    if (key) toast.dataset.toastKey = key;
     toast.tabIndex = 0;
     toast.innerHTML = `<span class="toast-message">${message}</span>`;
     if (timeout > 0) {
@@ -354,15 +357,25 @@
     }
     container.appendChild(toast);
     requestAnimationFrame(() => toast.classList.add("visible"));
-    const dismiss = () => {
+    let timer = null;
+    /**
+     * Dismisses the toast notification, optionally removing it immediately without fading.
+     * @param {boolean} [immediate=false] - Whether to remove the DOM node immediately.
+     * @returns {void}
+     */
+    const dismiss = (immediate = false) => {
+      clearTimeout(timer);
+      delete toast.dataset.toastKey;
+      if (immediate) {
+        toast.remove();
+        return;
+      }
       toast.classList.remove("visible");
       setTimeout(() => toast.remove(), 300);
     };
-    let timer = timeout > 0 ? setTimeout(dismiss, timeout) : null;
-    toast.onclick = () => {
-      clearTimeout(timer);
-      dismiss();
-    };
+    timer = timeout > 0 ? setTimeout(dismiss, timeout) : null;
+    toast._dismiss = dismiss;
+    toast.onclick = () => dismiss();
     return toast;
   }
 
@@ -374,20 +387,29 @@
    * @returns {void}
    */
   function toastOperation(response, label, options = {}) {
-    const { summary, hideOnSucceed, type } = options;
+    const { summary, hideOnSucceed, type, key } = options;
     const { text, errorCount } = summarizeResult(response);
     const reportUrl = response.data?.reportUrl || response.data?.ReportUrl;
     const reportLink = reportUrl ? `[<a href="${esc(reportUrl)}" target="_blank" rel="noopener noreferrer" class="report-link">view report</a>]` : "";
     const status = (response.data?.status || response.data?.Status || "").toLowerCase();
+    const toastKey =
+      key ||
+      (reportUrl
+        ? reportUrl
+            .split("?")[0]
+            .split("/")
+            .pop()
+            .replace(/\.report$/i, "")
+        : label);
 
     if (response.isOk) {
       const display = summary || response.data?.message || response.data?.Message || (status !== "ok" ? status : null) || text || "Complete";
       const toastType = type || (status === "queued" ? "info" : status === "cancelled" ? "warning" : errorCount > 0 ? "error" : "success");
       const persistence = status === "queued" ? TOAST_MS : errorCount > 0 ? 0 : (hideOnSucceed ?? (reportUrl ? 0 : TOAST_MS));
-      showToast(`${esc(label)}: ${esc(display)} ${reportLink}`, toastType, persistence);
+      showToast(`${esc(label)}: ${esc(display)} ${reportLink}`, toastType, persistence, toastKey);
     } else {
       const display = summary || response.data?.message || response.data?.Message || text || (typeof response.data === "string" ? response.data : JSON.stringify(response.data));
-      showToast(`${esc(label)} Failed: ${esc(display)} ${reportLink}`, "error", 0);
+      showToast(`${esc(label)} Failed: ${esc(display)} ${reportLink}`, "error", 0, toastKey);
     }
   }
 

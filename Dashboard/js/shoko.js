@@ -117,7 +117,7 @@
         close();
         window._sr.runAction(triggerButton, async () => {
           const response = await fetchJson(`${base}/sync-watched?${queryParams}`);
-          toastOperation(response, "Sync");
+          toastOperation(response, "Sync", { key: window._sr.tasks.shokoSyncWatched });
           return response.data?.status;
         });
       };

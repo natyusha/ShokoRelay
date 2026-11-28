@@ -58,21 +58,23 @@
   Object.assign(window._sr.actions, {
     /**
      * Action for generating series Theme.mp3 files and triggering playback.
+     * @param {HTMLElement} [button] - The button element that triggered the action.
      * @returns {Promise<string|void>} Returns "queued" when enqueued as a batch job; otherwise undefined.
      */
-    atMp3Build: async () => {
+    atMp3Build: async (button) => {
       const queryParams = window._sr.getAtParams();
       const isBatch = queryParams.get("batch") === "true";
       const label = "AnimeThemes MP3";
+      const toastKey = button?.id || label;
 
       if (isBatch) queryParams.set("queue", "true");
-      else showToast(`${label}: Generating...`, "info", TOAST_MS);
+      else showToast(`${label}: Generating...`, "info", TOAST_MS, toastKey);
 
       const response = await fetchJson(`${base}/animethemes/mp3?${queryParams}`);
       const responseData = getData(response);
       const responseStatus = (response.data?.status || response.data?.Status || "").toLowerCase();
       if (responseStatus === "queued") {
-        toastOperation(response, label);
+        toastOperation(response, label, { key: toastKey });
         return "queued";
       }
 
@@ -102,6 +104,7 @@
           summary: summary || status || "Complete",
           hideOnSucceed: isBatch ? 0 : TOAST_MS,
           type: isNoTheme ? "warning" : undefined,
+          key: toastKey,
         });
 
         // Trigger playback side effect if a theme exists locally (or play first downloaded theme from a batch)
@@ -112,7 +115,7 @@
           window._sr.playBatchMp3Result(responseData);
         }
       } else {
-        toastOperation(response, label, { summary, hideOnSucceed: 0 });
+        toastOperation(response, label, { summary, hideOnSucceed: 0, key: toastKey });
       }
     },
   });
@@ -156,7 +159,7 @@
       window._sr.runAction(triggerButton, async () => {
         queryParams.set("queue", "true");
         const response = await fetchJson(`${base}/animethemes/webm/download?${queryParams}`, { method: "POST" });
-        toastOperation(response, "WebM Download");
+        toastOperation(response, "WebM Download", { key: triggerButton.id });
         return response.data?.status;
       });
     };

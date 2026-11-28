@@ -69,7 +69,7 @@
           const isOk = status === "ok" || status === "cancelled";
           const filterInput = button?.dataset.relayPersistIfEmpty ? document.querySelector(button.dataset.relayPersistIfEmpty) : null;
 
-          toastOperation({ isOk, data: result }, taskName.replace(/-/g, " "), { hideOnSucceed: filterInput?.value?.trim() ? TOAST_MS : 0 });
+          toastOperation({ isOk, data: result }, taskName.replace(/-/g, " "), { hideOnSucceed: filterInput?.value?.trim() ? TOAST_MS : 0, key: taskName });
           await fetchJson(base + `/tasks/clear/${taskName}`, { method: "POST" }, false);
           hasNewReports = true;
           if (taskName === window._sr.tasks.plexAuthRefresh) window._sr.refreshPlexState?.();
@@ -210,7 +210,7 @@
           if (input && !input.value.trim()) hideOnSucceed = 0;
         }
         const response = await fetchJson(url, { method });
-        toastOperation(response, label, { hideOnSucceed });
+        toastOperation(response, label, { hideOnSucceed, key: MANAGED_TASK_IDS.includes(button.id) ? button.id : label });
         if (button.id === window._sr.tasks.plexAuthRefresh && response.isOk && response.data?.status !== "queued") window._sr.refreshPlexState?.();
         return response.data?.status;
       } else if (actionKey) {
