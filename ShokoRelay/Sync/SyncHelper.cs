@@ -779,6 +779,16 @@ public static class SyncHelper
 
     #region Utils
 
+    /// <summary>Determines whether a Shoko episode user-data record is actively watched.</summary>
+    /// <remarks>
+    ///   - Counterintuitively, Shoko's <see cref="IEpisodeUserData.IsWatched"/> can still return <c>true</c> when <c>WatchCount &gt; 0</c>
+    ///   - Even after a user marks the episode unwatched (clearing <c>Watched</c> in API v3 / <see cref="IEpisodeUserData.LastPlayedAt"/> to <c>null</c>)
+    ///   - Requiring a non-null <see cref="IEpisodeUserData.LastPlayedAt"/> matches Shoko WebUI's watched state and prevents false-positive syncs back to Plex
+    /// </remarks>
+    /// <param name="userData">The episode user-data record to inspect.</param>
+    /// <returns><c>true</c> if the episode is actively watched; otherwise, <c>false</c>.</returns>
+    public static bool IsWatched(IEpisodeUserData? userData) => userData is { IsWatched: true, LastPlayedAt: not null };
+
     /// <summary>Converts unix seconds to DateTime.</summary>
     /// <param name="unixSeconds">The unix timestamp in seconds.</param>
     /// <returns>A UTC DateTime or null if the input is invalid.</returns>

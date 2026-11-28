@@ -6,6 +6,7 @@ using Shoko.Abstractions.User.Enums;
 using Shoko.Abstractions.User.Services;
 using Shoko.Abstractions.User.Update;
 using ShokoRelay.Jobs;
+using ShokoRelay.Sync;
 
 namespace ShokoRelay.Controllers;
 
@@ -450,7 +451,7 @@ public class PlexController(
 
         if (isProgress)
         {
-            if (userDataService.GetEpisodeUserData(shokoEpisode, user)?.IsWatched == true)
+            if (SyncHelper.IsWatched(userDataService.GetEpisodeUserData(shokoEpisode, user)))
                 return Ok(new { status = "ignored", reason = "already_watched" });
 
             if (webhookEvent.Metadata.ViewOffset.HasValue && webhookEvent.Metadata.ViewOffset.Value > 0)

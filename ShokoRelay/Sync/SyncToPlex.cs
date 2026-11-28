@@ -66,11 +66,13 @@ public class SyncToPlex(
             if (shokoWatchedByUser.TryGetValue(shokoUser.LocalID, out var cached))
                 return cached;
 
-            var query = userDataService.GetEpisodeUserDataForUser(shokoUser).Where(entry => entry.IsWatched || (actualVotes && entry.HasUserRating));
+            var query = userDataService.GetEpisodeUserDataForUser(shokoUser).Where(entry => SyncHelper.IsWatched(entry) || (actualVotes && entry.HasUserRating));
             if (sinceHours > 0)
             {
                 var cutoff = DateTime.UtcNow.AddHours(-sinceHours.Value);
-                query = query.Where(entry => actualVotes ? entry.LastUpdatedAt >= cutoff || entry.LastPlayedAt >= cutoff : entry.LastPlayedAt >= cutoff || (entry.IsWatched && entry.LastUpdatedAt >= cutoff));
+                query = query.Where(entry =>
+                    actualVotes ? entry.LastUpdatedAt >= cutoff || entry.LastPlayedAt >= cutoff : entry.LastPlayedAt >= cutoff || (SyncHelper.IsWatched(entry) && entry.LastUpdatedAt >= cutoff)
+                );
             }
 
             return shokoWatchedByUser[shokoUser.LocalID] = [
@@ -149,7 +151,7 @@ public class SyncToPlex(
                 foreach (var (userData, _) in userWatched)
                 {
                     activeSourceEpisodes.Add((userName, userData.EpisodeID));
-                    if (userData.IsWatched)
+                    if (SyncHelper.IsWatched(userData))
                         watchedInShokoIds.Add(userData.EpisodeID);
                 }
 
@@ -191,7 +193,7 @@ public class SyncToPlex(
                                 break;
 
                             bool isWatchedInPlex = plexItem.ViewCount > 0;
-                            bool shouldScrobble = userData.IsWatched && !isWatchedInPlex;
+                            bool shouldScrobble = SyncHelper.IsWatched(userData) && !isWatchedInPlex;
                             bool scrobbled = false;
 
                             if (shouldScrobble)
@@ -333,7 +335,7 @@ public class SyncToPlex(
                                                     null,
                                                     userData.LastPlayedAt,
                                                     true,
-                                                    userData.IsWatched,
+                                                    SyncHelper.IsWatched(userData),
                                                     reason: "rating_updated",
                                                     plexUserRating: userData.UserRating
                                                 )

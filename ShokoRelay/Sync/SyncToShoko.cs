@@ -237,7 +237,7 @@ public class SyncToShoko(
                         }
 
                         var episodeUserData = GetCachedUserData(episode, targetShokoUser);
-                        bool alreadyWatched = episodeUserData?.IsWatched == true;
+                        bool alreadyWatched = SyncHelper.IsWatched(episodeUserData);
                         bool alreadyProcessedWatch = appliedWatchedIds.Contains((targetShokoUser.LocalID, episode.LocalID));
 
                         bool isWatchedInPlex = item.ViewCount > 0;
