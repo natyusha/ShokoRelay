@@ -372,6 +372,14 @@ public class ImageSyncService(PlexClient plexClient, IMetadataService metadataSe
 
                 await Parallel.ForEachAsync(items, DefaultParallelOptions(cancellationToken), ProcessThumbnailItem).ConfigureAwait(false);
             }
+            catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+            {
+                string errorDetail = PlexClient.FormatNetworkError(exception);
+                sectionScanFailed = true;
+                addStats(true, false, false, true);
+                errorsBag.Add($"Failed to scan Plex section {target.SectionId}: {errorDetail}");
+                logger.LogWarning("ImageSyncService: Failed to scan library section {SectionId} -> {Error}", target.SectionId, errorDetail);
+            }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 sectionScanFailed = true;
@@ -727,6 +735,13 @@ public class ImageSyncService(PlexClient plexClient, IMetadataService metadataSe
         {
             errorsBag.Add($"[Plex Thumbnail Timeout] {episodeLogName} (Timed out after 15s)");
             logger.LogWarning("ImageSyncService: Timed out fetching Plex thumbnail for {LogName}", episodeLogName);
+            return (true, false, false, true);
+        }
+        catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+        {
+            string errorDetail = PlexClient.FormatNetworkError(exception);
+            errorsBag.Add($"[Plex Thumbnail Error] {episodeLogName}: {errorDetail}");
+            logger.LogWarning("ImageSyncService: Failed to fetch Plex thumbnail for {LogName} -> {Error}", episodeLogName, errorDetail);
             return (true, false, false, true);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)

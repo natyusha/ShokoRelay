@@ -368,7 +368,14 @@ public static class SyncHelper
         string? adminUsername = configProvider.GetAdminUsername();
         if (string.IsNullOrWhiteSpace(adminUsername) && configProvider.GetAdvancedUserMappingEntries().Count > 0)
         {
-            await configProvider.RefreshAdminUsername(plexAuth, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await configProvider.RefreshAdminUsername(plexAuth, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+            {
+                // Continue with cached/default admin identity if Plex.tv is temporarily unreachable
+            }
             adminUsername = configProvider.GetAdminUsername();
         }
         return adminUsername;
@@ -569,9 +576,12 @@ public static class SyncHelper
                 logger?.LogInformation("WatchedSyncService: SwitchHomeUser returned no token for Home user '{User}' (id={Id}); checking Shared Servers...", userName, matchedHome.Id);
             }
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            logger?.LogWarning(exception, "WatchedSyncService: failed Home lookup for Plex user '{User}'", userName);
+            if (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+                logger?.LogWarning("WatchedSyncService: Home lookup failed for Plex user '{User}' -> {Message}", userName, PlexClient.FormatNetworkError(exception));
+            else
+                logger?.LogWarning(exception, "WatchedSyncService: failed Home lookup for Plex user '{User}'", userName);
         }
 
         // Fallback for regular non-Home Plex friends (or Home users whose switch failed) via Shared Servers API
@@ -642,9 +652,12 @@ public static class SyncHelper
                     return tokenCache.ResolvedTokens[cacheKey] = (sharedMatch.AccessToken, true);
                 }
             }
-            catch (Exception exception)
+            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                logger?.LogWarning(exception, "WatchedSyncService: failed Shared Server lookup for Plex user '{User}'", userName);
+                if (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+                    logger?.LogWarning("WatchedSyncService: Shared Server lookup failed for Plex user '{User}' -> {Message}", userName, PlexClient.FormatNetworkError(exception));
+                else
+                    logger?.LogWarning(exception, "WatchedSyncService: failed Shared Server lookup for Plex user '{User}'", userName);
             }
         }
 
@@ -690,26 +703,37 @@ public static class SyncHelper
         long? minLast = sinceHours > 0 ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() - (sinceHours.Value * 3600) : null;
 
         if (includeAdmin)
-        {
-            List<PlexMetadataItem> adminItems =
-                target.LibraryType == PlexLibraryType.Movie
-                    ? await plexClient.GetSectionMoviesAsync(target, null, cancellationToken, onlyUnwatched, hasProgress, null, minLast).ConfigureAwait(false) ?? []
-                    : await plexClient.GetSectionEpisodesAsync(target, null, cancellationToken, onlyUnwatched, hasProgress, null, minLast).ConfigureAwait(false) ?? [];
+            try
+            {
+                List<PlexMetadataItem> adminItems =
+                    target.LibraryType == PlexLibraryType.Movie
+                        ? await plexClient.GetSectionMoviesAsync(target, null, cancellationToken, onlyUnwatched, hasProgress, null, minLast).ConfigureAwait(false) ?? []
+                        : await plexClient.GetSectionEpisodesAsync(target, null, cancellationToken, onlyUnwatched, hasProgress, null, minLast).ConfigureAwait(false) ?? [];
 
-            logger?.LogInformation(
-                "WatchedSyncService: fetched {Count} {TypeLabel} for user admin in library '{Library}' on {Server} (since={Since})",
-                adminItems.Count,
-                typeLabel,
-                target.Title,
-                target.ServerName,
-                minLast?.ToString() ?? "NULL"
-            );
+                logger?.LogInformation(
+                    "WatchedSyncService: fetched {Count} {TypeLabel} for user admin in library '{Library}' on {Server} (since={Since})",
+                    adminItems.Count,
+                    typeLabel,
+                    target.Title,
+                    target.ServerName,
+                    minLast?.ToString() ?? "NULL"
+                );
 
-            userBuckets.Add(new PlexUserBucket("admin", adminShokoUser, adminItems, null, false));
-        }
+                userBuckets.Add(new PlexUserBucket("admin", adminShokoUser, adminItems, null, false));
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                string errorDetail = PlexClient.FormatNetworkError(exception);
+                string message = $"Failed to fetch {typeLabel} for Plex user 'admin' in '{target.Title}' on '{target.ServerName}'";
+                logger?.LogWarning("WatchedSyncService: {Message} -> {Error}", message, errorDetail);
+                result = RecordError(result, result.PerUser, "admin", $"{message} -> {errorDetail}");
+
+                // Abort remaining user lookups against this target if the Plex server itself is unreachable or timed out
+                if (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+                    return (userBuckets, result);
+            }
 
         foreach (var (name, pin, shokoUser) in extraUsers)
-        {
             try
             {
                 var (effectiveToken, isSharedFriend) = await ResolvePlexUserTokenAsync(plexAuth, configProvider, target, name, pin, tokenCache, logger, cancellationToken).ConfigureAwait(false);
@@ -737,13 +761,16 @@ public static class SyncHelper
                 );
                 userBuckets.Add(new PlexUserBucket(name, shokoUser, list, effectiveToken, isSharedFriend));
             }
-            catch (Exception exception)
+            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
-                string message = $"Failed to fetch {typeLabel} for Plex user '{name}' from {target.ServerUrl}:{target.SectionId}";
-                logger?.LogWarning(exception, "WatchedSyncService: {Message}", message);
-                result = RecordError(result, result.PerUser, name, $"{message} -> {exception.Message}");
+                string errorDetail = PlexClient.FormatNetworkError(exception);
+                string message = $"Failed to fetch {typeLabel} for Plex user '{name}' in '{target.Title}' on '{target.ServerName}'";
+                logger?.LogWarning("WatchedSyncService: {Message} -> {Error}", message, errorDetail);
+                result = RecordError(result, result.PerUser, name, $"{message} -> {errorDetail}");
+
+                if (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+                    break;
             }
-        }
 
         return (userBuckets, result);
     }

@@ -47,7 +47,7 @@
     // Immediately clear the task result on the server. This prevents syncActiveTasks in script.js from showing a redundant fallback toast for this operation.
     if (taskName) await fetchJson(`${base}/tasks/clear/${taskName}`, { method: "POST" }, false);
 
-    toastOperation(response, label, { hideOnSucceed: TOAST_MS });
+    toastOperation(response, label, { hideOnSucceed: TOAST_MS, key: label });
 
     if (response.isOk) await loadVfsTree(false); // Reload the tree data in-place without showing the full loading spinner
   }
@@ -505,9 +505,10 @@
               summary: themeMessage || "Skipped",
               hideOnSucceed: TOAST_MS,
               type: isNoTheme ? "warning" : "info",
+              key: label,
             });
           } else {
-            toastOperation(response, label, { hideOnSucceed: TOAST_MS });
+            toastOperation(response, label, { hideOnSucceed: TOAST_MS, key: label });
             if (response.isOk && themeStatus === "ok") refreshSeries(series.id);
           }
         };

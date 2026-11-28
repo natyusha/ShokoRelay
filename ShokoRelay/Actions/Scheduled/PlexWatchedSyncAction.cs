@@ -47,7 +47,6 @@ public class PlexWatchedSyncAction(SyncToShoko watchedSyncService, PlexClient pl
                 SyncHelper.SyncLock,
                 async () =>
                 {
-                    progress.Report(10);
                     var result = await watchedSyncService.SyncWatchedAsync(false, lookback, cancellationToken: token, progress: progress).ConfigureAwait(false);
                     progress.Report(100);
 

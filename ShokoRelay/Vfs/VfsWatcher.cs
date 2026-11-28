@@ -520,7 +520,7 @@ public class VfsWatcher(
 
                 await action(cts.Token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
             catch (Exception exception)
             {
                 var title = metadataService.GetShokoSeriesByID(seriesId)?.GetDisplayTitle() ?? "Series";
@@ -715,10 +715,11 @@ public class VfsWatcher(
                 }
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception exception)
         {
-            logger.LogError(exception, "VFS: Metadata fixup failed for series -> {Title} [{LocalId}]", metadataService.GetShokoSeriesByID(seriesId)?.GetDisplayTitle() ?? seriesId.ToString(), seriesId);
+            var title = metadataService.GetShokoSeriesByID(seriesId)?.GetDisplayTitle() ?? seriesId.ToString();
+            logger.LogError(exception, "VFS: Metadata fixup failed for series -> {Title} [{LocalId}]", title, seriesId);
         }
     }
 

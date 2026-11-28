@@ -374,6 +374,8 @@ public static partial class ReportHelper
             ["Progress Updated"] = result.ProgressUpdated,
             ["Skipped"] = result.Skipped,
         };
+        if (result.Errors > 0)
+            stats["Errors"] = result.Errors;
 
         var items = new List<string>();
         foreach (var userGroup in result.PerUserChanges.OrderBy(userEntry => userEntry.Key))
@@ -402,6 +404,13 @@ public static partial class ReportHelper
                         })
                 );
             }
+        }
+
+        if (result.ErrorsList.Count > 0)
+        {
+            items.Add("");
+            items.Add("Errors:");
+            items.AddRange(result.ErrorsList.Select(error => $"  ERROR: {error}"));
         }
 
         BuildReport(builder, "Sync Watched Report", stats, "Change Details:", items);

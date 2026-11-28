@@ -92,9 +92,9 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
             var createdMeta = createdContainer?.Metadata?.FirstOrDefault(collection => string.Equals(collection.Title, collectionName, StringComparison.OrdinalIgnoreCase));
             return int.TryParse(createdMeta?.RatingKey, out int createdId) ? createdId : null;
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+        catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
         {
-            logger.LogWarning("PlexCollections: Network error during collection creation for {Title}: {Message}", collectionName, exception.Message);
+            logger.LogWarning("PlexCollections: Network error during collection creation for {Title} -> {Message}", collectionName, PlexClient.FormatNetworkError(exception));
             return null;
         }
     }
@@ -143,7 +143,11 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
                 body?.Length > 1024 ? body[..1024] + "..." : body
             );
         }
-        catch (Exception exception)
+        catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+        {
+            logger.LogWarning("PlexCollections: {Action} failed on {ServerUrl}:{SectionId} -> {Message}", action, target.ServerUrl, target.SectionId, PlexClient.FormatNetworkError(exception));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
         {
             logger.LogWarning(exception, "PlexCollections: {Action} failed for {ServerUrl}:{SectionId}", action, target.ServerUrl, target.SectionId);
         }
@@ -167,17 +171,23 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
             return false;
 
         if (!skipCheck)
-        {
-            using var checkRequest = plexClient.CreateRequest(HttpMethod.Get, $"/library/metadata/{ratingKey}?X-Plex-Container-Size=1", target.ServerUrl);
-            using var checkResponse = await httpClient.SendAsync(checkRequest, cancellationToken).ConfigureAwait(false);
-            if (
-                checkResponse.IsSuccessStatusCode
-                && (await PlexApi.ReadContainerAsync(checkResponse, cancellationToken).ConfigureAwait(false))
-                    ?.Metadata?.FirstOrDefault()
-                    ?.Collection?.Any(tagEntry => string.Equals(tagEntry.Tag, collectionName, StringComparison.OrdinalIgnoreCase)) == true
-            )
-                return true;
-        }
+            try
+            {
+                using var checkRequest = plexClient.CreateRequest(HttpMethod.Get, $"/library/metadata/{ratingKey}?X-Plex-Container-Size=1", target.ServerUrl);
+                using var checkResponse = await httpClient.SendAsync(checkRequest, cancellationToken).ConfigureAwait(false);
+                if (
+                    checkResponse.IsSuccessStatusCode
+                    && (await PlexApi.ReadContainerAsync(checkResponse, cancellationToken).ConfigureAwait(false))
+                        ?.Metadata?.FirstOrDefault()
+                        ?.Collection?.Any(tagEntry => string.Equals(tagEntry.Tag, collectionName, StringComparison.OrdinalIgnoreCase)) == true
+                )
+                    return true;
+            }
+            catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+            {
+                logger.LogWarning("PlexCollections: Pre-check failed for RatingKey {RatingKey} -> {Message}", ratingKey, PlexClient.FormatNetworkError(exception));
+                return false;
+            }
 
         return await ExecuteActionAsync(
                 HttpMethod.Put,
@@ -222,7 +232,18 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
         foreach (var target in plexClient.GetConfiguredTargets())
         {
             bool isMovie = target.LibraryType == PlexLibraryType.Movie;
-            foreach (var collectionItem in await plexClient.GetSectionCollectionsAsync(target, cancellationToken).ConfigureAwait(false))
+            List<PlexMetadataItem> collections;
+            try
+            {
+                collections = await plexClient.GetSectionCollectionsAsync(target, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+            {
+                logger.LogWarning("PlexCollections: Skipping empty collection cleanup in section {SectionId} -> {Message}", target.SectionId, PlexClient.FormatNetworkError(exception));
+                continue;
+            }
+
+            foreach (var collectionItem in collections)
             {
                 // Exclude smart collections from automatic empty collection deletion
                 if (PlexHelper.IsPlexTrue(collectionItem.Smart))
@@ -296,7 +317,11 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
                 body?.Length > 1024 ? body[..1024] + "..." : body
             );
         }
-        catch (Exception exception)
+        catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+        {
+            logger.LogWarning("PlexCollections: {Action} failed on {ServerUrl}:{SectionId} -> {Message}", actionName, target.ServerUrl, target.SectionId, PlexClient.FormatNetworkError(exception));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
         {
             logger.LogWarning(exception, "PlexCollections: {Action} failed for {ServerUrl}:{SectionId}", actionName, target.ServerUrl, target.SectionId);
         }

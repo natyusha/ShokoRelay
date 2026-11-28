@@ -268,7 +268,7 @@
       const meta = [album, slug].filter(Boolean).map(esc).join(" \u2014 ");
       if (meta) html += `<small class="np-line">${meta}</small>`;
       dismissNowPlaying();
-      nowPlayingToast = showToast(html, "info", 0);
+      nowPlayingToast = showToast(html, "info", 0, "now-playing");
     } catch {}
   }
 

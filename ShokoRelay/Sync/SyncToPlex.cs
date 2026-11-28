@@ -126,8 +126,12 @@ public class SyncToPlex(
             var bucketStages = targetStages.InStages([.. Enumerable.Repeat(1m, Math.Max(1, userBuckets.Count))]);
             bucketStages.Report(0);
 
+            bool targetUnreachable = false;
             foreach (var bucket in userBuckets)
             {
+                if (targetUnreachable)
+                    break;
+
                 string userName = bucket.Name;
                 var items = bucket.Items;
                 string? userToken = bucket.Token;
@@ -171,6 +175,9 @@ public class SyncToPlex(
 
                 foreach (var (userData, episode) in userWatched)
                 {
+                    if (targetUnreachable)
+                        break;
+
                     try
                     {
                         if (!plexMap.TryGetValue(episode.LocalID, out var plexItems))
@@ -180,6 +187,9 @@ public class SyncToPlex(
 
                         foreach (var plexItem in plexItems.DistinctBy(item => item.RatingKey))
                         {
+                            if (targetUnreachable)
+                                break;
+
                             bool isWatchedInPlex = plexItem.ViewCount > 0;
                             bool shouldScrobble = userData.IsWatched && !isWatchedInPlex;
                             bool scrobbled = false;
@@ -187,15 +197,24 @@ public class SyncToPlex(
                             if (shouldScrobble)
                             {
                                 if (!dryRun)
-                                {
-                                    using var request = plexClient.CreateRequest(HttpMethod.Put, $"/:/scrobble?identifier=com.plexapp.plugins.library&key={plexItem.RatingKey}", target.ServerUrl, userToken);
-                                    using var response = await plexClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-                                    if (!response.IsSuccessStatusCode)
+                                    try
                                     {
-                                        result = SyncHelper.RecordError(result, result.PerUser, userName, $"Failed to scrobble RatingKey {plexItem.RatingKey} on {target.ServerName}");
-                                        continue;
+                                        using var request = plexClient.CreateRequest(HttpMethod.Put, $"/:/scrobble?identifier=com.plexapp.plugins.library&key={plexItem.RatingKey}", target.ServerUrl, userToken);
+                                        using var response = await plexClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+                                        if (!response.IsSuccessStatusCode)
+                                        {
+                                            result = SyncHelper.RecordError(result, result.PerUser, userName, $"Failed to scrobble RatingKey {plexItem.RatingKey} on {target.ServerName}");
+                                            continue;
+                                        }
                                     }
-                                }
+                                    catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+                                    {
+                                        string errorDetail = PlexClient.FormatNetworkError(exception);
+                                        logger.LogWarning("WatchedSyncService: Failed to scrobble RatingKey {RatingKey} on {Server} -> {Error}", plexItem.RatingKey, target.ServerName, errorDetail);
+                                        result = SyncHelper.RecordError(result, result.PerUser, userName, $"Failed to scrobble RatingKey {plexItem.RatingKey} on {target.ServerName} -> {errorDetail}");
+                                        targetUnreachable = true;
+                                        break;
+                                    }
                                 scrobbled = true;
                             }
 
@@ -252,23 +271,32 @@ public class SyncToPlex(
                                 {
                                     bool rateFailed = false;
                                     if (!dryRun)
-                                    {
-                                        using var rateRequest = plexClient.CreateRequest(
-                                            HttpMethod.Put,
-                                            $"/:/rate?identifier=com.plexapp.plugins.library&key={plexItem.RatingKey}&rating={userData.UserRating.Value.ToString(CultureInfo.InvariantCulture)}",
-                                            target.ServerUrl,
-                                            userToken
-                                        );
-                                        using var rateResponse = await plexClient.SendAsync(rateRequest, cancellationToken).ConfigureAwait(false);
-                                        if (!rateResponse.IsSuccessStatusCode)
+                                        try
+                                        {
+                                            using var rateRequest = plexClient.CreateRequest(
+                                                HttpMethod.Put,
+                                                $"/:/rate?identifier=com.plexapp.plugins.library&key={plexItem.RatingKey}&rating={userData.UserRating.Value.ToString(CultureInfo.InvariantCulture)}",
+                                                target.ServerUrl,
+                                                userToken
+                                            );
+                                            using var rateResponse = await plexClient.SendAsync(rateRequest, cancellationToken).ConfigureAwait(false);
+                                            if (!rateResponse.IsSuccessStatusCode)
+                                            {
+                                                rateFailed = true;
+                                                if (bucket.IsSharedFriend && rateResponse.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                                                    logger.LogDebug("WatchedSyncService: Plex shared server token for '{User}' cannot apply personal ratings (HTTP {Status})", userName, rateResponse.StatusCode);
+                                                else
+                                                    result = SyncHelper.RecordError(result, result.PerUser, userName, $"Failed to rate RatingKey {plexItem.RatingKey} on {target.ServerName}");
+                                            }
+                                        }
+                                        catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
                                         {
                                             rateFailed = true;
-                                            if (bucket.IsSharedFriend && rateResponse.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                                                logger.LogDebug("WatchedSyncService: Plex shared server token for '{User}' cannot apply personal ratings (HTTP {Status})", userName, rateResponse.StatusCode);
-                                            else
-                                                result = SyncHelper.RecordError(result, result.PerUser, userName, $"Failed to rate RatingKey {plexItem.RatingKey} on {target.ServerName}");
+                                            targetUnreachable = true;
+                                            string errorDetail = PlexClient.FormatNetworkError(exception);
+                                            logger.LogWarning("WatchedSyncService: Failed to rate RatingKey {RatingKey} on {Server} -> {Error}", plexItem.RatingKey, target.ServerName, errorDetail);
+                                            result = SyncHelper.RecordError(result, result.PerUser, userName, $"Failed to rate RatingKey {plexItem.RatingKey} on {target.ServerName} -> {errorDetail}");
                                         }
-                                    }
 
                                     if (!rateFailed)
                                     {
@@ -325,9 +353,12 @@ public class SyncToPlex(
                     }
                 }
 
-                if (actualProgress)
+                if (actualProgress && !targetUnreachable)
                     foreach (var (episodeId, plexItems) in plexMap)
                     {
+                        if (targetUnreachable)
+                            break;
+
                         try
                         {
                             if (watchedInShokoIds.Contains(episodeId))
@@ -355,6 +386,9 @@ public class SyncToPlex(
 
                             foreach (var plexItem in unwatchedItems)
                             {
+                                if (targetUnreachable)
+                                    break;
+
                                 long durationMs = plexItem.Duration ?? (long)episode.Runtime.TotalMilliseconds;
                                 if (durationMs <= 0 || shokoProgressMs >= durationMs || Math.Abs(shokoProgressMs - (plexItem.ViewOffset ?? 0)) < 5000)
                                 {
@@ -364,20 +398,38 @@ public class SyncToPlex(
                                 }
 
                                 if (!dryRun)
-                                {
-                                    string timelinePath =
-                                        $"/:/timeline?ratingKey={plexItem.RatingKey}&key={Uri.EscapeDataString($"/library/metadata/{plexItem.RatingKey}")}&state=stopped&time={shokoProgressMs}&duration={durationMs}";
-                                    using var timelineRequest = plexClient.CreateRequest(HttpMethod.Post, timelinePath, target.ServerUrl, userToken);
-                                    using var timelineResponse = await plexClient.SendAsync(timelineRequest, cancellationToken).ConfigureAwait(false);
-                                    if (!timelineResponse.IsSuccessStatusCode)
+                                    try
                                     {
-                                        if (bucket.IsSharedFriend && timelineResponse.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-                                            logger.LogDebug("WatchedSyncService: Plex shared server token for '{User}' cannot update playback progress (HTTP {Status})", userName, timelineResponse.StatusCode);
-                                        else
-                                            result = SyncHelper.RecordError(result, result.PerUser, userName, $"Failed to update progress for RatingKey {plexItem.RatingKey} on {target.ServerName}");
-                                        continue;
+                                        string timelinePath =
+                                            $"/:/timeline?ratingKey={plexItem.RatingKey}&key={Uri.EscapeDataString($"/library/metadata/{plexItem.RatingKey}")}&state=stopped&time={shokoProgressMs}&duration={durationMs}";
+                                        using var timelineRequest = plexClient.CreateRequest(HttpMethod.Post, timelinePath, target.ServerUrl, userToken);
+                                        using var timelineResponse = await plexClient.SendAsync(timelineRequest, cancellationToken).ConfigureAwait(false);
+                                        if (!timelineResponse.IsSuccessStatusCode)
+                                        {
+                                            if (bucket.IsSharedFriend && timelineResponse.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                                                logger.LogDebug(
+                                                    "WatchedSyncService: Plex shared server token for '{User}' cannot update playback progress (HTTP {Status})",
+                                                    userName,
+                                                    timelineResponse.StatusCode
+                                                );
+                                            else
+                                                result = SyncHelper.RecordError(result, result.PerUser, userName, $"Failed to update progress for RatingKey {plexItem.RatingKey} on {target.ServerName}");
+                                            continue;
+                                        }
                                     }
-                                }
+                                    catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+                                    {
+                                        string errorDetail = PlexClient.FormatNetworkError(exception);
+                                        logger.LogWarning("WatchedSyncService: Failed to update progress for RatingKey {RatingKey} on {Server} -> {Error}", plexItem.RatingKey, target.ServerName, errorDetail);
+                                        result = SyncHelper.RecordError(
+                                            result,
+                                            result.PerUser,
+                                            userName,
+                                            $"Failed to update progress for RatingKey {plexItem.RatingKey} on {target.ServerName} -> {errorDetail}"
+                                        );
+                                        targetUnreachable = true;
+                                        break;
+                                    }
 
                                 if (!string.IsNullOrEmpty(plexItem.RatingKey))
                                     candidateSkippedKeys.Remove(plexItem.RatingKey);

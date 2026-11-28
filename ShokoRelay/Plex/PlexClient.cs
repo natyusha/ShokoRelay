@@ -148,9 +148,9 @@ public class PlexClient(HttpClient httpClient, ConfigProvider configProvider, IL
                 else
                     logger.LogWarning("PlexClient: refresh failed ({StatusCode}) for folder -> '{Path}' in section {SectionId}", response.StatusCode, guessedPath, target.SectionId);
             }
-            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+            catch (Exception exception) when (IsNetworkOrTimeoutError(exception, cancellationToken))
             {
-                logger.LogWarning("PlexClient: Network timeout triggering refresh for '{Path}' in section {SectionId}", guessedPath, target.SectionId);
+                logger.LogWarning("PlexClient: Refresh failed for '{Path}' in section {SectionId} -> {Message}", guessedPath, target.SectionId, FormatNetworkError(exception));
             }
         }
 
@@ -224,9 +224,9 @@ public class PlexClient(HttpClient httpClient, ConfigProvider configProvider, IL
 
             return response.IsSuccessStatusCode;
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+        catch (Exception exception) when (IsNetworkOrTimeoutError(exception, cancellationToken))
         {
-            logger.LogWarning("PlexClient: Network timeout triggering {Command} for RatingKey {RatingKey}", commandLabel, ratingKey);
+            logger.LogWarning("PlexClient: {Command} failed for RatingKey {RatingKey} -> {Message}", commandLabel, ratingKey, FormatNetworkError(exception));
             return false;
         }
     }
@@ -306,12 +306,13 @@ public class PlexClient(HttpClient httpClient, ConfigProvider configProvider, IL
 
             return (true, trashedItems, $"Successfully processed {trashedSize} trashed items ({percent:F1}%).");
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+        catch (Exception exception) when (IsNetworkOrTimeoutError(exception, cancellationToken))
         {
-            logger.LogWarning("PlexClient: Network timeout during empty trash for section {SectionId}", target.SectionId);
-            return (false, [], "Network timeout during trash processing.");
+            string message = FormatNetworkError(exception);
+            logger.LogWarning("PlexClient: Empty trash failed for section {SectionId} -> {Message}", target.SectionId, message);
+            return (false, [], message);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not OperationCanceledException)
         {
             logger.LogWarning(exception, "PlexClient: Failed to process empty trash for section {SectionId}", target.SectionId);
             return (false, [], $"Exception during trash processing: {exception.Message}");
@@ -345,6 +346,22 @@ public class PlexClient(HttpClient httpClient, ConfigProvider configProvider, IL
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The HTTP response message.</returns>
     public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken = default) => httpClient.SendAsync(request, cancellationToken);
+
+    /// <summary>Determines whether an exception represents an HTTP connectivity failure or timeout rather than caller-requested cancellation.</summary>
+    /// <param name="exception">The exception to inspect.</param>
+    /// <param name="cancellationToken">The caller's cancellation token.</param>
+    /// <returns><c>true</c> if the exception is a network failure or HTTP timeout; otherwise, <c>false</c>.</returns>
+    public static bool IsNetworkOrTimeoutError(Exception exception, CancellationToken cancellationToken) =>
+        exception is HttpRequestException || (exception is TaskCanceledException or TimeoutException && !cancellationToken.IsCancellationRequested);
+
+    /// <summary>Formats a network or timeout exception into a concise single-line message without stack traces.</summary>
+    /// <param name="exception">The caught exception.</param>
+    /// <param name="targetName">Human-readable name of the target server for timeout messages.</param>
+    /// <returns>A concise human-readable error description.</returns>
+    public static string FormatNetworkError(Exception exception, string targetName = "Plex server") =>
+        exception is TaskCanceledException or TimeoutException ? $"Request timed out ({targetName} unreachable)."
+        : exception.InnerException is { Message: { Length: > 0 } inner } && exception.Message.Contains("inner exception", StringComparison.OrdinalIgnoreCase) ? inner
+        : exception.Message;
 
     #endregion
 
@@ -404,12 +421,21 @@ public class PlexClient(HttpClient httpClient, ConfigProvider configProvider, IL
 
         string preferredUri = !string.IsNullOrWhiteSpace(Settings.Advanced.PlexServerUrl) ? Settings.Advanced.PlexServerUrl.Trim().TrimEnd('/') : server!.PreferredUri;
 
-        using var request = CreateRequest(HttpMethod.Get, "/library/sections", preferredUri);
-        using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-            return null;
+        string content;
+        try
+        {
+            using var request = CreateRequest(HttpMethod.Get, "/library/sections", preferredUri);
+            using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                return null;
 
-        var content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (IsNetworkOrTimeoutError(exception, cancellationToken))
+        {
+            logger.LogWarning("PlexClient: Failed to query fallback library '{LibraryName}' -> {Message}", libraryName, FormatNetworkError(exception));
+            return null;
+        }
         try
         {
             using var jsonDocument = JsonDocument.Parse(content);
@@ -468,9 +494,17 @@ public class PlexClient(HttpClient httpClient, ConfigProvider configProvider, IL
         if (!IsEnabled || target == null || string.IsNullOrWhiteSpace(path))
             return [];
 
-        using var request = CreateRequest(HttpMethod.Get, path, target.ServerUrl);
-        using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        return (await PlexApi.ReadContainerAsync(response, cancellationToken).ConfigureAwait(false))?.Metadata ?? [];
+        try
+        {
+            using var request = CreateRequest(HttpMethod.Get, path, target.ServerUrl);
+            using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            return (await PlexApi.ReadContainerAsync(response, cancellationToken).ConfigureAwait(false))?.Metadata ?? [];
+        }
+        catch (Exception exception) when (IsNetworkOrTimeoutError(exception, cancellationToken))
+        {
+            logger.LogWarning("PlexClient: Metadata query failed on {ServerName} -> {Message}", target.ServerName, FormatNetworkError(exception));
+            return [];
+        }
     }
 
     /// <summary>Fetches Plex metadata items for a set of primary Shoko series IDs within the specified library target.</summary>

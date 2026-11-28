@@ -368,7 +368,11 @@ public class PlexController(
                 string? adminName = ConfigProvider.GetAdminUsername();
                 if (string.IsNullOrEmpty(adminName) && (webhookEvent.Owner == true || ConfigProvider.GetAdvancedUserMappingEntries().Count > 0))
                 {
-                    await ConfigProvider.RefreshAdminUsername(plexAuth, HttpContext.RequestAborted).ConfigureAwait(false);
+                    try
+                    {
+                        await ConfigProvider.RefreshAdminUsername(plexAuth, HttpContext.RequestAborted).ConfigureAwait(false);
+                    }
+                    catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, HttpContext.RequestAborted)) { }
                     adminName = ConfigProvider.GetAdminUsername();
                 }
 

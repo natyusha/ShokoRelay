@@ -159,7 +159,7 @@ public class SyncToShoko(
                 .ConfigureAwait(false);
             result = newResult;
 
-            if (actualProgress)
+            if (actualProgress && userBuckets.Count > 0)
             {
                 bool progressIncludeAdmin = includeAdmin && userBuckets.Any(bucket => string.Equals(bucket.Name, "admin", StringComparison.OrdinalIgnoreCase));
                 var progressExtraUsers = extraUsers.Where(extraUser => userBuckets.Any(bucket => string.Equals(bucket.Name, extraUser.Name, StringComparison.OrdinalIgnoreCase))).ToList();

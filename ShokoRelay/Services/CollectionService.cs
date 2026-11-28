@@ -128,19 +128,33 @@ public class CollectionService(
                 var target = targets[targetIndex];
                 bool isMovieTarget = target.LibraryType == PlexLibraryType.Movie;
 
-                var items =
-                    allowedIds != null
-                        ? await plexClient.GetSectionItemsForSeriesAsync(target, allowedIds, metadataService, cancellationToken: cancellationToken).ConfigureAwait(false)
-                        : (
-                            isMovieTarget
-                                ? await plexClient.GetSectionMoviesAsync(target, null, cancellationToken).ConfigureAwait(false) ?? []
-                                : await plexClient.GetSectionShowsAsync(target, cancellationToken).ConfigureAwait(false) ?? []
-                        );
+                List<PlexMetadataItem> items;
+                List<PlexMetadataItem> collections;
+                try
+                {
+                    items =
+                        allowedIds != null
+                            ? await plexClient.GetSectionItemsForSeriesAsync(target, allowedIds, metadataService, cancellationToken: cancellationToken).ConfigureAwait(false)
+                            : (
+                                isMovieTarget
+                                    ? await plexClient.GetSectionMoviesAsync(target, null, cancellationToken).ConfigureAwait(false) ?? []
+                                    : await plexClient.GetSectionShowsAsync(target, cancellationToken).ConfigureAwait(false) ?? []
+                            );
+                    collections = await plexClient.GetSectionCollectionsAsync(target, cancellationToken).ConfigureAwait(false) ?? [];
+                }
+                catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+                {
+                    string errorDetail = PlexClient.FormatNetworkError(exception);
+                    errors++;
+                    errorsList.Add($"[{target.Title}] {errorDetail}");
+                    logger.LogWarning("CollectionService: Failed to query library '{Title}' on {ServerName} -> {Error}", target.Title, target.ServerName, errorDetail);
+                    targetStages?.NextStage();
+                    continue;
+                }
 
                 var itemProgress = targetStages?.Throttle().ForItems(Math.Max(1, items.Count));
                 itemProgress?.Report(0);
 
-                var collections = await plexClient.GetSectionCollectionsAsync(target, cancellationToken).ConfigureAwait(false) ?? [];
                 var collectionRatingKeyMap = collections.Where(collection => !string.IsNullOrEmpty(collection.RatingKey)).ToDictionary(collection => collection.RatingKey!, StringComparer.OrdinalIgnoreCase);
                 var collectionIdMap = collections
                     .Where(collection => !string.IsNullOrEmpty(collection.Title) && int.TryParse(collection.RatingKey, out _))
@@ -448,7 +462,17 @@ public class CollectionService(
 
         foreach (var target in targets)
         {
-            var collections = await plexClient.GetSectionCollectionsAsync(target, cancellationToken).ConfigureAwait(false) ?? [];
+            List<PlexMetadataItem> collections;
+            try
+            {
+                collections = await plexClient.GetSectionCollectionsAsync(target, cancellationToken).ConfigureAwait(false) ?? [];
+            }
+            catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+            {
+                logger.LogWarning("CollectionService: Skipping image prune for library '{Title}' on {ServerName} -> {Error}", target.Title, target.ServerName, PlexClient.FormatNetworkError(exception));
+                continue;
+            }
+
             foreach (var collection in collections)
             {
                 var metaDir = collection.GetMetadataDirectory();

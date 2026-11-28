@@ -441,7 +441,7 @@ If you prefer separate movie libraries (which is not recommended), Shoko Relay p
 
 #### VFS Mapping
 
-When building the movie VFS files are placed into folders which are named according to their Shoko EpisodeID. Movies placed into those folders are named with the following pattern: `Movie(-pt#)(-dup#) [{ShokoFileID}]([{isVariation}]).ext` (the parts in parenthesis are conditional). Files with `-pt#` in their name will also have `[{ShokoFileID}]([{isVariation}])` stripped to fully follow the format described [here](https://support.plex.tv/articles/naming-and-organizing-your-movie-media-files/#toc-3). Non standard episodes on the other hand are handled the same way as the [standard VFS](#vfs-mapping).\
+When building the movie VFS files are placed into folders which are named according to their Shoko EpisodeID. Movies placed into those folders are named with the following pattern: `Movie(-pt#)(-dup#) [{ShokoFileID}]([{isVariation}]).ext` (the parts in parenthesis are conditional). Files with `-pt#` in their name will also have `[{ShokoFileID}]([{isVariation}])` stripped to fully follow the format described [here](https://support.plex.tv/articles/naming-and-organizing-your-movie-media-files/#toc-3). Non standard episodes on the other hand are handled the same way as the [standard VFS](#virtual-file-system-vfs).\
 _The ShokoFileID is unused by Plex and is there purely to help users visualise the file mappings._
 
 #### VFS Browser

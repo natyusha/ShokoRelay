@@ -110,7 +110,7 @@ public abstract class RelayJobBase(IJobCancellationAccessor cancellation, IJobPr
 
             Progress.Report(100);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
         {
             if (!completed)
                 TaskHelper.CompleteTask(
@@ -123,8 +123,14 @@ public abstract class RelayJobBase(IJobCancellationAccessor cancellation, IJobPr
         }
         catch (Exception exception)
         {
+            string errorMessage = PlexClient.FormatNetworkError(exception, "remote server");
             if (!completed)
-                TaskHelper.CompleteTask(taskName, new ShokoRelayBaseController.RelayResponse<object>(Status: "error", Message: exception.Message), jobKey, storeForDashboard: TrackInDashboard);
+                TaskHelper.CompleteTask(taskName, new ShokoRelayBaseController.RelayResponse<object>(Status: "error", Message: errorMessage), jobKey, storeForDashboard: TrackInDashboard);
+            if (PlexClient.IsNetworkOrTimeoutError(exception, CancellationToken))
+            {
+                logger.LogWarning("{TypeName}: {Message}", TypeName, errorMessage);
+                return;
+            }
             throw;
         }
         finally

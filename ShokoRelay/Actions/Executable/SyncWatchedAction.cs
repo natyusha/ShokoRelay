@@ -71,7 +71,6 @@ public class SyncWatchedAction(SyncToShoko syncToShoko, SyncToPlex syncToPlex, P
                 SyncHelper.SyncLock,
                 async () =>
                 {
-                    _progress.Report(10);
                     var result = ImportToPlex
                         ? await syncToPlex.SyncWatchedAsync(DryRun, SinceHours, IncludeRatings, IncludeProgress, cancellationToken: token, progress: _progress).ConfigureAwait(false)
                         : await syncToShoko.SyncWatchedAsync(DryRun, SinceHours, IncludeRatings, IncludeProgress, cancellationToken: token, progress: _progress).ConfigureAwait(false);

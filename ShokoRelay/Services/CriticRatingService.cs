@@ -84,29 +84,91 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
             for (int targetIndex = 0; targetIndex < targets.Count; targetIndex++)
             {
                 var target = targets[targetIndex];
-                if (allowedSet != null)
+                try
                 {
-                    // Targeted fast-path: resolve rating keys once per series before fetching show and leaf items
-                    var ratingKeys = new List<int>();
-                    foreach (int seriesId in allowedSet)
-                        ratingKeys.AddRange(await plexClient.FindRatingKeysForShokoSeriesInSectionAsync(seriesId, target, metadataService, cancellationToken).ConfigureAwait(false));
-
-                    var itemProgress = targetStages.Throttle().ForItems(Math.Max(1, ratingKeys.Count));
-                    itemProgress.Report(0);
-
-                    if (target.LibraryType == PlexLibraryType.Movie)
+                    if (allowedSet != null)
                     {
-                        foreach (int ratingKey in ratingKeys)
+                        // Targeted fast-path: resolve rating keys once per series before fetching show and leaf items
+                        var ratingKeys = new List<int>();
+                        foreach (int seriesId in allowedSet)
+                            ratingKeys.AddRange(await plexClient.FindRatingKeysForShokoSeriesInSectionAsync(seriesId, target, metadataService, cancellationToken).ConfigureAwait(false));
+
+                        var itemProgress = targetStages.Throttle().ForItems(Math.Max(1, ratingKeys.Count));
+                        itemProgress.Report(0);
+
+                        if (target.LibraryType == PlexLibraryType.Movie)
+                        {
+                            foreach (int ratingKey in ratingKeys)
+                            {
+                                try
+                                {
+                                    foreach (
+                                        var movieItem in await plexClient
+                                            .GetMetadataItemsAsync(target, $"/library/metadata/{ratingKey}?X-Plex-Container-Start=0&X-Plex-Container-Size=1", cancellationToken)
+                                            .ConfigureAwait(false)
+                                    )
+                                        await ProcessEpisodeOrMovieRatingAsync(movieItem, target, isMovie: true, allowedSet, preferredOrderingIdCache, counters, appliedChanges, errorsList, cancellationToken)
+                                            .ConfigureAwait(false);
+                                }
+                                finally
+                                {
+                                    itemProgress.Increment();
+                                }
+                            }
+                        }
+                        else
+                        {
+                            foreach (int ratingKey in ratingKeys)
+                            {
+                                try
+                                {
+                                    foreach (
+                                        var showItem in await plexClient
+                                            .GetMetadataItemsAsync(target, $"/library/metadata/{ratingKey}?X-Plex-Container-Start=0&X-Plex-Container-Size=1", cancellationToken)
+                                            .ConfigureAwait(false)
+                                    )
+                                        await ProcessShowRatingAsync(showItem, target, allowedSet, counters, appliedChanges, errorsList, cancellationToken).ConfigureAwait(false);
+
+                                    foreach (
+                                        var episodeItem in await plexClient
+                                            .GetMetadataItemsAsync(target, $"/library/metadata/{ratingKey}/allLeaves?X-Plex-Container-Start=0&X-Plex-Container-Size=5000", cancellationToken)
+                                            .ConfigureAwait(false)
+                                    )
+                                        await ProcessEpisodeOrMovieRatingAsync(episodeItem, target, isMovie: false, allowedSet, preferredOrderingIdCache, counters, appliedChanges, errorsList, cancellationToken)
+                                            .ConfigureAwait(false);
+                                }
+                                finally
+                                {
+                                    itemProgress.Increment();
+                                }
+                            }
+                        }
+                    }
+                    else if (target.LibraryType != PlexLibraryType.Movie)
+                    {
+                        var showItems = await plexClient.GetSectionShowsAsync(target, cancellationToken).ConfigureAwait(false) ?? [];
+                        var episodeItems = await plexClient.GetSectionEpisodesAsync(target, null, cancellationToken).ConfigureAwait(false) ?? [];
+                        var itemProgress = targetStages.Throttle().ForItems(Math.Max(1, showItems.Count + episodeItems.Count));
+                        itemProgress.Report(0);
+
+                        foreach (var showItem in showItems)
                         {
                             try
                             {
-                                foreach (
-                                    var movieItem in await plexClient
-                                        .GetMetadataItemsAsync(target, $"/library/metadata/{ratingKey}?X-Plex-Container-Start=0&X-Plex-Container-Size=1", cancellationToken)
-                                        .ConfigureAwait(false)
-                                )
-                                    await ProcessEpisodeOrMovieRatingAsync(movieItem, target, isMovie: true, allowedSet, preferredOrderingIdCache, counters, appliedChanges, errorsList, cancellationToken)
-                                        .ConfigureAwait(false);
+                                await ProcessShowRatingAsync(showItem, target, allowedSet, counters, appliedChanges, errorsList, cancellationToken).ConfigureAwait(false);
+                            }
+                            finally
+                            {
+                                itemProgress.Increment();
+                            }
+                        }
+
+                        foreach (var episodeItem in episodeItems)
+                        {
+                            try
+                            {
+                                await ProcessEpisodeOrMovieRatingAsync(episodeItem, target, isMovie: false, allowedSet, preferredOrderingIdCache, counters, appliedChanges, errorsList, cancellationToken)
+                                    .ConfigureAwait(false);
                             }
                             finally
                             {
@@ -116,24 +178,16 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                     }
                     else
                     {
-                        foreach (int ratingKey in ratingKeys)
+                        var movieItems = await plexClient.GetSectionMoviesAsync(target, null, cancellationToken).ConfigureAwait(false) ?? [];
+                        var itemProgress = targetStages.Throttle().ForItems(Math.Max(1, movieItems.Count));
+                        itemProgress.Report(0);
+
+                        foreach (var movieItem in movieItems)
                         {
                             try
                             {
-                                foreach (
-                                    var showItem in await plexClient
-                                        .GetMetadataItemsAsync(target, $"/library/metadata/{ratingKey}?X-Plex-Container-Start=0&X-Plex-Container-Size=1", cancellationToken)
-                                        .ConfigureAwait(false)
-                                )
-                                    await ProcessShowRatingAsync(showItem, target, allowedSet, counters, appliedChanges, errorsList, cancellationToken).ConfigureAwait(false);
-
-                                foreach (
-                                    var episodeItem in await plexClient
-                                        .GetMetadataItemsAsync(target, $"/library/metadata/{ratingKey}/allLeaves?X-Plex-Container-Start=0&X-Plex-Container-Size=5000", cancellationToken)
-                                        .ConfigureAwait(false)
-                                )
-                                    await ProcessEpisodeOrMovieRatingAsync(episodeItem, target, isMovie: false, allowedSet, preferredOrderingIdCache, counters, appliedChanges, errorsList, cancellationToken)
-                                        .ConfigureAwait(false);
+                                await ProcessEpisodeOrMovieRatingAsync(movieItem, target, isMovie: true, allowedSet, preferredOrderingIdCache, counters, appliedChanges, errorsList, cancellationToken)
+                                    .ConfigureAwait(false);
                             }
                             finally
                             {
@@ -142,56 +196,12 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                         }
                     }
                 }
-                else if (target.LibraryType != PlexLibraryType.Movie)
+                catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
                 {
-                    var showItems = await plexClient.GetSectionShowsAsync(target, cancellationToken).ConfigureAwait(false) ?? [];
-                    var episodeItems = await plexClient.GetSectionEpisodesAsync(target, null, cancellationToken).ConfigureAwait(false) ?? [];
-                    var itemProgress = targetStages.Throttle().ForItems(Math.Max(1, showItems.Count + episodeItems.Count));
-                    itemProgress.Report(0);
-
-                    foreach (var showItem in showItems)
-                    {
-                        try
-                        {
-                            await ProcessShowRatingAsync(showItem, target, allowedSet, counters, appliedChanges, errorsList, cancellationToken).ConfigureAwait(false);
-                        }
-                        finally
-                        {
-                            itemProgress.Increment();
-                        }
-                    }
-
-                    foreach (var episodeItem in episodeItems)
-                    {
-                        try
-                        {
-                            await ProcessEpisodeOrMovieRatingAsync(episodeItem, target, isMovie: false, allowedSet, preferredOrderingIdCache, counters, appliedChanges, errorsList, cancellationToken)
-                                .ConfigureAwait(false);
-                        }
-                        finally
-                        {
-                            itemProgress.Increment();
-                        }
-                    }
-                }
-                else
-                {
-                    var movieItems = await plexClient.GetSectionMoviesAsync(target, null, cancellationToken).ConfigureAwait(false) ?? [];
-                    var itemProgress = targetStages.Throttle().ForItems(Math.Max(1, movieItems.Count));
-                    itemProgress.Report(0);
-
-                    foreach (var movieItem in movieItems)
-                    {
-                        try
-                        {
-                            await ProcessEpisodeOrMovieRatingAsync(movieItem, target, isMovie: true, allowedSet, preferredOrderingIdCache, counters, appliedChanges, errorsList, cancellationToken)
-                                .ConfigureAwait(false);
-                        }
-                        finally
-                        {
-                            itemProgress.Increment();
-                        }
-                    }
+                    string errorDetail = PlexClient.FormatNetworkError(exception);
+                    counters.Errors++;
+                    errorsList.Add($"[{target.Title}] {errorDetail}");
+                    logger.LogWarning("CriticRatingService: Failed to scan library '{Title}' on {ServerName} -> {Error}", target.Title, target.ServerName, errorDetail);
                 }
 
                 targetStages.NextStage();
