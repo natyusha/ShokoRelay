@@ -16,6 +16,34 @@
   "icon_url": "https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Assets/shoko-relay-icon.png",
   "releases": [
     {
+      "version": "1.0.0",
+      "tag": "v1.0.0",
+      "source_revision": "7fff3bd1c6a8cc951cf10c624eca9d8ebca989aa",
+      "released_at": "2026-11-28T21:14:36Z",
+      "channel": "Stable",
+      "release_notes": "After ~300 days since the [initial commit](https://github.com/natyusha/ShokoRelay/commit/0cc3896d05ab1f87ac43c2f4053c711bac53e83c) Shoko Server has released a new stable build, resulting in Relay users no longer being limited to the the daily.\r\n\r\n**Changes:**\r\n- Require non-null LastPlayedAt for Shoko watched state checks\r\n- Handle Plex network issues gracefully\r\n- Truncate long Plex web link tooltips\r\n- Deduplicate task toasts by task key\r\n\r\n**Full Changelog**: https://github.com/natyusha/ShokoRelay/compare/v0.24.1...v1.0.0",
+      "archives": [
+        {
+          "runtime": "linux-arm64",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.0/ShokoRelay-v1.0.0_linux-arm64.zip",
+          "checksum": "sha256:5ed02de97741a0101dc4b962a7ddcb061bbdc79c822c89b404740c352d5322b8"
+        },
+        {
+          "runtime": "linux-x64",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.0/ShokoRelay-v1.0.0_linux-x64.zip",
+          "checksum": "sha256:656bcf3f50a6786027713eb425e90d05906c40d8479faed96404f8e65a276757"
+        },
+        {
+          "runtime": "win-x64",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.0/ShokoRelay-v1.0.0_win-x64.zip",
+          "checksum": "sha256:0136d77fc1697643dc6c723ad139b6acb3ca78941cb93e01a82bb207856dce54"
+        }
+      ]
+    },
+    {
       "version": "0.24.1",
       "tag": "v0.24.1",
       "source_revision": "f5a45ec9252a7c62ec506b5e9dec9900294c99d7",
