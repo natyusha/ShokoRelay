@@ -142,7 +142,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             ["art"]                   = primarySeries.GetPreferredImageUrl(ImageEntityType.Backdrop, Settings.TmdbImageLanguage),
             ["titleSort"]             = title,
             ["summary"]               = TextHelper.GetSanitizedDescription(primarySeries),
-            //["Image"]               = Likely an image array will be used here
+            ["Image"]                 = ImageHelper.GenerateImageArray(primarySeries, title, Settings.AddEveryImage, Settings.TmdbImageLanguage), // This is not part of Plex's OpenAPI spec and is a placeholder
         };
     }
 
