@@ -682,8 +682,10 @@
             </small>
             <h4>VFS Generation Mode</h4>
             <small>
-              Controls whether VFS entries are created as symbolic links or hard links. "Automatic" uses hard links when Shoko Server runs on Windows (Plex Server on Windows has some issues with local symlinks)
-              and symbolic links on other operating systems. Hard links require source files and the VFS folder to reside on the same volume, falling back to symbolic links if they cross volumes.
+              Generally, symlinks are the best choice here but users with Plex running on Windows (who use local files that are not shared over a network) may experience issues with them and Plex's scanner. To
+              mitigate this, "Automatic" uses hard links when Shoko Server is running on Windows and symbolic links on other operating systems. If your Shoko Server is on Windows, but you know symlinks will
+              work for your setup (because the files are not stored locally), setting this option to "Symbolic Links" is recommended. Conversely, if your Shoko Server is not on Windows, but is creating links
+              for files that a Plex Server on Windows will consume locally, you should set this option to "Hard Links".
             </small>
             <h4>Path Mappings</h4>
             <small>Configure this if your Plex server has different mappings than Shoko and you want to bypass auto detection for a marginal performance improvement. Nothing else requires it.</small>

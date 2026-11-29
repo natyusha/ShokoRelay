@@ -468,7 +468,7 @@ public class AdvancedConfig
     public RequireAuthMode RequireAuth { get; set; } = RequireAuthMode.Disabled;
 
     /// <summary>Filesystem link type used when generating VFS files.</summary>
-    [Display(Name = "VFS Generation Mode", Description = "Automatic uses hard links on Windows and symbolic links otherwise")]
+    [Display(Name = "VFS Generation Mode", Description = "Determines if hardlinks or symlinks are used by the VFS")]
     [DefaultValue(VfsGenerationMode.Automatic)]
     [VfsRebuild]
     public VfsGenerationMode VfsGenerationMode { get; set; } = VfsGenerationMode.Automatic;
