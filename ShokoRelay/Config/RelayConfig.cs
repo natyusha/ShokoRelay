@@ -176,6 +176,21 @@ public enum RequireAuthMode
     AllowPlayerAccess = 2,
 }
 
+/// <summary>Determines the filesystem link type used when generating the VFS.</summary>
+public enum VfsGenerationMode
+{
+    /// <summary>Automatically selects hard links on Windows and symbolic links on other platforms.</summary>
+    Automatic = 0,
+
+    /// <summary>Creates symbolic links for VFS entries.</summary>
+    [Display(Name = "Symbolic Links")]
+    SymbolicLinks = 1,
+
+    /// <summary>Creates hard links for VFS entries.</summary>
+    [Display(Name = "Hard Links")]
+    HardLinks = 2,
+}
+
 /// <summary>Determines how movie-type anime are structured within the VFS.</summary>
 public enum MovieGenerationMode
 {
@@ -451,6 +466,12 @@ public class AdvancedConfig
     [Display(Name = "Require Authentication", Description = "Applies to dashboard, config, report, and task endpoints")]
     [DefaultValue(RequireAuthMode.Disabled)]
     public RequireAuthMode RequireAuth { get; set; } = RequireAuthMode.Disabled;
+
+    /// <summary>Filesystem link type used when generating VFS files.</summary>
+    [Display(Name = "VFS Generation Mode", Description = "Automatic uses hard links on Windows and symbolic links otherwise")]
+    [DefaultValue(VfsGenerationMode.Automatic)]
+    [VfsRebuild]
+    public VfsGenerationMode VfsGenerationMode { get; set; } = VfsGenerationMode.Automatic;
 
     /// <summary>Directory mappings between Shoko and the working device.</summary>
     [Display(Name = "Path Mappings", Description = "Per line mappings for working base paths to Shoko base paths")]

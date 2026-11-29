@@ -280,17 +280,29 @@ internal static class VfsShared
 
     #endregion
 
-    #region Symlink Operations
+    #region Link Operations
 
-    /// <summary>Attempts to create a symlink via <see cref="IFileSystem"/> so changes are hidden from Shoko's file watcher and long paths are supported.</summary>
+    /// <summary>Determines whether VFS links should be created as hard links rather than symbolic links for the current configuration and host OS.</summary>
+    /// <param name="settings">Optional configuration settings override.</param>
+    /// <returns><c>true</c> if hard links should be used; otherwise, <c>false</c> for symbolic links.</returns>
+    public static bool ShouldUseHardLinks(RelayConfig? settings = null) =>
+        (settings ?? Settings).Advanced.VfsGenerationMode switch
+        {
+            VfsGenerationMode.HardLinks => true,
+            VfsGenerationMode.SymbolicLinks => false,
+            _ => PlatformUtility.IsWindows,
+        };
+
+    /// <summary>Attempts to create a VFS hard link or symlink via <see cref="IFileSystem"/> so changes are hidden from Shoko's file watcher and long paths are supported.</summary>
     /// <param name="source">The physical source file.</param>
     /// <param name="destination">The destination link path.</param>
     /// <param name="logger">Logger instance.</param>
     /// <param name="fileSystem">Optional Shoko file system service.</param>
-    /// <param name="targetOverride">Optional specific target string.</param>
-    /// <param name="useRelativeTarget">Whether to resolve the target path relatively.</param>
+    /// <param name="targetOverride">Optional specific symlink target string.</param>
+    /// <param name="useRelativeTarget">Whether to resolve the symlink target path relatively.</param>
     /// <param name="skipExistenceCheck">If true, bypasses the filesystem check and writes the link directly.</param>
-    /// <param name="checkVfsDisabled">Whether to skip link creation if VFS generation is disabled in settings.</param>
+    /// <param name="checkVfsDisabled">Whether to apply VFS generation disable and link-mode settings.</param>
+    /// <param name="useHardLinks">Optional override forcing hard links (<c>true</c>) or symlinks (<c>false</c>); defaults to <see cref="ShouldUseHardLinks"/> when <paramref name="checkVfsDisabled"/> is <c>true</c>.</param>
     /// <returns>True if the link exists and is correct, or was successfully created.</returns>
     public static bool TryCreateLink(
         string source,
@@ -300,16 +312,20 @@ internal static class VfsShared
         string? targetOverride = null,
         bool useRelativeTarget = true,
         bool skipExistenceCheck = false,
-        bool checkVfsDisabled = true
+        bool checkVfsDisabled = true,
+        bool? useHardLinks = null
     )
     {
         if (checkVfsDisabled && Settings.Advanced.DisableVfsGeneration)
             return true;
 
+        bool createHardLink = fileSystem != null && (useHardLinks ?? (checkVfsDisabled && ShouldUseHardLinks()));
         string linkDir = Path.GetDirectoryName(destination) ?? string.Empty;
         string relativeTarget = targetOverride ?? source;
         if (targetOverride == null && useRelativeTarget && !string.IsNullOrWhiteSpace(linkDir))
             relativeTarget = Path.GetRelativePath(linkDir, source);
+
+        string effectiveSource = createHardLink ? (fileSystem!.ResolveSymbolicLink(source) ?? source) : source;
 
         if (!skipExistenceCheck)
         {
@@ -320,13 +336,20 @@ internal static class VfsShared
                     var existingStat = fileSystem.GetStat(destination, followSymbolicLinks: false);
                     if (existingStat is SymbolicLinkStat symlinkStat)
                     {
-                        if (string.Equals(NormalizeSeparators(symlinkStat.Target ?? string.Empty), NormalizeSeparators(relativeTarget), PathComparison))
+                        if (!createHardLink && string.Equals(NormalizeSeparators(symlinkStat.Target ?? string.Empty), NormalizeSeparators(relativeTarget), PathComparison))
                             return true;
 
                         if (symlinkStat.IsDirectoryLink == true)
                             fileSystem.DeleteDirectory(destination, recursive: false);
                         else
                             fileSystem.DeleteFile(destination);
+                    }
+                    else if (existingStat is FileStat fileStat)
+                    {
+                        if (createHardLink && fileSystem.GetFileStat(effectiveSource) is { } sourceStat && fileStat.Identity == sourceStat.Identity)
+                            return true;
+
+                        fileSystem.DeleteFile(destination);
                     }
                     else if (existingStat is DirectoryStat)
                         fileSystem.DeleteDirectory(destination, recursive: true);
@@ -352,10 +375,29 @@ internal static class VfsShared
             }
         }
 
-        // Internal wrapper around the OS/Shoko file APIs to create standard filesystem relative symbolic links.
+        // Internal wrapper around the OS/Shoko file APIs to create VFS hard links or relative symbolic links.
         try
         {
             var stopwatch = Stopwatch.StartNew();
+            if (createHardLink)
+                try
+                {
+                    fileSystem!.CreateHardLink(effectiveSource, destination);
+                    stopwatch.Stop();
+                    if (stopwatch.ElapsedMilliseconds > 20)
+                        logger.LogDebug("VFS: Hardlink created -> '{Link}' in {Elapsed}ms", destination, stopwatch.ElapsedMilliseconds);
+                    return true;
+                }
+                catch (IOException)
+                {
+                    string? sourceVolume = fileSystem!.GetFileStat(effectiveSource)?.Identity.VolumeID;
+                    string? destinationVolume = !string.IsNullOrWhiteSpace(linkDir) ? fileSystem.GetDirectoryStat(linkDir)?.Identity.VolumeID : null;
+                    if (sourceVolume == null || destinationVolume == null || string.Equals(sourceVolume, destinationVolume, StringComparison.OrdinalIgnoreCase))
+                        throw;
+
+                    logger.LogDebug("VFS: Hardlink skipped across volumes; falling back to symlink -> '{Link}'", destination);
+                }
+
             if (fileSystem != null)
             {
                 fileSystem.CreateSymbolicLink(relativeTarget, destination, isDirectory: false);
@@ -373,7 +415,7 @@ internal static class VfsShared
         }
         catch (Exception exception)
         {
-            logger.LogDebug(exception, "VFS: Symlink creation failed -> {Link}", destination);
+            logger.LogDebug(exception, "VFS: Link creation failed -> {Link}", destination);
             return false;
         }
     }

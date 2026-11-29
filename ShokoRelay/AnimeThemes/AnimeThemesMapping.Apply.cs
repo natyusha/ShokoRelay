@@ -61,6 +61,24 @@ public partial class AnimeThemesMapping
             // Pre-build cross-root index when transfer mode is enabled
             CrossRootContext? crossRootContext =
                 transferMode != AnimeThemesTransferMode.Disabled ? BuildCrossRootContext(themeRootName, transferMode, seriesFilter, entries, entriesByAniDb, folderGroups, cancellationToken) : null;
+            var rootThemeIdentities = new ConcurrentDictionary<string, Lazy<HashSet<StatIdentity>>>(VfsShared.PathComparer);
+            var webmListingOptions = new FileSystemListingOptions { Recursive = true, Extensions = [".webm"] };
+
+            HashSet<StatIdentity> GetThemeIdentitiesForRoot(string rootPath) =>
+                rootThemeIdentities
+                    .GetOrAdd(rootPath, targetRoot => new Lazy<HashSet<StatIdentity>>(() =>
+                    {
+                        var identities = new HashSet<StatIdentity>();
+                        string themeDir = Path.Combine(targetRoot, themeRootName);
+                        if (!fileSystem.DirectoryExists(themeDir))
+                            return identities;
+
+                        foreach (var themeFile in fileSystem.GetFilePaths(themeDir, webmListingOptions, cancellationToken))
+                            if (fileSystem.GetFileStat(themeFile) is { } stat)
+                                identities.Add(stat.Identity);
+                        return identities;
+                    }))
+                    .Value;
 
             var itemProgress = progress.Throttle().ForItems(folderGroups.Count);
             itemProgress.Report(0);
@@ -144,8 +162,14 @@ public partial class AnimeThemesMapping
                                 if (AnimeThemesHelper.CreditsFileRegex().IsMatch(fileName) || plannedFilenames.Contains(fileName))
                                     continue;
 
-                                // Protection for Plex Local Extras: Only delete the file if it's a symlink pointing to the AnimeThemes repository.
-                                if (fileSystem.ReadSymbolicLink(file) is not { } linkTarget || !linkTarget.Contains(themeRootName, StringComparison.OrdinalIgnoreCase))
+                                // Protection for Plex Local Extras: Only delete the file if it's a symlink or hardlink pointing to the AnimeThemes repository.
+                                bool isAnimeThemesSymlink = fileSystem.ReadSymbolicLink(file) is { } linkTarget && linkTarget.Contains(themeRootName, StringComparison.OrdinalIgnoreCase);
+                                bool isAnimeThemesHardlink =
+                                    !isAnimeThemesSymlink
+                                    && fileName.EndsWith(".webm", StringComparison.OrdinalIgnoreCase)
+                                    && fileSystem.GetFileStat(file, followSymbolicLinks: false) is { LinkCount: > 1 } hardlinkStat
+                                    && GetThemeIdentitiesForRoot(root).Contains(hardlinkStat.Identity);
+                                if (!isAnimeThemesSymlink && !isAnimeThemesHardlink)
                                     continue;
 
                                 if (isFilteredRun)

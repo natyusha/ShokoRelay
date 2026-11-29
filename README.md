@@ -8,7 +8,7 @@
 
 <!-- prettier-ignore-end -->
 
-This is a plugin for [Shoko](https://shokoanime.com/) that acts as a [Custom Metadata Provider](https://forums.plex.tv/t/announcement-custom-metadata-providers/934384) for Plex. It is a successor to the [ShokoRelay.bundle](https://github.com/natyusha/ShokoRelay.bundle) legacy agent/scanner and mirrors all of its functionality (including the automation scripts). Scanning is much faster and there are many new features included as well. Just like the old bundle this is intended to work with series of all types within a single "TV Shows" library but separate movie library support is included as well. All you need to get started is a populated [Shoko Server](https://shokoanime.com/downloads/shoko-server) and [Plex Media Server](https://www.plex.tv/media-server-downloads/).
+This is a plugin for [Shoko](https://shokoanime.com/) that acts as a [Custom Metadata Provider](https://forums.plex.tv/t/announcement-custom-metadata-providers/934384) for Plex. It is a successor to the [ShokoRelay.bundle](https://github.com/natyusha/ShokoRelay.bundle) legacy agent/scanner and mirrors all of its functionality (including the automation scripts). Scanning is much faster and there are many new features included as well. Just like the old bundle this is intended to work with series of all types within a single "TV Shows" library but separate movie library support is included as well. All you need to get started is a populated [Shoko Server](https://shokoanime.com/downloads/shoko-server) (_version 6.0 or newer_) and [Plex Media Server](https://www.plex.tv/media-server-downloads/).
 
 Due to the lack of a custom scanner this plugin leverages a VFS (Virtual File System) to ensure that varied folder structures are supported. This means that your anime can be organised with whatever file or folder structure you want. There is one caveat though. A folder cannot contain more than one AniDB series at a time if you want it to fully support every single type of [local media asset](https://support.plex.tv/articles/200220717-local-media-assets-tv-shows/) (posters, theme songs, etc.). The VFS will be automatically updated when any file changes are detected by Shoko.
 
@@ -17,7 +17,7 @@ Due to the lack of a custom scanner this plugin leverages a VFS (Virtual File Sy
 ### Shoko
 
 > [!WARNING]
-> The VFS is created inside each of Shoko's managed folders (that aren't marked exclusively as a "Source") under a subfolder named `!ShokoRelayVFS` (configurable under `Provider Settings > Advanced > VFS Root Path`).
+> The VFS is created inside each of Shoko's managed folders (that aren't marked exclusively as a "Source") under a subfolder named `!ShokoRelayVFS`.
 > While Shoko Relay includes an internal ignore rule to block scans of VFS folders during manual and scheduled imports, **Shoko's live file watcher ("Watch For New Files") bypasses plugin ignore rules entirely**.
 > To stop Shoko Server from scanning the generated links and spawning duplicate file entries, it is highly recommended to add a manual exclusion as a safety net. This covers cases where Shoko Relay isn't loaded or a managed "Destination" folder has "Watch for New Files" enabled.
 >
@@ -31,14 +31,14 @@ Due to the lack of a custom scanner this plugin leverages a VFS (Virtual File Sy
 
 Installation can be completed via Shoko's WebUI (Recommended) or Manually. Both Methods will be detailed below:
 
-- **WebUI** (Recommended)
-  - Open Shoko's WebUI and navigate to: `Settings > Plugin Management > Repositories`
-  - Click `Add Repository` and configure the following:
+- ##### WebUI (Recommended)
+  - Open Shoko's WebUI and navigate to: **Settings > Plugin Management > Repositories**
+  - Click **Add Repository** and configure the following:
     - Name: `Shoko Relay`
     - Manifest URL: `https://raw.githubusercontent.com/natyusha/ShokoRelay/master/manifest.json`
-  - Go to `Settings > Plugin Management > Browse` and find "Shoko Relay"
-  - Click `Install`
-- **Manual**
+  - Go to **Settings > Plugin Management > Browse** and find "Shoko Relay"
+  - Click **Install**
+- ##### Manual
   - Navigate to Shoko Server's `plugins` directory and create a new subfolder called `ShokoRelay`
   - Extract [the latest release](https://github.com/natyusha/ShokoRelay/releases/latest) into the `plugins/ShokoRelay` directory
   - It may be necessary to create the `plugins` (all lowercase) folder in Shoko's root first
@@ -46,25 +46,25 @@ Installation can be completed via Shoko's WebUI (Recommended) or Manually. Both 
 
 #### Setup
 
-- Once the Server has loaded navigate to `Settings` in Shoko's WebUI and click the "Dashboard" button under `Plugins > Shoko Relay`
+- Once the Server has loaded navigate to **Settings** in Shoko's WebUI and click the "Dashboard" button under **Plugins > Shoko Relay**
   - Shoko Relay's dashboard is also available at the following URL: `http(s)://{ShokoHost}:{ShokoPort}/api/plugin/ShokoRelay/dashboard`
-- **Mandatory:**
-  - Click the `Generate VFS` button in the "Shoko: VFS" section to initialize your collection
+- ##### Mandatory:
+  - Click the **Generate VFS** button in the "Shoko: VFS" section to initialize your collection
     - First time generation may take several minutes to complete with a large library
   - A report of the run will be written to `reports/shoko-vfs-build.report` inside the plugin's cache directory
     - You can download the report via the dashboard's "Task Reports" section or a toast that will appear on task completion
   - Automatic VFS updates run in the background and everything that triggers them is documented under [VFS Updates](#vfs-updates)
-- **Recommended:**
-  - Link the plugin to your Plex account via the `Start Plex Auth` button in the "Plex Authentication" section
-    - Once clicked it will change to a `Login` link which will redirect you to `app.plex.tv/auth`
+- ##### Recommended:
+  - Link the plugin to your Plex account via the **Start Plex Auth** button in the "Plex Authentication" section
+    - Once clicked it will change to a **Login** link which will redirect you to `app.plex.tv/auth`
     - From there you can login to Plex as normal using your credentials and then close the tab
     - This will enable: Auto Scanning, Scrobbling (via sync or webhook) and enhanced collection/ratings support
-  - Configure the `Sync Users` under the `Quick Actions > Watch Sync Menu` (Sync Watched States Menu) to enable webhooks and syncing
+  - Configure the **Sync Users** under the **Quick Actions > Watch Sync Menu** (Sync Watched States Menu) to enable webhooks and syncing
 - There are additional options at the bottom under "Provider Settings" which also contains a "Help" button in the top right
   - Once clicked the help button opens a modal containing more information about some of the more complex options
 
 > [!TIP]
-> If you are sharing the symlinks over an SMB share they may not appear depending on the [Samba Configuration](https://www.samba.org/samba/docs/current/man-html/smb.conf.5.html). An example entry for `smb.conf` that may help to mitigate this is listed below:
+> When using symbolic links (**VFS Generation Mode** set to **Symbolic Links**, or **Automatic** on Linux/macOS) over an SMB share, they may not appear depending on the [Samba Configuration](https://www.samba.org/samba/docs/current/man-html/smb.conf.5.html). An example entry for `smb.conf` that may help to mitigate this is listed below:
 >
 > ```ini
 > [global]
@@ -76,11 +76,11 @@ Installation can be completed via Shoko's WebUI (Recommended) or Manually. Both 
 
 Enable the following options in Shoko to ensure that Plex has at least one source of metadata for everything:
 
-- `Settings > AniDB > Download Options`
+- **Settings > AniDB > Download Options**
   - [x] Character Images
   - [x] Creator Images
-- `Settings > Metadata > TMDB`
-  - `Providers`
+- **Settings > Metadata > TMDB**
+  - **Providers**
     - [x] Series
     - [x] Seasons
     - [x] Episodes
@@ -91,7 +91,7 @@ Enable the following options in Shoko to ensure that Plex has at least one sourc
   - Auto-Linker: TMDB
   - [x] Auto Link
   - [x] Auto Link Restricted
-  - `TMDB Settings`
+  - **TMDB Settings**
     - [x] Auto Download Alternate Ordering
   - [x] Use Own Image Options
   - [x] Download Backdrops
@@ -99,7 +99,7 @@ Enable the following options in Shoko to ensure that Plex has at least one sourc
   - [x] Download Logos
   - [x] Download Staff Images
   - [x] Download Networks (available in `settings-server.json`)
-- `Settings > Collection > Relation Options`
+- **Settings > Collection > Relation Options**
   - [x] Auto Group Series
   - [x] Determine Main Series Using Relation Weighing
 
@@ -109,13 +109,13 @@ Enable the following options in Shoko to ensure that Plex has at least one sourc
 
 #### Metadata Agent
 
-- Navigate to `Settings > Metadata Agents`
-- Click `Add Provider` in the Metadata Providers header and supply the following URL:
+- Navigate to **Settings > Metadata Agents**
+- Click **Add Provider** in the Metadata Providers header and supply the following URL:
   - `http(s)://{ShokoHost}:{ShokoPort}/api/plugin/ShokoRelay`
-- Click `Add Agent` in the Metadata Agents header, name it `Shoko Relay` and select it as the primary provider
-- Optional: Under `additional providers` select `Plex NFO Series` then click the `+`
-- Under `additional providers` select `Plex Local Media` then click the `+`
-- Ensure that the additional provider(s) are above the `Shoko Relay` primary entry and `Save`
+- Click **Add Agent** in the Metadata Agents header, name it `Shoko Relay` and select it as the primary provider
+- Optional: Under **additional providers** select **Plex NFO Series** then click the **+**
+- Under **additional providers** select **Plex Local Media** then click the **+**
+- Ensure that the additional provider(s) are above the **Shoko Relay** primary entry and **Save**
 
 #### Library
 
@@ -124,16 +124,16 @@ Enable the following options in Shoko to ensure that Plex has at least one sourc
 > _Running "Refresh All Metadata" for the converted libraries is required after the first scan completes._
 
 - The standard Shoko Relay agent setup requires a `TV Shows` type library to be created (or an existing one to be used)
-- Under `Add Folders` be sure to only enter the path to `!ShokoRelayVFS` (or the configured `VFS Root Path`) as the directory
-- Under `Advanced` simply change the Scanner of the library to `Plex TV Series` and the Agent to `Shoko Relay`
+- Under **Add Folders** be sure to only enter the path to `!ShokoRelayVFS` (or the configured **VFS Root Path**) as the directory
+- Under **Advanced** simply change the Scanner of the library to **Plex TV Series** and the Agent to **Shoko Relay**
   - You can override Provider Settings on a per-library basis by adding an additional Metadata Provider with `/options/` appended
     - The format is described in [CONTROLLER.md/Metadata Provider](./Docs/CONTROLLER.md#metadata-provider)
     - _Overrides only apply to live metadata requests. Background automations (e.g. Collection Generation or Critic Ratings) will always use the global dashboard configuration_
 - Additionally it is highly recommended to set the following Advanced settings:
   - [x] Use season titles
   - [x] Use local assets
-  - Collections: `Hide items which are in collections`
-  - Seasons: `Hide for single-season series`
+  - Collections: **Hide items which are in collections**
+  - Seasons: **Hide for single-season series**
 
 <details>
 <summary><b>Legacy Agent Cleanup</b></summary><br />
@@ -152,39 +152,39 @@ com.plexapp.agents.shokorelay
 
 ### Force Partial Scans
 
-- When `Force Partial Scans` is enabled Plex's HTTP API will be used to scan folders modified by the VFS watcher
+- When **Force Partial Scans** is enabled Plex's HTTP API will be used to scan folders modified by the VFS watcher
 - On certain setups this is much more reliable than Plex's default "Scan my library automatically" or "Run a partial scan when changes are detected" implementation
 - _Requires Plex authentication **and** should not be used if Plex's auto scanning is enabled_
 
 ### Auto Scrobble
 
-- When `Auto Scrobble` is enabled Plex's [webhook](https://support.plex.tv/articles/115002267687-webhooks/) will be used to forward scrobble events to shoko
-- This can be enabled in the Plex Web/Desktop App under `Settings > Webhooks`
-  - Click `Add Webhook` and enter: `http(s)://{ShokoHost}:{ShokoPort}/api/plugin/ShokoRelay/plex/webhook`
-  - Click `Save Changes` to complete the process
-- The webhook respects the `Include Ratings`, `Include Progress` and `Sync Users` settings in the `Sync Watched States Menu`
-  - `Sync Users` defaults to "None" and must be configured before the webhook will function
+- When **Auto Scrobble** is enabled Plex's [webhook](https://support.plex.tv/articles/115002267687-webhooks/) will be used to forward scrobble events to shoko
+- This can be enabled in the Plex Web/Desktop App under **Settings > Webhooks**
+  - Click **Add Webhook** and enter: `http(s)://{ShokoHost}:{ShokoPort}/api/plugin/ShokoRelay/plex/webhook`
+  - Click **Save Changes** to complete the process
+- The webhook respects the **Include Ratings**, **Include Progress** and **Sync Users** settings in the **Sync Watched States Menu**
+  - **Sync Users** defaults to "None" and must be configured before the webhook will function
   - For clarity "All" users means both the admin and the configured extra Plex users
-- Managed and regular Plex users must be added to `Extra Plex Users` or `Advanced User Mappings` if you wish them to be included
-  - `Advanced User Mappings` allows scrobbling to specific Shoko users when `Sync Users` is set to `All` or `Advanced` (available in the "Watch Sync Menu")
+- Managed and regular Plex users must be added to **Extra Plex Users** or **Advanced User Mappings** if you wish them to be included
+  - **Advanced User Mappings** allows scrobbling to specific Shoko users when **Sync Users** is set to **All** or **Advanced** (available in the "Watch Sync Menu")
 - _Requires Plex authentication **and** a Plex Pass subscription_
 
 ### Scheduling
 
-- `UTC Offset` An input which controls the starting time in UTC for scheduled tasks
-- `Plex Int.` An input which will schedule [Generate Collections](#collection-generation), [Apply Critic Ratings](#critic-rating-application), and [Sync Plex Images](#plex-image-sync) every `N` hours
+- **UTC Offset** An input which controls the starting time in UTC for scheduled tasks
+- **Plex Int.** An input which will schedule [Generate Collections](#collection-generation), [Apply Critic Ratings](#critic-rating-application), and [Sync Plex Images](#plex-image-sync) every `N` hours
   - These tasks will run on individual series automatically when new episodes are added regardless of the configured interval
   - An interval of 24-hours or above is recommended as Shoko rarely updates this information for old series
-  - This will also safely empty any trash in the managed Plex libraries if `Empty Plex Trash Threshold` is configured
+  - This will also safely empty any trash in the managed Plex libraries if **Empty Plex Trash Threshold** is configured
   - _Requires Plex authentication_
-- `Sync Int.` An input which will schedule watched state syncing from Plex to Shoko every `N` hours
-  - This includes ratings (votes) and progress if `Include Ratings` or `Include Progress` are enabled respectively in the `Quick Actions > Watch Sync Menu` (Sync Watched States Menu)
+- **Sync Int.** An input which will schedule watched state syncing from Plex to Shoko every `N` hours
+  - This includes ratings (votes) and progress if **Include Ratings** or **Include Progress** are enabled respectively in the **Quick Actions > Watch Sync Menu** (Sync Watched States Menu)
     - The scheduled sync runs from Plex to Shoko while manual syncs support both watched states, ratings, and playback progress in either direction
   - To speed up the process the scheduled watched sync only considers things watched during the scheduled interval +1 hour
     - A full sync may need to be run if Shoko or Plex downtime exceeds the considered time period
   - _Requires Plex authentication_
-- `Import Int.` An input which will schedule Shoko to import new or unrecognized files every `N` hours
-  - Make sure to set `AniDB > Update Options > Files With Missing Info` to "Never" if you use this
+- **Import Int.** An input which will schedule Shoko to import new or unrecognized files every `N` hours
+  - Make sure to set **AniDB > Update Options > Files With Missing Info** to "Never" if you use this
 - The scheduled tasks above can be disabled by setting their configured interval to `0`.
 
 #### Run Plex Automation Now
@@ -197,59 +197,62 @@ The button in the top right of the Automation Controls panel will run all three 
 
 - While Plex's Provider Framework assigns items to collections, it does not set their summaries or apply custom sort titles/artwork
   - This enhanced metadata must be injected manually via Plex's HTTP API instead
-- Click the `Generate Collections` button in the "Quick Actions" section of the dashboard to start this process
-- If `Provider Settings > Advanced > Plex Data Path` is configured this action will also clean up old collection images
+- Click the **Generate Collections** button in the "Quick Actions" section of the dashboard to start this process
+- If **Provider Settings > Advanced > Plex Data Path** is configured this action will also clean up old collection images
 - The primary series description will be used as the collection's summary
-- Any collections matching keywords defined under `Provider Settings > Advanced > Collection Exclusions` will be ignored and protected from removal or item unassignment
+- Any collections matching keywords defined under **Provider Settings > Advanced > Collection Exclusions** will be ignored and protected from removal or item unassignment
 - _Requires Plex authentication_
 
-As a bonus this supports using the primary series images as the collection images (if configured under "Provider Settings"). Custom local posters can also be used by placing them in the configured `Collection Images Root Path` (default `!CollectionImages`) folder. These files are simply named after the Shoko group name (or ID) that you wish them to apply to. If the name of a file matches that of a smart collection the images will be applied to it too. Empty collections (excluding smart collections) will also be removed automatically during collection generation.
+As a bonus this supports using the primary series images as the collection images (if configured under "Provider Settings"). Custom local posters can also be used by placing them in the configured **Collection Images Root Path** (default `!CollectionImages`) folder. These files are simply named after the Shoko group name (or ID) that you wish them to apply to. If the name of a file matches that of a smart collection the images will be applied to it too. Empty collections (excluding smart collections) will also be removed automatically during collection generation.
 
 Applying a hyphenated suffix to the image that matches Plex's naming conventions for logos or backdrops will allow them to be set as well. Examples will be provided below for applying various local collection images to a group named "Zanarkand" in Shoko:
 
-- Zanarkand.jpg
-- Zanarkand-logo.png
-- Zanarkand-square.jpg
-- Zanarkand-background.jpg
+- `Zanarkand.jpg`
+- `Zanarkand-logo.png`
+- `Zanarkand-square.jpg`
+- `Zanarkand-background.jpg`
 
 ### Critic Rating Application
 
 - The Provider Framework fully supports TMDB ratings but there is no support for custom rating sources like AniDB
-- To mitigate this the `Apply Critic Ratings` button in the "Quick Actions" section of the dashboard is available
+- To mitigate this the **Apply Critic Ratings** button in the "Quick Actions" section of the dashboard is available
   - This will add generic ratings to every series/episode (when available) in Plex which are what is used when sorting by "Critic Rating" in the UI
-- The rating source for this can be configured (or disabled) under `Critic Rating Mode` in the Provider Settings
+- The rating source for this can be configured (or disabled) under **Critic Rating Mode** in the Provider Settings
 - _Requires Plex authentication_
 
 ### Plex Image Sync
 
 - An optional Plex automation which syncs the following types of local metadata images back to Shoko and marks them as preferred:
-  - Collection Posters in the configured `Collection Images Root Path`
+  - Collection Posters in the configured **Collection Images Root Path**
   - Local posters from the VFS Root of a series (`poster.ext`, `folder.ext` or `show.ext`)
   - Local backdrops from the VFS Root of a series (`art.ext`, `backdrop.ext`, `background.ext` or `fanart.ext`)
   - Local logos from the VFS Root of a series (`clearlogo.ext` or `logo.ext`)
   - Local episode thumbnails from the VFS Root of a series (with the same base filename as the corresponding episode)
   - Plex's auto generated episode thumbnails (skipped if "TMDB Thumbnails" is enabled or a local thumbnail is present)
 - This allows Shoko and Plex to share the same local image metadata with a single source of truth
-- This will not run during the Plex Metadata Fixup or scheduled Plex Automation Interval unless `Provider Settings > Advanced > Plex Image Sync` is enabled
+- This will not run during the Plex Metadata Fixup or scheduled Plex Automation Interval unless **Provider Settings > Advanced > Plex Image Sync** is enabled
 - _Requires Plex authentication_
 
 ### Shoko Actions
 
-- `Run Import` A button which will make shoko rescan all managed folders for new or unrecognized files
-- `Watch Sync Menu` A button which opens a modal (Sync Watched States Menu) allowing for watched state syncing from Plex to Shoko or Shoko to Plex
-  - This includes any users configured under `Extra Plex Users` in the "Plex Authentication" section unless the `Sync Users` setting excludes them
-  - There is also an `Advanced User Mappings` input available in the modal itself which accepts pipe-delimited groups mapping a Shoko username to one or more Plex users
+- **Run Import** A button which will make shoko rescan all managed folders for new or unrecognized files
+- **Watch Sync Menu** A button which opens a modal (Sync Watched States Menu) allowing for watched state syncing from Plex to Shoko or Shoko to Plex
+  - This includes any users configured under **Extra Plex Users** in the "Plex Authentication" section unless the **Sync Users** setting excludes them
+  - There is also an **Advanced User Mappings** input available in the modal itself which accepts pipe-delimited groups mapping a Shoko username to one or more Plex users
     - The formatting is as follows: `ShokoUser,PlexUser1;PIN,PlexUser2|ShokoUser2,PlexUser3`
     - The only time a PIN is needed is when a Plex home user has one set. Shared accounts do not require one.
-  - When syncing from Plex to Shoko the `Temporary Library Filter` can also be used to import watched states from non-Shoko Relay libraries via physical filename matching
-  - When syncing from Shoko to Plex with `Include Ratings` enabled, both watched and unwatched Plex items are queried so ratings on already-watched episodes can also be updated
+  - When syncing from Plex to Shoko the **Temporary Library Filter** can also be used to import watched states from non-Shoko Relay libraries via physical filename matching
+  - When syncing from Shoko to Plex with **Include Ratings** enabled, both watched and unwatched Plex items are queried so ratings on already-watched episodes can also be updated
     - This makes Shoko→Plex syncs significantly slower on large libraries
   - _Requires Plex authentication_
-- `Purge Missing` A button which will remove files that are no longer present from Shoko
-  - If `Empty Plex Trash Threshold` is configured under `Provider Settings > Advanced`, this will safely empty the trash for your Plex libraries
+- **Purge Missing** A button which will remove files that are no longer present from Shoko
+  - If **Empty Plex Trash Threshold** is configured under **Provider Settings > Advanced**, this will safely empty the trash for your Plex libraries
   - Unlike the "Remove Missing Files" action in Shoko's WebUI this will remove all traces of the files from the Shoko DB
   - This will also remove files that are in folders which the plugin has told Shoko to ignore
-  - Entries will also trigger Shoko's configured `AniDB > MyList Options > Delete Action` when removed
+  - Entries will also trigger Shoko's configured **AniDB > MyList Options > Delete Action** when removed
+
+AnimeThemes Integration:
+Markdown
 
 ## AnimeThemes Integration
 
@@ -263,11 +266,11 @@ The plugin will look for '.webm' theme files in a folder called `!AnimeThemes` (
    - There is a torrent available with over 19000+ themes and a button on the dashboard for downloading themes that aren't in said torrent
    - The button opens the "AnimeThemes Downloader" modal which allows themes to be downloaded by recently added, the current season, or via name filter (up to 10 themes)
    - An endpoint (`/animethemes/webm/download`) is also available for scripted or expanded downloads
-2. Generate a mapping for the videos by clicking the `Build Mapping File` button:
-   - If you have the torrent click the `Import Curated Mapping File` button to download the [current torrent mapping](https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Data/anidb_animethemes_xrefs.csv)
+2. Generate a mapping for the videos by clicking the **Build Mapping File** button:
+   - If you have the torrent click the **Import Curated Mapping File** button to download the [current torrent mapping](https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Data/anidb_animethemes_xrefs.csv)
      - This will overwrite any existing mappings if they exist
    - Mapping the torrent takes ~8 hours (due to rate limits) and generated mappings will be appended to it
-3. Apply the mapping to the VFS by clicking the `Generate` button
+3. Apply the mapping to the VFS by clicking the **Generate** button
    - The themes will be placed in the "Shorts" folder of their respective series
 
 > [!TIP]
@@ -278,15 +281,15 @@ The plugin will look for '.webm' theme files in a folder called `!AnimeThemes` (
 There is also support for generating `Theme.mp3` files as local metadata. This will add them to the VFS automatically and can be run for either a single series or as a batch operation. This process requires Shoko Relay to have access to [FFmpeg/FFprobe](https://ffmpeg.org/download.html). Place system appropriate binaries in one of the following locations: Shoko Server's `Utilities` folder in a subfolder named `FFmpeg` (case sensitive), or the system PATH. This is required due to AnimeThemes not providing the '.mp3' files that Plex requires for this feature (they use '.ogg').
 
 - This is available under the "AnimeThemes: MP3" section of the dashboard
-- Input the path (relative to Shoko or a mapping) to a folder containing an anime series and then click `Generate`
-- The `Audit Theme.mp3 Files` button will check for the availability of an opening for any theme file that isn't tagged as "Opening 1"
+- Input the path (relative to Shoko or a mapping) to a folder containing an anime series and then click **Generate**
+- The **Audit Theme.mp3 Files** button will check for the availability of an opening for any theme file that isn't tagged as "Opening 1"
   - This is for cases where the ED was downloaded before the OP existed on AnimeThemes
-- The `Current Season Filter Toggle` will limit batch operations to anime that started airing in the current season (with a one-month early buffer)
-- The `Force Overwrite Toggle` will overwrite any `Theme.mp3` files found in the configured path (or during a batch)
-- The `Recursive Batch Toggle` (on by default) will enable batch operations on every subfolder of the configured path
+- The **Current Season Filter Toggle** will limit batch operations to anime that started airing in the current season (with a one-month early buffer)
+- The **Force Overwrite Toggle** will overwrite any `Theme.mp3` files found in the configured path (or during a batch)
+- The **Recursive Batch Toggle** (on by default) will enable batch operations on every subfolder of the configured path
 - By default this will grab the first available OP with a fallback to the first ED
-- If you want a specific OP/ED you can enter it under `Slug` i.e. `OP2`
-- Rarely a single AniDB entry will be mapped to multiple AnimeThemes entries. In cases like this the `Off.` or "Index Override" can be set to pick the next match
+- If you want a specific OP/ED you can enter it under **Slug** i.e. `OP2`
+- Rarely a single AniDB entry will be mapped to multiple AnimeThemes entries. In cases like this the **Off.** or "Index Override" can be set to pick the next match
   - Generally this means entering a `1`
 - _Theme.mp3 generation can be run per folder from the [VFS Browser](#vfs-browser) page (uses the default settings)_
 
@@ -296,16 +299,16 @@ There is a mini media player included on the dashboard which will play downloade
 
 ### AnimeThemes Player
 
-Shoko Relay includes a browser based video player designed specifically for local AnimeThemes playback. It can be accessed via the `Open Video Player` icon (clapboard) within the "AnimeThemes: VFS" section of the dashboard, as an embed in Shoko's WebUI under `Settings > Plugins > Shoko Relay > AnimeThemes Player`, or via a dedicated URL: `http(s)://{ShokoHost}:{ShokoPort}/api/plugin/ShokoRelay/player`.
+Shoko Relay includes a browser based video player designed specifically for local AnimeThemes playback. It can be accessed via the **Open Video Player** icon (clapboard) within the "AnimeThemes: VFS" section of the dashboard, as an embed in Shoko's WebUI under **Settings > Plugins > Shoko Relay > AnimeThemes Player**, or via a dedicated URL: `http(s)://{ShokoHost}:{ShokoPort}/api/plugin/ShokoRelay/player`.
 
-There is an included tree view which allows you to browse your themes by `Group > Series` (as they would appear in Plex) or by `Source Folder > Series`. Within the tree view any series which is not associated with Shoko's collection will be greyed out (group view will also place them in the "Missing from Collection" branch). A search box is included which will filter the tree view based on series, group, folder or filename level queries. The filter supports tag-based filtering syntax using `+` (inclusion) and `-` (exclusion) operators. Support for Loop, Shuffle, and Sequential playback is also available via a 4 stage toggle button.
+There is an included tree view which allows you to browse your themes by **Group > Series** (as they would appear in Plex) or by **Source Folder > Series**. Within the tree view any series which is not associated with Shoko's collection will be greyed out (group view will also place them in the "Missing from Collection" branch). A search box is included which will filter the tree view based on series, group, folder or filename level queries. The filter supports tag-based filtering syntax using `+` (inclusion) and `-` (exclusion) operators. Support for Loop, Shuffle, and Sequential playback is also available via a 4 stage toggle button.
 
 > [!TIP]
 > There is a help button in the top right of the video player which will show a full list of keybinds and filters.
 
 #### Favourites
 
-You can mark any theme as a favourite by clicking the heart icon `❤` next to its name in the tree view. Once marked as a favourite the icon for a given item will change to be red in colour and it will be persisted to `favs_animethemes.csv` in the plugin's configuration folder based on its AnimeThemes VideoID. To quickly view only your marked themes, type `favs` into the search bar. This keyword can be combined with other search terms as well as tags (e.g., `+nc favs zanarkand`) to find specific favourites.
+You can mark any theme as a favourite by clicking the heart icon **❤** next to its name in the tree view. Once marked as a favourite the icon for a given item will change to be red in colour and it will be persisted to `favs_animethemes.csv` in the plugin's configuration folder based on its AnimeThemes VideoID. To quickly view only your marked themes, type `favs` into the search bar. This keyword can be combined with other search terms as well as tags (e.g., `+nc favs zanarkand`) to find specific favourites.
 
 ## Additional Information
 
@@ -333,7 +336,7 @@ Shoko Relay has full support for all of Plex's features which involve local meta
 ### Virtual File System (VFS)
 
 > [!IMPORTANT]
-> The VFS is created inside each of Shoko's managed folders: if they are configured as a "Destination", have no type set, or have not been excluded via `Managed Folder Exclusions`. A subfolder named `!ShokoRelayVFS` (renaming it is possible under `Provider Settings > Advanced > VFS Root Path`) will house it. Do not manage anything inside the VFS folders manually.
+> The VFS is created inside each of Shoko's managed folders: if they are configured as a "Destination", have no type set, or have not been excluded via **Managed Folder Exclusions**. A subfolder named `!ShokoRelayVFS` (renaming it is possible under **Provider Settings > Advanced > VFS Root Path**) will house it. Do not manage anything inside the VFS folders manually. By default (**VFS Generation Mode** set to **Automatic**), Shoko Relay creates hard links when Shoko Server runs on Windows and symbolic links on other platforms.
 
 When building the VFS files are placed into folders which are named according to their Shoko SeriesID. Within those folders they will be split into subfolders depending on the type of episode. For regular episodes or specials this means placement into a `Season #` or `Specials` folder. Files placed into those folders are named with the following pattern: `S##E##(-pt#)(-dup#) [{ShokoFileID}]([{isVariation}]).ext` (the parts in parenthesis are conditional). Files with `-pt#` in their name will also have `[{ShokoFileID}]([{isVariation}])` stripped to fully follow the format described in [Combining Episodes](#combining-episodes). To avoid conflicts any file which is a crossover episode will not trigger local metadata/subtitle linking.\
 _The ShokoFileID is unused by Plex and is there purely to help users visualise the file mappings._
@@ -374,9 +377,9 @@ The VFS includes built-in audit functionality that scans existing VFS directorie
 
 #### VFS Browser
 
-In order to help visualise the VFS and all of the files it contains there is a "VFS Browser" page included with the plugin. It can be navigated to by clicking the folder icon in the top right of the "Shoko: VFS" section of the dashboard, as an embed in Shoko's WebUI under `Settings > Plugins > Shoko Relay > VFS Browser`, or by a dedicated URL: `http(s)://{ShokoHost}:{ShokoPort}/api/plugin/ShokoRelay/browser`. Unlike opening the VFS in a normal file browser, this will list the series title and the AniDB/Shoko IDs which correspond to each folder. Each ID will link directly to its source and there is also an included link to the `/metadata/` endpoint for series and seasons. Changing the series title settings will not automatically update cached titles in the VFS Browser; use the refresh button next to the series count in the header to reload them without rebuilding the VFS. VFS regeneration can be called on any series by clicking the "Refresh VFS Folder" `⟳` icon next to its name in the tree view (this avoids having to look up AniDB/Shoko IDs to use the filter on the dashboard). Similar to the refresh button, there is a "Theme.mp3" `♬` button which tracks if a given VFS entry has a local AnimeThemes `.mp3` attached to it or not. Clicking the button will attempt to generate a theme for any series missing one.
+In order to help visualise the VFS and all of the files it contains there is a "VFS Browser" page included with the plugin. It can be navigated to by clicking the folder icon in the top right of the "Shoko: VFS" section of the dashboard, as an embed in Shoko's WebUI under **Settings > Plugins > Shoko Relay > VFS Browser**, or by a dedicated URL: `http(s)://{ShokoHost}:{ShokoPort}/api/plugin/ShokoRelay/browser`. Unlike opening the VFS in a normal file browser, this will list the series title and the AniDB/Shoko IDs which correspond to each folder. Each ID will link directly to its source and there is also an included link to the `/metadata/` endpoint for series and seasons. Changing the series title settings will not automatically update cached titles in the VFS Browser; use the refresh button next to the series count in the header to reload them without rebuilding the VFS. VFS regeneration can be called on any series by clicking the "Refresh VFS Folder" **⟳** icon next to its name in the tree view (this avoids having to look up AniDB/Shoko IDs to use the filter on the dashboard). Similar to the refresh button, there is a "Theme.mp3" **♬** button which tracks if a given VFS entry has a local AnimeThemes `.mp3` attached to it or not. Clicking the button will attempt to generate a theme for any series missing one.
 
-Shoko Relay automatically registers a `VFS Browser` external resource link on every series in Shoko's collection. This links directly to the branch in the tree containing the series in question via `?seriesId={id}`. Global and per-series executable actions (`Build VFS`, `Audit VFS`, `Apply AnimeThemes VFS`, `Sync Watched States`, `Rebuild VFS`, `Refresh Plex Metadata`) are also exposed directly through Shoko's Actions menu and WebUI series pages.
+Shoko Relay automatically registers a **VFS Browser** external resource link on every series in Shoko's collection. This links directly to the branch in the tree containing the series in question via `?seriesId={id}`. Global and per-series executable actions (**Build VFS**, **Audit VFS**, **Apply AnimeThemes VFS**, **Sync Watched States**, **Rebuild VFS**, **Refresh Plex Metadata**) are also exposed directly through Shoko's Actions menu and WebUI series pages.
 
 #### VFS Updates
 
@@ -386,7 +389,7 @@ The VFS will automatically update in the background when Shoko Relay detects any
 - **Video & Episode Flags:** Videos are marked/unmarked as ignored/variation, or episodes are hidden/shown
 - **Series Deletion:** Series are removed from Shoko, pruning their orphaned VFS folders and stale blueprint entries
 - **TMDB Links & Ordering:** TMDB metadata cross-references are added, removed, or changed, or a linked TMDB series' preferred episode ordering changes
-  - This only triggers when `TMDB Episode Numbering` or `Auto Merge TMDB Series` is enabled
+  - This only triggers when **TMDB Episode Numbering** or **Auto Merge TMDB Series** is enabled
 
 Events are batched and debounced automatically, restoring AnimeThemes VFS links and invalidating cached metadata. Plex partial scans (if enabled) and metadata fixups will be triggered immediately unless `Defer VFS Creation` is enabled.
 
@@ -424,15 +427,15 @@ If you prefer separate movie libraries (which is not recommended), Shoko Relay p
 <details>
 <summary><b>Usage</b></summary><br />
 
-- Navigate to `Settings > Metadata Agents`
-- Click `Add Provider` in the Metadata Providers header and supply the following URL:
+- Navigate to **Settings > Metadata Agents**
+- Click **Add Provider** in the Metadata Providers header and supply the following URL:
   - `http(s)://{ShokoHost}:{ShokoPort}/api/plugin/ShokoRelay/movie`
-- Click `Add Agent` in the Metadata Agents header, name it `Shoko Relay Movie` and select it as the primary provider
-- Optional: Under `additional providers` select `Plex NFO Movie` then click the `+`
-- Under `additional providers` select `Plex Local Media` then click the `+`
-- Ensure that the additional provider(s) are above the `Shoko Relay Movie` primary entry and `Save`
-- Create a Plex "Movies" library and point it to a `!ShokoRelayMovieVFS` folder
-- Be sure to set the Scanner to `Plex Movie` and the agent to `Shoko Relay Movie`
+- Click **Add Agent** in the Metadata Agents header, name it `Shoko Relay Movie` and select it as the primary provider
+- Optional: Under **additional providers** select **Plex NFO Movie** then click the **+**
+- Under **additional providers** select **Plex Local Media** then click the **+**
+- Ensure that the additional provider(s) are above the **Shoko Relay Movie** primary entry and **Save**
+- Create a Plex "Movies" library and point it to a **!ShokoRelayMovieVFS** folder
+- Be sure to set the Scanner to **Plex Movie** and the agent to **Shoko Relay Movie**
 
 </details>
 
@@ -466,7 +469,7 @@ With `TMDB Episode Numbering` enabled in the Advanced Provider Settings the foll
 
 #### Curated TMDB Mappings
 
-If you don't have any TMDB links in Shoko it is recommended that you start off with a curated list before auto linking. Simply navigate to `Settings > Metadata > Cross-References` in Shoko and import the following file: [**Shoko: AniDB → TMDB Mappings**](https://gist.github.com/natyusha/129848213161c57101c9f39ed3f263ed)
+If you don't have any TMDB links in Shoko it is recommended that you start off with a curated list before auto linking. Simply navigate to **Settings > Metadata > Cross-References** in Shoko and import the following file: [**Shoko: AniDB → TMDB Mappings**](https://gist.github.com/natyusha/129848213161c57101c9f39ed3f263ed)
 
 #### Alternate TMDB Episode Ordering
 
@@ -478,7 +481,7 @@ If you aren't happy with TMDB's default episode/season structure for a series, y
 
 ### Combining Series & Custom Episode Mappings
 
-This allows shows which are separated on AniDB but part of the same TMDB listing to be combined into a single entry in Plex. To achieve this, click the `VFS Overrides Editor` button in the "Shoko: VFS" section of the dashboard. It will open a modal which will create (or edit an existing) `anidb_vfs_overrides.csv` file in the plugin's config directory. Each line should contain a comma separated list of AniDB IDs you wish to merge. For this to work automatically, all of the AniDB IDs on the line must share the exact same TMDB link. The first ID is the _primary series_ and the others will be merged into it (for both VFS builds and metadata lookups).
+This allows shows which are separated on AniDB but part of the same TMDB listing to be combined into a single entry in Plex. To achieve this, click the **VFS Overrides Editor** button in the "Shoko: VFS" section of the dashboard. It will open a modal which will create (or edit an existing) `anidb_vfs_overrides.csv` file in the plugin's config directory. Each line should contain a comma separated list of AniDB IDs you wish to merge. For this to work automatically, all of the AniDB IDs on the line must share the exact same TMDB link. The first ID is the _primary series_ and the others will be merged into it (for both VFS builds and metadata lookups).
 
 If a secondary series does _not_ share a TMDB link (or if you want to manually map episodes of a single series), you can assign specific season and episode coordinates by appending episode information to the ID. The formatting is available in the details block below:
 
@@ -570,7 +573,7 @@ Most manual actions performed via the dashboard (as well as some direct API requ
 #### How Reports Work
 
 - Reports are stored in the `reports/` subfolder within the plugin's cache directory.
-- When a task completes, a toast notification appears on the dashboard with a `[view report]` link.
+- When a task completes, a toast notification appears on the dashboard with a **[view report]** link.
 - These files are overwritten each time the corresponding task is run.
 - To save a specific report, you must download or copy the text before running that task again.
 - Links to the currently generated reports are available at the bottom of the dashboard in the "Task Reports" section

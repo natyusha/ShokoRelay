@@ -254,10 +254,14 @@ public static partial class ReportHelper
     {
         var mode = Settings.Advanced.MovieGenerationMode;
         string modeName = typeof(MovieGenerationMode).GetField(mode.ToString())?.GetCustomAttribute<DisplayAttribute>()?.Name ?? mode.ToString();
+        var vfsMode = Settings.Advanced.VfsGenerationMode;
+        string vfsModeName = typeof(VfsGenerationMode).GetField(vfsMode.ToString())?.GetCustomAttribute<DisplayAttribute>()?.Name ?? vfsMode.ToString();
+        string linkModeDisplay = vfsMode == VfsGenerationMode.Automatic ? $"{vfsModeName} ({(VfsShared.ShouldUseHardLinks() ? "Hard Links" : "Symbolic Links")})" : vfsModeName;
 
         var stats = new Dictionary<string, object>
         {
             ["Elapsed Time"] = $"{result.TotalElapsed.TotalSeconds:F2}s",
+            ["VFS Generation Mode"] = linkModeDisplay,
             ["Movie Generation Mode"] = modeName,
             ["Series Processed"] = result.SeriesProcessed,
             ["Consolidated (Overrides)"] = result.ConsolidatedSeries,
