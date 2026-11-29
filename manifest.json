@@ -16,6 +16,34 @@
   "icon_url": "https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Assets/shoko-relay-icon.png",
   "releases": [
     {
+      "version": "1.0.1",
+      "tag": "v1.0.1",
+      "source_revision": "8b37fd9d0bcd70ea2dae5bff25f83e3a0ef6097e",
+      "released_at": "2026-11-29T17:57:13Z",
+      "channel": "Stable",
+      "release_notes": "Some Windows users have reported issues getting Plex to scan in symlinks from the local file system. This release addresses that issue by adding support for hard linking in the VFS.\r\n\r\n**Changes:**\r\n- Update VfsShared.TryCreateLink and AnimeThemesMapping cleanup to support hard links\r\n- Add VfsGenerationMode (Automatic, Symbolic Links, Hard Links) to AdvancedConfig\r\n- Include resolved VFS Generation Mode in shoko-vfs-build.report\r\n- Update README.md and dashboard settings help text\r\n\r\n**Full Changelog**: https://github.com/natyusha/ShokoRelay/compare/v1.0.0...v1.0.1",
+      "archives": [
+        {
+          "runtime": "linux-arm64",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.1/ShokoRelay-v1.0.1_linux-arm64.zip",
+          "checksum": "sha256:d3c8a4fb023f4bcbed37fa3be221c72bfddd5eae230ee2b8362630ffab454950"
+        },
+        {
+          "runtime": "linux-x64",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.1/ShokoRelay-v1.0.1_linux-x64.zip",
+          "checksum": "sha256:6eac45917f5b344a0f779aefcaa4b9bb6a2c0ec5cbbaa448488810ce860162e4"
+        },
+        {
+          "runtime": "win-x64",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.1/ShokoRelay-v1.0.1_win-x64.zip",
+          "checksum": "sha256:a5d2d9fe7dfe393a8ff97962bd69488ca8afe335c40ccbf088933642452b2931"
+        }
+      ]
+    },
+    {
       "version": "1.0.0",
       "tag": "v1.0.0",
       "source_revision": "7fff3bd1c6a8cc951cf10c624eca9d8ebca989aa",
