@@ -123,7 +123,7 @@ Enable the following options in Shoko to ensure that Plex has at least one sourc
 > If you previously used the legacy `ShokoRelay.bundle` you can simply convert your existing libraries to the new agent. This allows you to maintain watched states and video preview thumbnails. Files that end up with different episode assignments will _not_ migrate correctly and will have to be handled manually (this is guaranteed for "Other" type episodes that were in Season -4).\
 > _Running "Refresh All Metadata" for the converted libraries is required after the first scan completes._
 
-- The standard Shoko Relay agent setup requires a `TV Shows` type library to be created (or an existing one to be used)
+- The standard Shoko Relay agent setup requires a "TV Shows" type library to be created (or an existing one to be used)
 - Under **Add Folders** be sure to only enter the path to `!ShokoRelayVFS` (or the configured **VFS Root Path**) as the directory
 - Under **Advanced** simply change the Scanner of the library to **Plex TV Series** and the Agent to **Shoko Relay**
   - You can override Provider Settings on a per-library basis by adding an additional Metadata Provider with `/options/` appended
@@ -184,7 +184,7 @@ com.plexapp.agents.shokorelay
     - A full sync may need to be run if Shoko or Plex downtime exceeds the considered time period
   - _Requires Plex authentication_
 - **Import Int.** An input which will schedule Shoko to import new or unrecognized files every `N` hours
-  - Make sure to set **AniDB > Update Options > Files With Missing Info** to "Never" if you use this
+  - Make sure **Settings > Scheduled Actions > Download Missing Linked Metadata** has no triggers (manual only) if you use this
 - The scheduled tasks above can be disabled by setting their configured interval to `0`.
 
 #### Run Plex Automation Now
@@ -250,9 +250,6 @@ Applying a hyphenated suffix to the image that matches Plex's naming conventions
   - Unlike the "Remove Missing Files" action in Shoko's WebUI this will remove all traces of the files from the Shoko DB
   - This will also remove files that are in folders which the plugin has told Shoko to ignore
   - Entries will also trigger Shoko's configured **AniDB > MyList Options > Delete Action** when removed
-
-AnimeThemes Integration:
-Markdown
 
 ## AnimeThemes Integration
 
@@ -533,20 +530,20 @@ Sometimes you may encounter a single episode which is split across multiple file
 
 If `Assumed Content Ratings` are enabled in the Provider Settings the [target audience](https://anidb.net/tag/2606/animetb) and [content indicator](https://anidb.net/tag/2604/animetb) tags from AniDB will be used to roughly match the [TV Parental Guidelines](https://www.tvguidelines.org/resources/TheRatings.pdf) system. These ratings will take precedence over any ratings that TMDB might provide. The target audience tags will be checked for ratings from most restrictive to least, then the content indicators will be appended. If the tag weights for the content indicators are high enough (≥ 400 or ★★☆) the rating will be raised to compensate. A general overview is listed in the table below:
 
-| Tag                        | Rating  |
-| :------------------------- | :------ |
-| Kodomo                     | TV-Y    |
-| Mina                       | TV-G    |
-| Shoujo, Shounen            | TV-PG   |
-| Josei, Seinen              | TV-14   |
-| Sexual Humour              | TV-\*-D |
-| Nudity, Sex                | TV-\*-S |
-| ★★☆ Violence               | TV-14-V |
-| ★★☆ Nudity, ★⯪☆ Sex        | TV-14-S |
-| Borderline Porn (override) | TV-MA   |
-| ★★⯪ Nudity, ★★☆ Sex        | TV-MA-S |
-| ★★⯪ Violence               | TV-MA-V |
-| 18 Restricted (override)   | X       |
+| Tag                         | Rating  |
+| :-------------------------- | :------ |
+| Kodomo                      | TV-Y    |
+| Mina                        | TV-G    |
+| Shoujo, Shounen             | TV-PG   |
+| Josei, Seinen               | TV-14   |
+| Sexual Humour               | TV-\*-D |
+| Nudity, Sex                 | TV-\*-S |
+| **★★☆** Violence            | TV-14-V |
+| **★★☆** Nudity, **★⯪☆** Sex | TV-14-S |
+| Borderline Porn (override)  | TV-MA   |
+| **★★⯪** Nudity, **★★☆** Sex | TV-MA-S |
+| **★★⯪** Violence            | TV-MA-V |
+| 18 Restricted (override)    | X       |
 
 ### Task Reports
 

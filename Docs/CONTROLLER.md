@@ -77,7 +77,7 @@ GET  /reports/{fileName}                                       -> GetReport
 - Authentication: When `Advanced.RequireAuth` is enabled, all endpoints under `DashboardController`, `ShokoController`, `PlexController`, and `AnimeThemesController` require Shoko administrator authentication.
   - This can be done using Shoko's standard `apikey` header for Swagger/curl, or the dashboard's `HttpOnly` session cookie via `POST /auth/login`.
     - Cookie-authenticated requests leave Shoko's `IActorContext` actor as system.
-  - This excludes static UI pages/assets (`/dashboard`, `/browser`, `/player`, `/dashboard/{\*path}`, `/theme.css`), `/auth/login`, `/auth/logout`, `/auth/verify`, and `MetadataController` (Plex requirement).
+  - This excludes static UI pages/assets (`/dashboard`, `/browser`, `/player`, `/dashboard/{*path}`, `/theme.css`), `/auth/login`, `/auth/logout`, `/auth/verify`, and `MetadataController` (Plex requirement).
   - When set to `Allow Player Access`, the read-only AnimeThemes Player data endpoints (`/webm/tree`, `/webm/stream`, and `GET /animethemes/webm/favourites`) are also accessible without authentication.
     - Restricted-tag visibility filtering is not applied to player listings.
   - The following endpoint is also excluded: `POST /plex/webhook` (validated via server UUID and user rules).
@@ -362,39 +362,52 @@ GET /reports/credits                                           -> GetCreditRepor
 ### Shoko Extras
 
 ```
-POST /map-symlinks                                             -> ProcessSourceLinks
-     [?mapFile={path}&purgeLinks={true|false}&queue={true|false}]
-
 POST /shoko/purge-relay-custom-images                          -> PurgeLocalImages
 POST /shoko/purge-all-custom-images                            -> PurgeAllLocalImages
+```
+
+- `PurgeLocalImages` removes and purges all Shoko Relay uploaded custom user-submitted posters and Plex-generated episode screenshots from Shoko.
+- `PurgeAllLocalImages` removes and purges all custom user-submitted posters and Plex-generated episode screenshots from Shoko.
+
+##### Notes:
+
+- Each report is grouped by normalized key with merged variants appended after `;`.
+
+---
+
+### Shoko Extras
+
+```
+POST /shoko/purge-relay-custom-images                          -> PurgeLocalImages
+POST /shoko/purge-all-custom-images                            -> PurgeAllLocalImages
+```
+
+- `PurgeLocalImages` removes and purges all Shoko Relay uploaded custom user-submitted posters and Plex-generated episode screenshots from Shoko.
+- `PurgeAllLocalImages` removes and purges all custom user-submitted posters and Plex-generated episode screenshots from Shoko.
+
+##### Notes:
+
+- `PurgeAllLocalImages` will be removed once Shoko's v3 API has similar functionality.
+
+---
+
+### Symlink Mapping
+
+```
+POST /map-symlinks                                             -> ProcessSourceLinks
+     [?mapFile={path}&purgeLinks={true|false}&queue={true|false}]
 ```
 
 - `ProcessSourceLinks` manages relative symlinks from protected source folders to the library based on a text-based mapping file, or purges existing links.
   - `mapFile`: (required if not purging) path to the `.txt` file relative to the Import Root (e.g., `!Source/symlinks.txt`).
     - Enforces boundary validation and `.txt` extension checks to prevent directory traversal.
   - `purgeLinks`: (default false) set to true to recursively remove all symlinks and `_attach` folders in the import roots.
-- `PurgeLocalImages` removes and purges all Shoko Relay uploaded custom user-submitted posters and Plex-generated episode screenshots from Shoko.
-- `PurgeAllLocalImages` removes and purges all custom user-submitted posters and Plex-generated episode screenshots from Shoko.
-
-##### Notes:
-
-- If `purgeLinks` is `true`:
-  - It explicitly excludes the configured VFS / AnimeThemes / Posters root folders and never deletes physical media files.
-- If `purgeLinks` is `false` (default):
-  - Source paths are resolved relative to the directory containing the mapping file.
-  - Destination paths are resolved relative to the Import Root and validated against path traversal outside the root.
-  - Sidecar files (any file starting with `{baseName}`) and attachment folders (directories named `{baseName}_attachments`) are automatically identified and renamed to match the destination.
-    - The `_attachments` folders are renamed to `_attach` at the destination to allow the `purgeLinks` operation to delete them without touching the originals.
-
----
-
-**Mapping File Format:**
 
 The mapping file uses a pipe-delimited (`|`) and semicolon-delimited (`;`) structure. While designed for multiple scripts, this plugin specifically extracts the source path, destination path, and tags.
 
 `"original_path";comment;tag1,tag2|"symlink_path";comment;ext|title|subgroup|"audio_path";comment;lang;name`
 
-**Plugin Logic:**
+##### Plugin Logic:
 
 - Segment 1 (Source):
   - `Path`: Extracted from the first double-quoted string.
@@ -406,15 +419,16 @@ The mapping file uses a pipe-delimited (`|`) and semicolon-delimited (`;`) struc
 
 ##### Notes:
 
-- Sidecar Renaming: Sidecars are renamed by replacing the source base name with the tagged destination base name.
-- Attachment Handling:
-  - Source Convention: The original attachment folders must end in `_attachments` (e.g., `Anime_attachments`).
-  - Destination Result: The plugin creates a physical folder at the destination ending in `_attach` (e.g., `Anime_attach`).
-  - Internal contents (fonts) are linked as individual relative file symlinks.
-  - This distinction ensures the `purgeLinks` command can safely remove generated links without touching original source files.
-- Relative Pathing: Links are created with relative targets. They remain valid as long as the relative depth between the source and destination remains consistent.
-- Bookkeeping: Lines that are successfully processed are automatically prefixed with `#` to prevent redundant processing in future runs.
-- `PurgeAllLocalImages` will be removed once Shoko's v3 API has similar functionality.
+- If `purgeLinks` is `true`:
+  - Explicitly excludes the configured VFS / AnimeThemes / Posters root folders and never deletes physical media files.
+- If `purgeLinks` is `false` (default):
+  - Source paths are resolved relative to the directory containing the mapping file.
+  - Destination paths are resolved relative to the Import Root and validated against path traversal outside the root.
+  - Sidecar Renaming: Sidecar files (any file starting with `{baseName}`) are linked and renamed by replacing the source base name with the tagged destination base name.
+  - Attachment Handling: Source folders ending in `_attachments` (e.g., `Anime_attachments`) are created as physical `_attach` folders at the destination (e.g., `Anime_attach`)
+    - Their contents (fonts) will be linked as individual relative file symlinks, allowing `purgeLinks` to remove them without touching the originals
+  - Relative Pathing: Links are created with relative targets and remain valid as long as the relative depth between the source and destination remains consistent.
+  - Bookkeeping: Lines that are successfully processed are automatically prefixed with `#` to prevent redundant processing in future runs.
 
 ---
 
