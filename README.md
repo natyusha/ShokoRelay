@@ -418,7 +418,7 @@ If you prefer separate movie libraries (which is not recommended), Shoko Relay p
 #### Caveats
 
 - Shoko groups that blend series and movies will be split across two entirely separate Plex libraries, breaking the chronological viewing order that Plex would usually provide for them
-- For Shoko series entries containing multiple movies, symlinks for specials will be duplicated across each movie as there is no way to automatically determine which one it belongs to
+- For Shoko series entries containing multiple movies, VFS entries for specials will be duplicated across each movie as there is no way to automatically determine which one it belongs to
 - Plex Movie libraries do not support individual metadata for specials, so they will be relegated to generic "Local Extras" without descriptions or any other metadata
 
 <details>
@@ -547,7 +547,7 @@ If `Assumed Content Ratings` are enabled in the Provider Settings the [target au
 
 ### Task Reports
 
-Most manual actions performed via the dashboard (as well as some direct API requests) generate a detailed report. These reports help you verify which items were processed and troubleshoot any skipped files or errors. A list of the actions which generate a log is provided below:
+Most manual actions performed via the dashboard (as well as some direct API requests) generate a detailed report. These reports help you verify which items were processed and troubleshoot any skipped files or errors. A list of the actions which generate a report is provided below:
 
 | Dashboard Action                      | Report Filename                 |
 | :------------------------------------ | :------------------------------ |
