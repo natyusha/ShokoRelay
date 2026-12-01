@@ -187,6 +187,14 @@ public static class MapHelper
         var distinctVideos = seriesEpisodes.SelectMany(tuple => tuple.Videos).DistinctBy(video => video.LocalID).ToList();
         var videoFileNameCache = distinctVideos.ToDictionary(video => video.LocalID, video => Path.GetFileName(video.Files.FirstOrDefault()?.Path ?? string.Empty));
         var episodeFileLists = seriesEpisodes.ToDictionary(tuple => tuple.Episode.ID, tuple => tuple.Videos.OrderBy(video => videoFileNameCache.GetValueOrDefault(video.LocalID, string.Empty)).ToList());
+        var splitPartGroups = seriesEpisodes
+            .SelectMany(tuple =>
+                tuple
+                    .Videos.Where(video => VfsHelper.HasPlexSplitTag(videoFileNameCache.GetValueOrDefault(video.LocalID, string.Empty)))
+                    .GroupBy(video => video.IsVariation)
+                    .Select(group => (Key: (tuple.Episode.ID, IsVariation: group.Key), Videos: group.OrderBy(video => videoFileNameCache.GetValueOrDefault(video.LocalID, string.Empty)).ToList()))
+            )
+            .ToDictionary(item => item.Key, item => item.Videos);
         var allVideos = distinctVideos.OrderBy(video => videoFileNameCache[video.LocalID]).ToList();
 
         // Pass 1: Resolve all coordinates and crossover statuses once
@@ -292,10 +300,11 @@ public static class MapHelper
 
             var (coords, deduped) = info;
             var firstEpisode = deduped[0].Episode;
-            var fileList = episodeFileLists.GetValueOrDefault(firstEpisode.ID);
-            var (fileIndex, fileCount) = (fileList?.FindIndex(item => item.LocalID == video.LocalID) ?? 0, fileList?.Count ?? 1);
             string fileName = Path.GetFileName(video.Files?.FirstOrDefault()?.Path ?? "");
-            bool allowPart = fileCount > 1 && VfsHelper.HasPlexSplitTag(fileName) && deduped.Select(entry => entry.Episode.Type).Distinct().Count() <= 1;
+            bool hasSplitTag = VfsHelper.HasPlexSplitTag(fileName);
+            var splitList = hasSplitTag ? splitPartGroups.GetValueOrDefault((firstEpisode.ID, video.IsVariation)) : null;
+            var (fileIndex, fileCount) = hasSplitTag && splitList != null ? (splitList.FindIndex(item => item.LocalID == video.LocalID), splitList.Count) : (0, 1);
+            bool allowPart = fileCount > 1 && fileIndex >= 0 && hasSplitTag && deduped.Select(entry => entry.Episode.Type).Distinct().Count() <= 1;
 
             // TMDB Episode metadata override for multi-part files
             IEpisode? tmdbEpisode = null;

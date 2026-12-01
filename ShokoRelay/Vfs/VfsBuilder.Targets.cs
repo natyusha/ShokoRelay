@@ -28,6 +28,7 @@ public partial class VfsBuilder
                 EnsureDirectory(seasonPath, state.Session);
 
                 int? versionIndex = GetNextVersionIndex(state, versionCounters, mapping, out bool hasPeer);
+                bool isMultiPart = hasPeer && mapping.PartCount > 1 && mapping.PartIndex.HasValue;
 
                 (string Folder, string Subtype) extraSeason = PlexMapping.TryGetExtraSeason(mapping.Coords.Season, out var extraMatch) ? extraMatch : ("Featurettes", "featurette");
 
@@ -38,8 +39,8 @@ public partial class VfsBuilder
                         state.ExtraPad.GetValueOrDefault(mapping.Coords.Season, 1),
                         Path.GetExtension(sourceInfo.SourcePath),
                         state.DisplayTitle,
-                        hasPeer ? mapping.PartIndex : null,
-                        hasPeer ? mapping.PartCount : 1,
+                        isMultiPart ? mapping.PartIndex : null,
+                        isMultiPart ? mapping.PartCount : 1,
                         versionIndex,
                         mapping.IsVariation,
                         metadataService
@@ -50,9 +51,9 @@ public partial class VfsBuilder
                             state.EpisodePad,
                             Path.GetExtension(sourceInfo.SourcePath),
                             mapping.Video!.LocalID,
-                            mapping.PartCount > 1 && mapping.PartIndex.HasValue,
-                            hasPeer ? mapping.PartIndex : null,
-                            hasPeer ? mapping.PartCount : 1,
+                            isMultiPart,
+                            isMultiPart ? mapping.PartIndex : null,
+                            isMultiPart ? mapping.PartCount : 1,
                             versionIndex,
                             mapping.IsVariation
                         )
@@ -131,15 +132,16 @@ public partial class VfsBuilder
             EnsureDirectory(moviePath, state.Session);
 
             int? versionIndex = GetNextVersionIndex(state, movieVersionCounters, mapping, out bool hasPeer);
+            bool isMultiPart = hasPeer && mapping.PartCount > 1 && mapping.PartIndex.HasValue;
 
             string fileName = VfsHelper.SanitizeName(
                 VfsHelper.BuildMovieFileName(
                     mapping,
                     Path.GetExtension(sourceInfo.SourcePath),
                     mapping.Video.LocalID,
-                    mapping.PartCount > 1 && mapping.PartIndex.HasValue,
-                    hasPeer ? mapping.PartIndex : null,
-                    hasPeer ? mapping.PartCount : 1,
+                    isMultiPart,
+                    isMultiPart ? mapping.PartIndex : null,
+                    isMultiPart ? mapping.PartCount : 1,
                     versionIndex,
                     mapping.IsVariation
                 )

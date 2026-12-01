@@ -342,7 +342,11 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
                 {
                     string seasonFolder = VfsHelper.SanitizeName(PlexMapping.GetSeasonFolder(mapping.Coords.Season));
                     string destinationName =
-                        Path.GetFileNameWithoutExtension(VfsHelper.BuildStandardFileName(mapping, episodePad, "", mapping.Video.LocalID)) + name[parentBase.Length..] + Path.GetExtension(file);
+                        Path.GetFileNameWithoutExtension(
+                            VfsHelper.BuildStandardFileName(mapping, episodePad, "", mapping.Video.LocalID, mapping.PartCount > 1 && mapping.PartIndex.HasValue, isVariation: mapping.IsVariation)
+                        )
+                        + name[parentBase.Length..]
+                        + Path.GetExtension(file);
 
                     foreach (var vfsSeriesPath in vfsSeriesPaths)
                     {

@@ -207,15 +207,13 @@ public static partial class VfsHelper
     /// <returns>A formatted VFS filename string.</returns>
     private static string FormatVfsFileName(string baseName, MapHelper.FileMapping mapping, string extension, int fileId, bool omitFileId, int? partIndex, int? partCount, int? versionIndex, bool isVariation)
     {
-        string name = baseName;
         int totalParts = partCount ?? mapping.PartCount;
         if (totalParts > 1)
-            name += $"-pt{partIndex ?? mapping.PartIndex}";
-        else if (versionIndex.HasValue)
-            name += $"-dup{versionIndex}";
+            return $"{baseName}{(isVariation ? "[variation]" : "")}-pt{partIndex ?? mapping.PartIndex}{extension}";
 
+        string name = versionIndex.HasValue ? $"{baseName}-dup{versionIndex}" : baseName;
         string result = omitFileId ? name : $"{name} [{fileId}]";
-        if (isVariation && totalParts <= 1)
+        if (isVariation)
             result += "[variation]";
         return result + extension;
     }
@@ -250,7 +248,7 @@ public static partial class VfsHelper
         string part = totalParts > 1 ? $"-pt{partIndex ?? mapping.PartIndex}" : (versionIndex.HasValue ? $"-dup{versionIndex}" : "");
 
         string name = $"{episode}{part} ❯ {CleanEpisodeTitleForFilename(TextHelper.ResolveEpisodeTitle(mapping.PrimaryEpisode, seriesTitle, metadataService: metadataService))}";
-        if (isVariation && totalParts <= 1)
+        if (isVariation)
             name += "[variation]";
         return SanitizeName(name + extension);
     }
