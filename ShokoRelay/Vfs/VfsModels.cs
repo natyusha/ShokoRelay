@@ -31,6 +31,7 @@ public record RootCleanupDetails(string Path, long ElapsedMs);
 /// <param name="SeriesDetails">List of detailed processing stats for each series.</param>
 /// <param name="CleanupDetails">Details regarding root folder deletions.</param>
 /// <param name="TotalElapsed">Total time taken for the entire operation.</param>
+/// <param name="SkippedFolders">Optional list of managed folders skipped because they are source-only or excluded.</param>
 public record VfsBuildResult(
     string RootPath,
     int SeriesProcessed,
@@ -42,7 +43,8 @@ public record VfsBuildResult(
     int PlannedLinks,
     List<SeriesProcessDetails> SeriesDetails,
     List<RootCleanupDetails> CleanupDetails,
-    TimeSpan TotalElapsed
+    TimeSpan TotalElapsed,
+    List<string>? SkippedFolders = null
 );
 
 /// <summary>Result returned by <see cref="VfsBuilder.Audit"/>.</summary>

@@ -269,8 +269,17 @@ public static partial class ReportHelper
             ["Links Skipped"] = result.Skipped,
             ["Errors"] = result.Errors.Count,
         };
+        if (result.SkippedFolders is { Count: > 0 } skippedFolders)
+            stats["Skipped Managed Folders"] = skippedFolders.Count;
 
         var items = new List<string>();
+        if (result.SkippedFolders is { Count: > 0 } skippedManagedFolders)
+        {
+            items.Add("Skipped Managed Folders:");
+            items.AddRange(skippedManagedFolders.Select(folderInfo => $"  {folderInfo}"));
+            items.Add("");
+        }
+
         if (result.CleanupDetails.Any())
         {
             items.Add("Cleanup Details:");

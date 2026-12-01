@@ -39,18 +39,21 @@ public class MetadataController(
         SafeRequest(() =>
         {
             bool isMovie = IsMovieRoute() || string.Equals(Request.Query["type"], "1");
+            string scheme = ConfigProvider.GetEffectiveAgentScheme(isMovie);
+            string baseTitle = isMovie ? $"{ShokoRelayConstants.Name} Movie" : ShokoRelayConstants.Name;
+            string title = ConfigProvider.GetEffectiveCustomName(isMovie) is { } customName ? $"{baseTitle} ({customName})" : baseTitle;
             return Ok(
                 new
                 {
                     MediaProvider = new
                     {
-                        identifier = isMovie ? ShokoRelayConstants.MovieAgentScheme : ShokoRelayConstants.AgentScheme,
-                        title = isMovie ? $"{ShokoRelayConstants.Name} Movie" : ShokoRelayConstants.Name,
+                        identifier = scheme,
+                        title,
                         version = ShokoRelayConstants.Version,
                         Types = (isMovie ? [PlexConstants.TypeMovie] : new[] { PlexConstants.TypeShow, PlexConstants.TypeSeason, PlexConstants.TypeEpisode }).Select(typeId => new
                         {
                             type = typeId,
-                            Scheme = new[] { new { scheme = isMovie ? ShokoRelayConstants.MovieAgentScheme : ShokoRelayConstants.AgentScheme } },
+                            Scheme = new[] { new { scheme } },
                         }),
                         Feature = new[] { new { type = "metadata", key = "/metadata" }, new { type = "match", key = "/matches" }, new { type = "collection", key = "/collections" } },
                     },
@@ -201,7 +204,7 @@ public class MetadataController(
                 ?? series.GetPreferredImageUrl(ImageEntityType.Primary, Settings.TmdbImageLanguage, true)
                 ?? tmdbMovie?.GetPreferredImageUrl(ImageEntityType.Primary, Settings.TmdbImageLanguage, true);
             movieMetadata["score"] = 100;
-            return WrapInContainer(movieMetadata, ShokoRelayConstants.MovieAgentScheme);
+            return WrapInContainer(movieMetadata, ConfigProvider.GetEffectiveAgentScheme(isMovie: true));
         });
 
     /// <summary>Represents the JSON body of a Plex matching request.</summary>
@@ -258,7 +261,7 @@ public class MetadataController(
             {
                 var (episode, movieContext, tmdbMovie) = TryResolveMovieContext(ratingKey, allowNumeric: isMovieEndpoint);
                 return episode != null && movieContext != null
-                    ? WrapInContainer(mapper.MapMovie(episode, movieContext, tmdbMovie), ShokoRelayConstants.MovieAgentScheme)
+                    ? WrapInContainer(mapper.MapMovie(episode, movieContext, tmdbMovie), ConfigProvider.GetEffectiveAgentScheme(isMovie: true))
                     : TryResolveFallbackNumericMovie(ratingKey);
             }
 
@@ -314,7 +317,7 @@ public class MetadataController(
         SafeRequest(() =>
             PlexHelper.IsMovieKey(ratingKey) ? EmptyMatch()
             : mapper.GetSeriesContext(ratingKey) is not { } context ? NotFound()
-            : WrapInPagedContainer(context.FileData.Seasons.SelectMany(season => mapper.BuildEpisodeList(context, season)), ShokoRelayConstants.AgentScheme)
+            : WrapInPagedContainer(context.FileData.Seasons.SelectMany(season => mapper.BuildEpisodeList(context, season)), ConfigProvider.GetEffectiveAgentScheme())
         );
 
     /// <summary>Enumerates all available artwork for the specified ratingKey.</summary>
@@ -353,7 +356,7 @@ public class MetadataController(
             )
             {
                 var (episode, movieContext, tmdbMovie) = TryResolveMovieContext(ratingKey, allowNumeric: isMovieEndpoint);
-                return episode == null || movieContext == null ? NotFound() : OkImages(ExtractImages(mapper.MapMovie(episode, movieContext, tmdbMovie)), ShokoRelayConstants.MovieAgentScheme);
+                return episode == null || movieContext == null ? NotFound() : OkImages(ExtractImages(mapper.MapMovie(episode, movieContext, tmdbMovie)), ConfigProvider.GetEffectiveAgentScheme(isMovie: true));
             }
 
             var context = mapper.GetSeriesContext(ratingKey);
@@ -362,7 +365,7 @@ public class MetadataController(
                 var (fallbackEpisode, fallbackContext, fallbackTmdbMovie) = TryResolveMovieContext(ratingKey, allowNumeric: true);
                 return fallbackEpisode == null || fallbackContext == null
                     ? NotFound()
-                    : OkImages(ExtractImages(mapper.MapMovie(fallbackEpisode, fallbackContext, fallbackTmdbMovie)), ShokoRelayConstants.MovieAgentScheme);
+                    : OkImages(ExtractImages(mapper.MapMovie(fallbackEpisode, fallbackContext, fallbackTmdbMovie)), ConfigProvider.GetEffectiveAgentScheme(isMovie: true));
             }
 
             if (PlexHelper.IsEpisodeKey(ratingKey))
@@ -379,7 +382,7 @@ public class MetadataController(
             else
                 images = ExtractImages(mapper.MapSeries(context));
 
-            return OkImages(images, ShokoRelayConstants.AgentScheme);
+            return OkImages(images, ConfigProvider.GetEffectiveAgentScheme());
         });
 
     /// <summary>Returns an empty extras container to satisfy Plex's automated metadata queries.</summary>
@@ -521,7 +524,7 @@ public class MetadataController(
         int.TryParse(ratingKey, out int numericId)
         && MetadataService.GetShokoEpisodeByID(numericId) is { } fallbackEpisode
         && mapper.GetSeriesContext(fallbackEpisode.ShokoSeriesID.ToString()) is { } fallbackContext
-            ? WrapInContainer(mapper.MapMovie(fallbackEpisode, fallbackContext, fallbackEpisode.GetLinkedMovies(MetadataSource.TMDB)?.FirstOrDefault()), ShokoRelayConstants.MovieAgentScheme)
+            ? WrapInContainer(mapper.MapMovie(fallbackEpisode, fallbackContext, fallbackEpisode.GetLinkedMovies(MetadataSource.TMDB)?.FirstOrDefault()), ConfigProvider.GetEffectiveAgentScheme(isMovie: true))
             : NotFound();
 
     /// <summary>Parses the ratingKey and resolves the corresponding episode, part index, and file mapping from the VFS collection.</summary>

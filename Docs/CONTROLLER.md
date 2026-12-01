@@ -157,6 +157,10 @@ GET  /metadata/{ratingKey}/extras                              -> GetMetadataExt
 
 - Advanced Provider Overrides: Users can specify provider options directly via the base URL in Plex by appending an `options` segment.
   - Example: `http(s)://{ShokoHost}:{ShokoPort}/api/plugin/ShokoRelay/options/SeriesTitleLanguage=EN;TmdbImageLanguage=EN`
+  - Because Plex requires every added Metadata Provider to have a unique `identifier`, `/options/{overrides}` appends a suffix to the scheme
+    - The format is as follows: `tv.plex.agents.custom.shoko.{customName}` and `tv.plex.agents.custom.shoko.movie.{customName}`, defaulting to `options` (`tv.plex.agents.custom.shoko.options`).
+  - To add multiple `/options/` providers in Plex, set `CustomName=<name>` inside the overrides (e.g. `.../options/CustomName=english;SeriesTitleLanguage=EN;TmdbImageLanguage=EN`).
+    - Non-alphanumeric characters are normalized to `-`.
   - Any setting under `#region Provider Config` in `RelayConfig.cs` can be overridden per-request. Semicolons are used as delimiters.
   - Settings primarily utilized by background automations or Quick Actions (e.g., `CollectionImages`, `CriticRatingMode`) fall outside the scope of Plex's active metadata requests.
   - These settings will fallback to the globally configured dashboard values.

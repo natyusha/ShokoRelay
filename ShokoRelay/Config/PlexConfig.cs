@@ -27,6 +27,10 @@ public enum PlexLibraryType
 /// <summary>Runtime representation of a Plex library section discovered on a server.</summary>
 public class PlexLibraryTarget
 {
+    /// <summary>Metadata agent identifier.</summary>
+    [Browsable(false)]
+    public string Agent { get; set; } = "";
+
     /// <summary>Section ID.</summary>
     [Browsable(false)]
     public int SectionId { get; set; } = 0;

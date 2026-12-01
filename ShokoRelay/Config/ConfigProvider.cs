@@ -2,6 +2,7 @@ using System.Collections;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Shoko.Abstractions.Plugin;
@@ -253,38 +254,59 @@ public partial class ConfigProvider : IDisposable
 
     /// <summary>Return the current settings, applying any path or query overrides from the current HTTP request.</summary>
     /// <returns>The effective <see cref="RelayConfig"/> instance.</returns>
-    public RelayConfig GetEffectiveSettings()
+    public RelayConfig GetEffectiveSettings() => ResolveEffectiveContext().Settings;
+
+    /// <summary>Gets the sanitized custom provider suffix when the active request uses an <c>/options/</c> route; otherwise <c>null</c>.</summary>
+    /// <param name="isMovie">Whether the active response targets a movie provider scheme.</param>
+    /// <returns>The custom suffix (defaulting to <c>options</c>), or <c>null</c> for non-options routes.</returns>
+    public string? GetEffectiveCustomName(bool isMovie = false) => ResolveEffectiveContext().CustomName is { } rawCustomName ? SanitizeCustomName(rawCustomName, isMovie) : null;
+
+    /// <summary>Resolves the active Plex metadata provider identifier scheme for the current HTTP request.</summary>
+    /// <param name="isMovie">Whether the active response targets a movie provider scheme.</param>
+    /// <returns>The base agent scheme or custom <c>/options/</c>-suffixed agent scheme.</returns>
+    public string GetEffectiveAgentScheme(bool isMovie = false)
+    {
+        string baseScheme = isMovie ? ShokoRelayConstants.MovieAgentScheme : ShokoRelayConstants.AgentScheme;
+        return GetEffectiveCustomName(isMovie) is { } suffix ? $"{baseScheme}.{suffix}" : baseScheme;
+    }
+
+    /// <summary>Resolves and caches both the effective <see cref="RelayConfig"/> and optional <c>CustomName</c> suffix for the active HTTP request.</summary>
+    /// <returns>A tuple containing the effective configuration and raw custom provider suffix (or <c>null</c> on non-options routes).</returns>
+    private (RelayConfig Settings, string? CustomName) ResolveEffectiveContext()
     {
         var settings = GetSettings();
         var httpContext = _httpContextAccessor?.HttpContext;
         if (httpContext == null)
-            return settings;
+            return (settings, null);
 
         // Synchronize access to HttpContext.Items and Request metadata across parallel worker threads
         lock (httpContext.Items)
         {
-            if (httpContext.Items.TryGetValue("EffectiveRelayConfig", out var cached) && cached is RelayConfig cachedConfig)
-                return cachedConfig;
+            if (httpContext.Items.TryGetValue("EffectiveRelayContext", out var cached) && cached is ValueTuple<RelayConfig, string?> cachedContext)
+                return cachedContext;
+
+            string? overridePath = httpContext.Request.RouteValues["overrides"]?.ToString();
+            bool hasRouteOverrides = !string.IsNullOrWhiteSpace(overridePath);
 
             try
             {
-                if (httpContext.Request.Method != HttpMethods.Get)
+                if (!hasRouteOverrides && httpContext.Request.Method != HttpMethods.Get)
                 {
-                    httpContext.Items["EffectiveRelayConfig"] = settings;
-                    return settings;
+                    var defaultContext = (settings, (string?)null);
+                    httpContext.Items["EffectiveRelayContext"] = defaultContext;
+                    return defaultContext;
                 }
             }
             catch (ObjectDisposedException)
             {
-                return settings;
+                return (settings, null);
             }
 
             var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
             // Extract from Path Segment (options/{overrides})
-            var overridePath = httpContext.Request.RouteValues["overrides"]?.ToString();
-            if (!string.IsNullOrWhiteSpace(overridePath))
-                foreach (var pair in overridePath.Split(';', StringSplitOptions.RemoveEmptyEntries))
+            if (hasRouteOverrides)
+                foreach (var pair in overridePath!.Split(';', StringSplitOptions.RemoveEmptyEntries))
                     if (pair.Split('=', 2) is { Length: 2 } pairTokens)
                         overrides[pairTokens[0].Trim()] = pairTokens[1].Trim();
 
@@ -292,10 +314,13 @@ public partial class ConfigProvider : IDisposable
             foreach (var queryParam in httpContext.Request.Query)
                 overrides[queryParam.Key] = queryParam.Value.ToString();
 
+            string? customName = hasRouteOverrides ? (overrides.TryGetValue("CustomName", out var configuredName) ? configuredName : "options") : null;
+
             if (overrides.Count == 0 || !s_overridableProps.Any(prop => overrides.ContainsKey(prop.Name)))
             {
-                httpContext.Items["EffectiveRelayConfig"] = settings;
-                return settings;
+                var unclonedContext = (settings, customName);
+                httpContext.Items["EffectiveRelayContext"] = unclonedContext;
+                return unclonedContext;
             }
 
             var cloned = JsonSerializer.Deserialize<RelayConfig>(JsonSerializer.Serialize(settings, s_options), s_options)!;
@@ -314,9 +339,30 @@ public partial class ConfigProvider : IDisposable
                     { /* Ignore invalid override values */
                     }
 
-            httpContext.Items["EffectiveRelayConfig"] = cloned;
-            return cloned;
+            var effectiveContext = (cloned, customName);
+            httpContext.Items["EffectiveRelayContext"] = effectiveContext;
+            return effectiveContext;
         }
+    }
+
+    /// <summary>Sanitizes a custom provider suffix to an RFC 3986-safe lowercase scheme segment, defaulting to <c>options</c> when empty or colliding with the movie scheme.</summary>
+    /// <param name="rawName">The raw custom suffix value.</param>
+    /// <param name="isMovie">Whether the target route is a movie provider route.</param>
+    /// <returns>A sanitized lowercase suffix segment.</returns>
+    private static string SanitizeCustomName(string? rawName, bool isMovie)
+    {
+        if (string.IsNullOrWhiteSpace(rawName))
+            return "options";
+
+        var builder = new StringBuilder(rawName.Length);
+        foreach (char character in rawName.Trim().ToLowerInvariant())
+            if (char.IsAsciiLetterOrDigit(character))
+                builder.Append(character);
+            else if (character is '-' or '_' or ' ' && builder.Length > 0 && builder[^1] != '-')
+                builder.Append('-');
+
+        string sanitized = builder.ToString().Trim('-');
+        return sanitized.Length == 0 || (!isMovie && string.Equals(sanitized, "movie", StringComparison.Ordinal)) ? "options" : sanitized;
     }
 
     /// <summary>Construct a sanitized payload of settings plus minimal Plex auth information for the dashboard.</summary>

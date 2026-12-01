@@ -215,12 +215,7 @@ public class PlexAuth(HttpClient httpClient, ConfigProvider configProvider, ILog
                     timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
 
                     var libraries = await GetPlexLibrariesAsync(token, clientIdentifier, uri, timeoutCts.Token).ConfigureAwait(false);
-                    var matched = libraries
-                        .Where(library =>
-                            string.Equals(library.Agent, ShokoRelayConstants.AgentScheme, StringComparison.OrdinalIgnoreCase)
-                            || string.Equals(library.Agent, ShokoRelayConstants.MovieAgentScheme, StringComparison.OrdinalIgnoreCase)
-                        )
-                        .ToList();
+                    var matched = libraries.Where(library => PlexHelper.IsShokoAgent(library.Agent)).ToList();
                     foreach (var library in matched)
                         list.Add((library, server with { PreferredUri = uri }));
 

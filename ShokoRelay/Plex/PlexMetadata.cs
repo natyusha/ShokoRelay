@@ -129,11 +129,12 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
     public Dictionary<string, object?> MapCollection(IShokoGroup group, ISeries primarySeries)
     {
         string title = !string.IsNullOrWhiteSpace(group.PreferredTitle?.Value) ? group.PreferredTitle.Value : $"Group {group.LocalID}";
+        string agentScheme = configProvider.GetEffectiveAgentScheme();
         // csharpier-ignore
         return new()
         {
             ["ratingKey"]             = group.GetPlexRatingKey(),
-            ["guid"]                  = group.GetPlexGuid(),
+            ["guid"]                  = group.GetPlexGuid(agentScheme),
             ["key"]                   = $"/collections/{group.LocalID}",
             ["type"]                  = "collection",
             ["subtype"]               = "show",
@@ -181,6 +182,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
         var series = context.Series;
         var tmdbSeries = context.TmdbSeries;
         var tmdbMovie = context.TmdbMovie;
+        string agentScheme = configProvider.GetEffectiveAgentScheme();
 
         static int? AverageEpisodeRuntimeMs(IEnumerable<IEpisode> source)
         {
@@ -201,7 +203,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
         {
             ["ratingKey"]             = series.GetPlexRatingKey(),
             ["key"]                   = $"/metadata/{series.GetPlexRatingKey()}/children",
-            ["guid"]                  = series.GetPlexGuid(),
+            ["guid"]                  = series.GetPlexGuid(agentScheme),
             ["type"]                  = "show",
             ["title"]                 = context.Titles.DisplayTitle,
             ["originallyAvailableAt"] = series.AirDate?.ToDateOnly().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? tmdbMovie?.ReleaseDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
@@ -227,7 +229,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             ["Director"]              = CastHelper.GetDirectors(series, metadataService),
             ["Producer"]              = CastHelper.GetProducers(series, metadataService),
             ["Writer"]                = CastHelper.GetWriters(series, metadataService),
-            ["Similar"]               = BuildSimilarArray(series),
+            ["Similar"]               = BuildSimilarArray(series, agentScheme),
             ["Studio"]                = studios,
             ["Collection"]            = GetCollectionName(series, context) is string collectionName ? new[] { new { tag = collectionName } } : null,
             ["Network"]               = BuildNetworkArray(tmdbSeries),
@@ -250,6 +252,8 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
         var series = context.Series;
         var tmdbMovie = episodeTmdbMovie ?? context.TmdbMovie;
         var tmdbSeries = context.TmdbSeries;
+        string movieScheme = configProvider.GetEffectiveAgentScheme(isMovie: true);
+        string agentScheme = configProvider.GetEffectiveAgentScheme();
 
         var mappedFile = context.FileData.Mappings.FirstOrDefault(fileMapping => fileMapping.Episodes.Any(mappedEpisode => mappedEpisode.ID == episode.ID));
         List<IEpisode> fileMainEpisodes =
@@ -291,7 +295,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
         {
             ["ratingKey"]             = episode.GetPlexMovieRatingKey(),
             ["key"]                   = $"/metadata/{episode.GetPlexMovieRatingKey()}",
-            ["guid"]                  = episode.GetPlexMovieGuid(),
+            ["guid"]                  = episode.GetPlexMovieGuid(movieScheme),
             ["type"]                  = "movie",
             ["title"]                 = title,
             ["originallyAvailableAt"] = originallyAvailableAt,
@@ -317,7 +321,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             ["Director"]              = CastHelper.GetDirectors(series, metadataService),
             ["Producer"]              = CastHelper.GetProducers(series, metadataService),
             ["Writer"]                = CastHelper.GetWriters(series, metadataService),
-            ["Similar"]               = BuildSimilarArray(series),
+            ["Similar"]               = BuildSimilarArray(series, agentScheme),
             ["Studio"]                = studios,
             ["Collection"]            = GetCollectionName(series, context) is string collectionName ? new[] { new { tag = collectionName } } : null,
             ["Rating"]                = BuildRatingArray(movieTmdbRating, movieAnidbRating)
@@ -335,6 +339,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
     public Dictionary<string, object?> MapSeason(SeriesContext context, int seasonNumber)
     {
         var series = context.Series;
+        string agentScheme = configProvider.GetEffectiveAgentScheme();
         var seasonTitle = GetSeasonFolder(seasonNumber);
         var seasonDate = context.FileData.GetForSeason(seasonNumber).SelectMany(mapping => mapping.Episodes).Where(episode => episode.AirDate.HasValue).Min(episode => episode.AirDate);
         string? seasonSummary = null;
@@ -367,7 +372,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
         {
             ["ratingKey"]             = series.GetPlexRatingKey(seasonNumber),
             ["key"]                   = $"/metadata/{series.GetPlexRatingKey(seasonNumber)}/children",
-            ["guid"]                  = series.GetPlexGuid(seasonNumber),
+            ["guid"]                  = series.GetPlexGuid(seasonNumber, agentScheme),
             ["type"]                  = "season",
             ["title"]                 = seasonTitle,
             ["originallyAvailableAt"] = seasonDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
@@ -381,7 +386,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
 
             ["parentRatingKey"]       = series.GetPlexRatingKey(),
             ["parentKey"]             = $"/metadata/{series.ID.ID}",
-            ["parentGuid"]            = series.GetPlexGuid(),
+            ["parentGuid"]            = series.GetPlexGuid(agentScheme),
             ["parentType"]            = "show",
             ["parentTitle"]           = context.Titles.DisplayTitle,
             ["parentThumb"]           = series.GetPreferredImageUrl(ImageEntityType.Primary, Settings.TmdbImageLanguage),
@@ -409,6 +414,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
     public Dictionary<string, object?> MapEpisode(IEpisode episode, PlexCoords mapped, SeriesContext context, int? partIndex = null, IEpisode? tmdbEpisode = null)
     {
         var series = context.Series;
+        string agentScheme = configProvider.GetEffectiveAgentScheme();
         var actualSeries = (episode as IShokoEpisode)?.Series ?? series;
 
         var tmdbEpisodes = (episode as IShokoEpisode)?.GetLinkedEpisodes(MetadataSource.TMDB);
@@ -461,7 +467,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
         {
             ["ratingKey"]             = episode.GetPlexRatingKey(partIndex),
             ["key"]                   = $"/metadata/{episode.GetPlexRatingKey(partIndex)}",
-            ["guid"]                  = episode.GetPlexGuid(partIndex),
+            ["guid"]                  = episode.GetPlexGuid(partIndex, agentScheme),
             ["type"]                  = "episode",
             ["subtype"]               = (mapped.Season < 0 && TryGetExtraSeason(mapped.Season, out var extraSeason)) ? extraSeason.Subtype : null,
             ["title"]                 = episodeTitle,
@@ -478,7 +484,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
 
             ["parentRatingKey"]       = series.GetPlexRatingKey(mapped.Season),
             ["parentKey"]             = $"/metadata/{series.GetPlexRatingKey(mapped.Season)}",
-            ["parentGuid"]            = series.GetPlexGuid(mapped.Season),
+            ["parentGuid"]            = series.GetPlexGuid(mapped.Season, agentScheme),
             ["parentType"]            = "season",
             ["parentTitle"]           = parentTitle,
             ["parentThumb"]           = parentThumb ?? series.GetPreferredImageUrl(ImageEntityType.Primary, Settings.TmdbImageLanguage),
@@ -487,7 +493,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
 
             ["grandparentRatingKey"]  = series.GetPlexRatingKey(),
             ["grandparentKey"]        = $"/metadata/{series.ID.ID}",
-            ["grandparentGuid"]       = series.GetPlexGuid(),
+            ["grandparentGuid"]       = series.GetPlexGuid(agentScheme),
             ["grandparentType"]       = "show",
             ["grandparentTitle"]      = context.Titles.DisplayTitle,
             ["grandparentThumb"]      = series.GetPreferredImageUrl(ImageEntityType.Primary, Settings.TmdbImageLanguage),
@@ -656,14 +662,15 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
     /// <summary>Builds an array of similar anime titles and GUIDs for items that exist in the user's local Shoko collection.</summary>
     /// <remarks>Only include similar anime if they actually exist in the local Shoko collection. This ensures Plex can successfully retrieve metadata and artwork for the linked items.</remarks>
     /// <param name="series">The Shoko series metadata.</param>
+    /// <param name="agentScheme">Optional custom agent scheme override.</param>
     /// <returns>An array of objects containing guid and tag (title), or null if no local matches found.</returns>
-    private object[]? BuildSimilarArray(ISeries series) =>
+    private object[]? BuildSimilarArray(ISeries series, string? agentScheme = null) =>
         series is IShokoSeries { AnidbAnime.Suggestions: { Count: > 0 } list }
             ? list.Select(suggestion => suggestion.SuggestedID.TryGetNumericID(out int anidbId) ? metadataService.GetShokoSeriesByAnidbID(anidbId) : null)
                 .OfType<IShokoSeries>()
                 .Select(linkedSeries => metadataService.GetShokoSeriesByID(OverrideHelper.GetPrimary(linkedSeries.LocalID, metadataService)) ?? linkedSeries)
                 .DistinctBy(primarySeries => primarySeries.LocalID)
-                .Select(primarySeries => (object)new { guid = primarySeries.GetPlexGuid(), tag = primarySeries.PreferredTitle?.Value ?? primarySeries.DefaultTitle?.Value })
+                .Select(primarySeries => (object)new { guid = primarySeries.GetPlexGuid(agentScheme), tag = primarySeries.PreferredTitle?.Value ?? primarySeries.DefaultTitle?.Value })
                 .ToArray()
                 is { Length: > 0 } arrayValue
                 ? arrayValue

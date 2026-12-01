@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Shoko.Abstractions.Video.Enums;
 using Shoko.Abstractions.Video.Services;
 using ShokoRelay.AnimeThemes;
 
@@ -63,6 +64,25 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
         var ignoredFolders = VfsShared.GetIgnoredFolderNames(Settings);
         var errorsBag = new ConcurrentBag<string>();
         var session = new VfsBuildSession(videoService);
+        var skippedFolders = new List<string>();
+        int enabledFolderCount = 0;
+        foreach (var folder in videoService.GetAllManagedFolders() ?? [])
+        {
+            if (VfsShared.IsVfsEnabledFolder(folder))
+            {
+                enabledFolderCount++;
+                continue;
+            }
+
+            string reason =
+                folder.DropFolderType.HasFlag(DropFolderType.Source) && !folder.DropFolderType.HasFlag(DropFolderType.Destination)
+                    ? $"[Source-Only] '{folder.Name}' (ID: {folder.ID}, Path: {folder.Path}, DropFolderType: {folder.DropFolderType}) -> Change Drop Type to 'None' or 'Destination' in Shoko to generate VFS links"
+                    : $"[Excluded] '{folder.Name}' (ID: {folder.ID}, Path: {folder.Path}, DropFolderType: {folder.DropFolderType}) -> Matched 'Managed Folder Exclusions' setting";
+            skippedFolders.Add(reason);
+        }
+
+        if (enabledFolderCount == 0 && skippedFolders.Count > 0)
+            logger.LogWarning("VFS: No VFS-enabled managed folders found ({Count} skipped). Check Shoko DropFolderType ('Source' folders are excluded) and Managed Folder Exclusions.", skippedFolders.Count);
         bool isFiltered = seriesIds?.Count > 0;
 
         var blueprint = isFiltered ? VfsShared.LoadBlueprint() : new ConcurrentDictionary<string, ConcurrentDictionary<int, VfsBlueprintSeries>>(VfsShared.PathComparer);
@@ -281,7 +301,8 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
             planned,
             [.. seriesDetailsBag.OrderBy(item => item.Name)],
             cleanupDetails,
-            stopwatch.Elapsed
+            stopwatch.Elapsed,
+            skippedFolders
         );
     }
 
@@ -442,7 +463,20 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
         if (resolvedLocation == null)
         {
             state.Skipped++;
-            state.SkippedDetails.Add($"[Missing/Source-Only] {state.Series.GetDisplayTitle()} [{state.Series.LocalID}] S{mapping.Coords.Season}E{mapping.Coords.Episode} - {mapping.FileName}");
+            var files = mapping.Video.Files ?? [];
+            var sourceOnlyFolders = files
+                .Where(file => file.ManagedFolder != null && file.ManagedFolder.DropFolderType.HasFlag(DropFolderType.Source) && !file.ManagedFolder.DropFolderType.HasFlag(DropFolderType.Destination))
+                .Select(file => $"'{file.ManagedFolder.Name}'")
+                .Distinct()
+                .ToList();
+            var excludedFolders = files.Where(file => file.ManagedFolder != null && !VfsShared.IsVfsEnabledFolder(file.ManagedFolder)).Select(file => $"'{file.ManagedFolder.Name}'").Distinct().ToList();
+
+            string skipReason =
+                files.Count == 0 ? "[No Video Files]"
+                : sourceOnlyFolders.Count > 0 ? $"[Source-Only Folder: {string.Join(", ", sourceOnlyFolders)}]"
+                : excludedFolders.Count > 0 ? $"[Excluded Managed Folder: {string.Join(", ", excludedFolders)}]"
+                : "[Missing File]";
+            state.SkippedDetails.Add($"{skipReason} {state.Series.GetDisplayTitle()} [{state.Series.LocalID}] S{mapping.Coords.Season}E{mapping.Coords.Episode} - {mapping.FileName}");
             locationInfo = default;
             return false;
         }

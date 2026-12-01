@@ -9,8 +9,9 @@ public static class ShokoExtensionHelper
 
     /// <summary>Gets the Plex metadata GUID for a series.</summary>
     /// <param name="series">The series metadata.</param>
+    /// <param name="agentScheme">Optional custom agent scheme override.</param>
     /// <returns>A Plex-compatible GUID string.</returns>
-    public static string GetPlexGuid(this ISeries series) => $"{ShokoRelayConstants.AgentScheme}://show/{series.ID.ID}";
+    public static string GetPlexGuid(this ISeries series, string? agentScheme = null) => $"{agentScheme ?? ShokoRelayConstants.AgentScheme}://show/{series.ID.ID}";
 
     /// <summary>Gets the Plex rating key for a series.</summary>
     /// <param name="series">The series metadata.</param>
@@ -41,8 +42,10 @@ public static class ShokoExtensionHelper
     /// <summary>Gets the Plex metadata GUID for a specific season of a series.</summary>
     /// <param name="series">The series metadata.</param>
     /// <param name="seasonNumber">The Plex season index.</param>
+    /// <param name="agentScheme">Optional custom agent scheme override.</param>
     /// <returns>A Plex-compatible season GUID string.</returns>
-    public static string GetPlexGuid(this ISeries series, int seasonNumber) => $"{ShokoRelayConstants.AgentScheme}://season/{series.ID.ID}{PlexConstants.SeasonPrefix}{seasonNumber}";
+    public static string GetPlexGuid(this ISeries series, int seasonNumber, string? agentScheme = null) =>
+        $"{agentScheme ?? ShokoRelayConstants.AgentScheme}://season/{series.ID.ID}{PlexConstants.SeasonPrefix}{seasonNumber}";
 
     /// <summary>Gets the Plex rating key for a specific season of a series.</summary>
     /// <param name="series">The series metadata.</param>
@@ -57,9 +60,10 @@ public static class ShokoExtensionHelper
     /// <summary>Gets the Plex metadata GUID for an episode, with optional part indexing.</summary>
     /// <param name="episode">The episode metadata.</param>
     /// <param name="partIndex">Optional index for multi-part files.</param>
+    /// <param name="agentScheme">Optional custom agent scheme override.</param>
     /// <returns>A Plex-compatible episode GUID string.</returns>
-    public static string GetPlexGuid(this IEpisode episode, int? partIndex = null) =>
-        $"{ShokoRelayConstants.AgentScheme}://episode/{PlexConstants.EpisodePrefix}{episode.ID.ID}{(partIndex.HasValue ? $"{PlexConstants.PartPrefix}{partIndex}" : "")}";
+    public static string GetPlexGuid(this IEpisode episode, int? partIndex = null, string? agentScheme = null) =>
+        $"{agentScheme ?? ShokoRelayConstants.AgentScheme}://episode/{PlexConstants.EpisodePrefix}{episode.ID.ID}{(partIndex.HasValue ? $"{PlexConstants.PartPrefix}{partIndex}" : "")}";
 
     /// <summary>Gets the Plex rating key for an episode, with optional part indexing.</summary>
     /// <param name="episode">The episode metadata.</param>
@@ -73,8 +77,9 @@ public static class ShokoExtensionHelper
 
     /// <summary>Gets the Plex metadata GUID for a movie-type episode.</summary>
     /// <param name="episode">The episode metadata.</param>
+    /// <param name="agentScheme">Optional custom movie agent scheme override.</param>
     /// <returns>A Plex-compatible movie GUID string.</returns>
-    public static string GetPlexMovieGuid(this IEpisode episode) => $"{ShokoRelayConstants.MovieAgentScheme}://movie/{PlexConstants.MoviePrefix}{episode.ID.ID}";
+    public static string GetPlexMovieGuid(this IEpisode episode, string? agentScheme = null) => $"{agentScheme ?? ShokoRelayConstants.MovieAgentScheme}://movie/{PlexConstants.MoviePrefix}{episode.ID.ID}";
 
     /// <summary>Gets the Plex rating key for a movie-type episode.</summary>
     /// <param name="episode">The episode metadata.</param>
@@ -87,8 +92,9 @@ public static class ShokoExtensionHelper
 
     /// <summary>Gets the Plex metadata GUID for a Shoko group.</summary>
     /// <param name="group">The Shoko group metadata.</param>
+    /// <param name="agentScheme">Optional custom agent scheme override.</param>
     /// <returns>A Plex-compatible collection GUID string.</returns>
-    public static string GetPlexGuid(this IShokoGroup group) => $"{ShokoRelayConstants.AgentScheme}://collections/{group.LocalID}";
+    public static string GetPlexGuid(this IShokoGroup group, string? agentScheme = null) => $"{agentScheme ?? ShokoRelayConstants.AgentScheme}://collections/{group.LocalID}";
 
     /// <summary>Gets the Plex rating key for a Shoko group.</summary>
     /// <param name="group">The Shoko group metadata.</param>

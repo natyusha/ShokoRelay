@@ -383,7 +383,7 @@ public abstract class ShokoRelayBaseController(ConfigProvider configProvider, IM
                     size = 1,
                     totalSize = 1,
                     offset = 0,
-                    identifier = identifier ?? (IsMovieRoute() ? ShokoRelayConstants.MovieAgentScheme : ShokoRelayConstants.AgentScheme),
+                    identifier = identifier ?? ConfigProvider.GetEffectiveAgentScheme(IsMovieRoute()),
                     Metadata = new[] { metadata },
                 },
             }
@@ -398,7 +398,7 @@ public abstract class ShokoRelayBaseController(ConfigProvider configProvider, IM
         var (start, size) = GetPaging();
         var allItems = metadataList.ToList();
         var pagedData = allItems.Skip(start).Take(size).ToArray();
-        string defaultIdentifier = IsMovieRoute() ? ShokoRelayConstants.MovieAgentScheme : ShokoRelayConstants.AgentScheme;
+        string defaultIdentifier = ConfigProvider.GetEffectiveAgentScheme(IsMovieRoute());
 
         Response.Headers["X-Plex-Container-Start"] = start.ToString();
         Response.Headers["X-Plex-Container-Total-Size"] = allItems.Count.ToString();
@@ -428,7 +428,7 @@ public abstract class ShokoRelayBaseController(ConfigProvider configProvider, IM
                 {
                     offset = 0,
                     totalSize = 0,
-                    identifier = IsMovieRoute() ? ShokoRelayConstants.MovieAgentScheme : ShokoRelayConstants.AgentScheme,
+                    identifier = ConfigProvider.GetEffectiveAgentScheme(IsMovieRoute()),
                     size = 0,
                     Metadata = Array.Empty<object>(),
                 },

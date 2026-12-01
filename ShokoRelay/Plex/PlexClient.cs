@@ -387,6 +387,7 @@ public class PlexClient(HttpClient httpClient, ConfigProvider configProvider, IL
                         SectionId = library.Id,
                         Title = library.Title,
                         Type = library.Type,
+                        Agent = library.Agent,
                         Uuid = library.Uuid,
                         ServerId = library.ServerId,
                         ServerName = library.ServerName,
@@ -554,6 +555,7 @@ public class PlexClient(HttpClient httpClient, ConfigProvider configProvider, IL
         try
         {
             int primaryId = OverrideHelper.GetPrimary(shokoSeriesId, metadataService);
+            string agentScheme = !string.IsNullOrWhiteSpace(target.Agent) ? target.Agent : (target.LibraryType == PlexLibraryType.Movie ? ShokoRelayConstants.MovieAgentScheme : ShokoRelayConstants.AgentScheme);
             if (target.LibraryType == PlexLibraryType.Movie)
             {
                 var keys = new List<int>();
@@ -567,7 +569,7 @@ public class PlexClient(HttpClient httpClient, ConfigProvider configProvider, IL
 
                 foreach (var episode in episodes)
                 {
-                    string guid = $"{ShokoRelayConstants.MovieAgentScheme}://movie/{PlexConstants.MoviePrefix}{episode.LocalID}";
+                    string guid = $"{agentScheme}://movie/{PlexConstants.MoviePrefix}{episode.LocalID}";
                     var item = (
                         await GetMetadataItemsAsync(target, $"/library/sections/{target.SectionId}/all?guid={Uri.EscapeDataString(guid)}&X-Plex-Container-Start=0&X-Plex-Container-Size=1", cancellationToken)
                             .ConfigureAwait(false)
@@ -578,7 +580,7 @@ public class PlexClient(HttpClient httpClient, ConfigProvider configProvider, IL
                 return keys;
             }
 
-            string showGuid = $"{ShokoRelayConstants.AgentScheme}://show/{primaryId}";
+            string showGuid = $"{agentScheme}://show/{primaryId}";
             var showItem = (
                 await GetMetadataItemsAsync(target, $"/library/sections/{target.SectionId}/all?guid={Uri.EscapeDataString(showGuid)}&X-Plex-Container-Start=0&X-Plex-Container-Size=1", cancellationToken)
                     .ConfigureAwait(false)

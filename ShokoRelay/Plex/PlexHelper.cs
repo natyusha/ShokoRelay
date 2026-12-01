@@ -63,6 +63,13 @@ public static partial class PlexHelper
     /// <returns>True if the key represents a movie.</returns>
     public static bool IsMovieKey(string ratingKey) => ratingKey.StartsWith(PlexConstants.MoviePrefix, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Determines whether the specified Plex library agent identifier belongs to Shoko Relay (base or custom-named options provider).</summary>
+    /// <param name="agent">The Plex library agent identifier string.</param>
+    /// <returns><c>true</c> if the agent belongs to Shoko Relay; otherwise, <c>false</c>.</returns>
+    public static bool IsShokoAgent(string? agent) =>
+        !string.IsNullOrWhiteSpace(agent)
+        && (agent.Equals(ShokoRelayConstants.AgentScheme, StringComparison.OrdinalIgnoreCase) || agent.StartsWith(ShokoRelayConstants.AgentScheme + ".", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Extracts the corresponding Shoko Series ID from any valid Plex Rating Key.</summary>
     /// <remarks>
     ///   <b>Supported RatingKey Formats:</b>
