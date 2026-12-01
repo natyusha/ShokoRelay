@@ -19,7 +19,8 @@ Due to the lack of a custom scanner this plugin leverages a VFS (Virtual File Sy
 > [!WARNING]
 > The VFS is created inside each of Shoko's managed folders (that aren't marked exclusively as a "Source") under a subfolder named `!ShokoRelayVFS`.
 > While Shoko Relay includes an internal ignore rule to block scans of VFS folders during manual and scheduled imports, **Shoko's live file watcher ("Watch For New Files") bypasses plugin ignore rules entirely**.
-> To stop Shoko Server from scanning the generated links and spawning duplicate file entries, it is highly recommended to add a manual exclusion as a safety net. This covers cases where Shoko Relay isn't loaded or a managed "Destination" folder has "Watch for New Files" enabled.
+> To stop Shoko Server from scanning the generated links and spawning duplicate file entries, it is highly recommended to add a manual exclusion as a safety net.
+> This covers cases where Shoko Relay isn't loaded or a managed "Destination" folder has "Watch for New Files" enabled.
 >
 > To achieve this, navigate to Shoko's installation directory and add the following regex entry (or one matching your configured VFS folder name) to `settings-server.json` under `Exclude`:
 >
@@ -120,7 +121,8 @@ Enable the following options in Shoko to ensure that Plex has at least one sourc
 #### Library
 
 > [!TIP]
-> If you previously used the legacy `ShokoRelay.bundle` you can simply convert your existing libraries to the new agent. This allows you to maintain watched states and video preview thumbnails. Files that end up with different episode assignments will _not_ migrate correctly and will have to be handled manually (this is guaranteed for "Other" type episodes that were in Season -4).\
+> If you previously used the legacy `ShokoRelay.bundle` you can simply convert your existing libraries to the new agent. This allows you to maintain watched states and video preview thumbnails.
+> Files that end up with different episode assignments will _not_ migrate correctly and will have to be handled manually (this is guaranteed for "Other" type episodes that were in Season -4).\
 > _Running "Refresh All Metadata" for the converted libraries is required after the first scan completes._
 
 - The standard Shoko Relay agent setup requires a "TV Shows" type library to be created (or an existing one to be used)
@@ -525,6 +527,10 @@ An example `anidb_vfs_overrides.csv` is available [here](https://raw.githubuserc
 ### Combining Episodes
 
 Sometimes you may encounter a single episode which is split across multiple files. In order to ensure that all of the files are treated as a single entity you can follow Plex's [Naming Conventions](https://support.plex.tv/articles/naming-and-organizing-your-tv-show-files/#toc-6). The VFS will automatically respect this type of file naming in the background. For an ideal playback experience however, it is recommended to merge these types of files together.
+
+> [!NOTE]
+> Marking a file as a **Variation** in Shoko appends `[variation]` to its VFS filename so alternate versions remain distinct from the primary file.
+> Since multi-part files are paired per variation state, **all** parts of a split episode must be marked as a Variation (or not marked at all) for `-pt#` naming and Plex multi-part combining to work.
 
 ### Assumed Content Ratings
 
