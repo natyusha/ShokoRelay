@@ -68,21 +68,28 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
         var blueprint = isFiltered ? VfsShared.LoadBlueprint() : new ConcurrentDictionary<string, ConcurrentDictionary<int, VfsBlueprintSeries>>(VfsShared.PathComparer);
         bool isCleanBuild = cleanRoot && !isFiltered;
 
-        // Delete the entire VFS root folder across all managed locations
+        // Delete the entire VFS root folder across all configured VFS base paths and clean up stale in-place roots when HardlinkedVfsPath redirects them
         if (isCleanBuild)
         {
             logger.LogInformation("VFS: Performing global root cleanup...");
             bool doMovie = Settings.Advanced.MovieGenerationMode != MovieGenerationMode.Disabled;
             string movieRootName = VfsShared.ResolveMovieRootFolderName();
-            var seenRoots = new HashSet<string>(VfsShared.PathComparer);
-            foreach (var folder in videoService.GetAllManagedFolders() ?? [])
+            var folders = (videoService.GetAllManagedFolders() ?? []).Where(folder => !string.IsNullOrWhiteSpace(folder.Path)).ToList();
+
+            foreach (var baseGroup in folders.GroupBy(folder => VfsShared.ResolveVfsBasePath(folder) ?? VfsShared.TrimRoot(folder.Path)!, VfsShared.PathComparer))
             {
-                if (string.IsNullOrWhiteSpace(folder.Path) || !seenRoots.Add(folder.Path))
-                    continue;
-                bool isVfsEnabled = VfsShared.IsVfsEnabledFolder(folder);
-                CleanVfsRoot(Path.Combine(folder.Path, rootName), cleanupDetails, recreate: isVfsEnabled);
-                CleanVfsRoot(Path.Combine(folder.Path, movieRootName), cleanupDetails, true, doMovie && isVfsEnabled);
+                bool isVfsEnabled = baseGroup.Any(VfsShared.IsVfsEnabledFolder);
+                CleanVfsRoot(Path.Combine(baseGroup.Key, rootName), cleanupDetails, recreate: isVfsEnabled);
+                CleanVfsRoot(Path.Combine(baseGroup.Key, movieRootName), cleanupDetails, true, doMovie && isVfsEnabled);
             }
+
+            var activeBases = folders.Select(folder => VfsShared.ResolveVfsBasePath(folder) ?? VfsShared.TrimRoot(folder.Path)!).ToHashSet(VfsShared.PathComparer);
+            foreach (var managedRoot in folders.Select(folder => VfsShared.TrimRoot(folder.Path)!).Distinct(VfsShared.PathComparer))
+                if (!activeBases.Contains(managedRoot))
+                {
+                    CleanVfsRoot(Path.Combine(managedRoot, rootName), cleanupDetails, recreate: false);
+                    CleanVfsRoot(Path.Combine(managedRoot, movieRootName), cleanupDetails, true, recreate: false);
+                }
         }
 
         // Resolve series list to process
@@ -358,19 +365,36 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
 
         // Dynamically register physically present AnimeThemes mapping files inside the blueprint Shorts directory to protect them from cleanup
         var overrideSeries = OverrideHelper.GetGroup(folderId, metadataService).Select(metadataService.GetShokoSeriesByID).OfType<IShokoSeries>().ToList();
+        var managedRootsByVfsBase = (videoService.GetAllManagedFolders() ?? [])
+            .Where(VfsShared.IsVfsEnabledFolder)
+            .Select(folder => (ManagedRoot: VfsShared.TrimRoot(folder.Path), VfsBase: VfsShared.ResolveVfsBasePath(folder)))
+            .Where(item => !string.IsNullOrEmpty(item.ManagedRoot) && !string.IsNullOrEmpty(item.VfsBase))
+            .GroupBy(item => item.VfsBase!, VfsShared.PathComparer)
+            .ToDictionary(group => group.Key, group => group.Select(item => item.ManagedRoot!).Distinct(VfsShared.PathComparer).ToList(), VfsShared.PathComparer);
+        var seriesManagedRoots = fileData
+            .Mappings.SelectMany(mapping => mapping.Video.Files)
+            .Where(file => VfsShared.IsVfsEnabledFolder(file.ManagedFolder) && !string.IsNullOrWhiteSpace(file.Path))
+            .Select(VfsShared.ResolveImportRootPath)
+            .OfType<string>()
+            .ToHashSet(VfsShared.PathComparer);
 
         foreach (var seriesPath in state.ResolvedVfsSeriesPaths)
         {
             string vfsRootDir = Path.GetDirectoryName(seriesPath)!;
-            string root = Path.GetDirectoryName(vfsRootDir)!;
+            string vfsBase = Path.GetDirectoryName(vfsRootDir)!;
             string themeRootName = VfsShared.ResolveAnimeThemesFolderName();
             bool isMoviePath = string.Equals(Path.GetFileName(vfsRootDir), movieRootName, VfsShared.PathComparison);
             string folderName = Path.GetFileName(seriesPath);
+            var candidateManagedRoots = (managedRootsByVfsBase.TryGetValue(vfsBase, out var mappedRoots) && mappedRoots.Count > 0 ? mappedRoots : [vfsBase])
+                .OrderByDescending(seriesManagedRoots.Contains)
+                .ToList();
 
             var resolvedThemes = AnimeThemesHelper.ResolveSeriesThemeLinks(overrideSeries, session.ThemeMappings, relativePath =>
             {
-                string? sourcePath = VfsHelper.GetThemeSourcePath(relativePath, root, themeRootName, session, fileSystem);
-                return (sourcePath != null, sourcePath);
+                foreach (string candidateRoot in candidateManagedRoots)
+                    if (VfsHelper.GetThemeSourcePath(relativePath, candidateRoot, themeRootName, session, fileSystem) is { } sourcePath)
+                        return (true, sourcePath, candidateRoot);
+                return (false, null, null);
             });
 
             foreach (var theme in resolvedThemes)
@@ -394,14 +418,14 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
 
     #region Internal Helpers
 
-    /// <summary>Resolves the physical source location for a mapping and validates that it is not ignored by exclusions.</summary>
+    /// <summary>Resolves the physical source location and target VFS base path for a mapping and validates that it is not ignored by exclusions.</summary>
     /// <param name="state">The active series build state.</param>
     /// <param name="mapping">The file mapping to resolve.</param>
-    /// <param name="locationInfo">Outputs the resolved import root and physical source path.</param>
+    /// <param name="locationInfo">Outputs the resolved physical import root, target VFS base path, and physical source path.</param>
     /// <returns>True if the physical file exists and is eligible for linking; otherwise, false.</returns>
-    private bool TryResolveAndValidate(SeriesBuildState state, MapHelper.FileMapping mapping, out (string ImportRoot, string SourcePath) locationInfo)
+    private bool TryResolveAndValidate(SeriesBuildState state, MapHelper.FileMapping mapping, out (string ImportRoot, string VfsBasePath, string SourcePath) locationInfo)
     {
-        (string ImportRoot, string SourcePath)? resolvedLocation = null;
+        (string ImportRoot, string VfsBasePath, string SourcePath)? resolvedLocation = null;
         foreach (var file in mapping.Video.Files ?? [])
         {
             if (!VfsShared.IsVfsEnabledFolder(file.ManagedFolder))
@@ -409,7 +433,8 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
             var importRoot = VfsShared.ResolveImportRootPath(file);
             if (importRoot != null && VfsShared.ResolveSourcePath(file, importRoot, fileSystem) is { } sourcePath)
             {
-                resolvedLocation = (importRoot, sourcePath);
+                string vfsBase = VfsShared.ResolveVfsBasePath(file.ManagedFolder, importRoot) ?? importRoot;
+                resolvedLocation = (importRoot, vfsBase, sourcePath);
                 break;
             }
         }
@@ -606,7 +631,7 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
         if (Settings.Advanced.DisableVfsGeneration)
             return;
 
-        List<string> roots = VfsShared.GetManagedFolderPaths(videoService);
+        List<string> roots = [.. VfsShared.GetVfsBasePaths(videoService).Concat(VfsShared.GetManagedFolderPaths(videoService).Select(path => VfsShared.TrimRoot(path)!)).Distinct(VfsShared.PathComparer)];
         string movieRoot = VfsShared.ResolveMovieRootFolderName();
         var movieEpisodeIds = new HashSet<int>(extraMovieEpisodeIds ?? []);
         if (pruneMovies)

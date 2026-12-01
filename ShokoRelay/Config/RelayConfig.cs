@@ -353,67 +353,67 @@ public class AutomationConfig
     public string ExtraPlexUsers { get; set; } = "";
 
     /// <summary>Whether to trigger Plex scans on VFS changes.</summary>
-    [Browsable(false)]
     [Display(Name = "Scan On VFS Refresh [Force Partial Scans]", Description = "Trigger partial library scans in Plex when the VFS is refreshed.")]
     [DefaultValue(false)]
+    [Browsable(false)]
     public bool ScanOnVfsRefresh { get; set; } = false;
 
     /// <summary>Whether to handle Plex scrobble webhooks.</summary>
     [Display(Name = "Auto Scrobble", Description = "Enable instant handling of Plex webhook events (media.scrobble and, if ratings included, media.rate)")]
-    [Browsable(false)]
     [DefaultValue(false)]
+    [Browsable(false)]
     public bool AutoScrobble { get; set; } = false;
 
     /// <summary>Anchor hour for scheduling.</summary>
     [Display(Name = "UTC Offset (hours)", Description = "Offset from UTC midnight used as the anchor for scheduling (-12 to +14)")]
     [Range(-12, 14, ErrorMessage = "UTC Offset must be between -12 and +14")]
-    [Browsable(false)]
     [DefaultValue(0)]
+    [Browsable(false)]
     public int UtcOffsetHours { get; set; } = 0;
 
     /// <summary>Frequency for Plex metadata automation.</summary>
     [Display(Name = "Plex Automation Frequency (hours) [Plex Int.]", Description = "Run Plex automation tasks every N hours. Set to 0 to disable")]
     [Range(0, 168, ErrorMessage = "Plex Automation Frequency must be between 0 and 168")]
-    [Browsable(false)]
     [DefaultValue(0)]
+    [Browsable(false)]
     public int PlexAutomationFrequencyHours { get; set; } = 0;
 
     /// <summary>Frequency for Shoko import detection.</summary>
     [Display(Name = "Auto Import Frequency (hours) [Import Int.]", Description = "Run Shoko import detection every N hours. Set to 0 to disable")]
     [Range(0, 24, ErrorMessage = "Auto Import Frequency must be between 0 and 24")]
-    [Browsable(false)]
     [DefaultValue(0)]
+    [Browsable(false)]
     public int ShokoImportFrequencyHours { get; set; } = 0;
 
     /// <summary>Frequency for watched-state synchronization.</summary>
     [Display(Name = "Auto Sync Watched Frequency (hours) [Sync Int.]", Description = "Run watched-state sync every N hours. Set to 0 to disable")]
     [Range(0, 168, ErrorMessage = "Auto Sync Watched Frequency must be between 0 and 168")]
-    [Browsable(false)]
     [DefaultValue(0)]
+    [Browsable(false)]
     public int ShokoSyncWatchedFrequencyHours { get; set; } = 0;
 
     /// <summary>Whether to include ratings in sync tasks.</summary>
     [Display(Name = "Include Ratings", Description = "When enabled, all sync/scrobble actions will also include user ratings/votes")]
-    [Browsable(false)]
     [DefaultValue(false)]
+    [Browsable(false)]
     public bool ShokoSyncWatchedIncludeRatings { get; set; } = false;
 
     /// <summary>Whether to include progress in sync tasks.</summary>
     [Display(Name = "Include Progress", Description = "When enabled, all sync/scrobble actions will also include playback progress")]
-    [Browsable(false)]
     [DefaultValue(false)]
+    [Browsable(false)]
     public bool ShokoSyncWatchedIncludeProgress { get; set; } = false;
 
     /// <summary>Defines which users are included during watched-state synchronization.</summary>
     [Display(Name = "Sync Users", Description = "Defines which users are included during all sync/scrobble actions")]
-    [Browsable(false)]
     [DefaultValue(SyncUserType.None)]
+    [Browsable(false)]
     public SyncUserType ShokoSyncWatchedUserType { get; set; } = SyncUserType.None;
 
     /// <summary>Pipe-delimited Shoko-to-Plex user mappings (e.g., ShokoUser,PlexUser1;PIN,PlexUser2|ShokoUser2,PlexUser3).</summary>
     [Display(Name = "Advanced User Mappings", Description = "Pipe-delimited Shoko to Plex user mappings")]
-    [Browsable(false)]
     [DefaultValue("")]
+    [Browsable(false)]
     public string AdvancedUserMappings { get; set; } = "";
 }
 
@@ -426,20 +426,20 @@ public class PlaybackConfig
 {
     /// <summary>Playback mode for WebM themes.</summary>
     [Display(Name = "AnimeThemes WEBM Mode", Description = "Playback mode for WEBM themes: loop, shuffle, next or off")]
-    [Browsable(false)]
     [DefaultValue("loop")]
+    [Browsable(false)]
     public string AnimeThemesWebmMode { get; set; } = "loop";
 
     /// <summary>Whether to automatically play generated MP3s.</summary>
     [Display(Name = "AnimeThemes MP3 Playback", Description = "Enable to play generated theme MP3 files in the dashboard after generation")]
-    [Browsable(false)]
     [DefaultValue(false)]
+    [Browsable(false)]
     public bool AnimeThemesMp3Playback { get; set; } = false;
 
     /// <summary>Playback mode for generated MP3 themes.</summary>
     [Display(Name = "AnimeThemes MP3 Mode", Description = "Playback mode for MP3 themes: loop, shuffle or off")]
-    [Browsable(false)]
     [DefaultValue("loop")]
+    [Browsable(false)]
     public string AnimeThemesMp3Mode { get; set; } = "loop";
 }
 
@@ -476,11 +476,6 @@ public class AdvancedConfig
     /// <summary>Directory mappings between Shoko and the working device.</summary>
     [Display(Name = "Path Mappings", Description = "Per line mappings for working base paths to Shoko base paths")]
     public Dictionary<string, string> PathMappings { get; set; } = [];
-
-    /// <summary>Subtitle language mappings, in collision priority order.</summary>
-    [Display(Name = "Subtitle Language Mappings", Description = "Per line mappings for subtitle language codes")]
-    [VfsRebuild]
-    public OrderedDictionary<string, string> SubtitleLanguageMappings { get; set; } = [];
 
     /// <summary>Folders to ignore when generating the VFS.</summary>
     [Display(Name = "Folder Exclusions", Description = "Per line folder names which you do not want the VFS to generate")]
@@ -557,18 +552,6 @@ public class AdvancedConfig
     [VfsRebuild]
     public AnimeThemesOverlapLevel AnimeThemesOverlapLevel { get; set; } = AnimeThemesOverlapLevel.All;
 
-    /// <summary>Folder name for the ShokoRelay VFS root.</summary>
-    [Display(Name = "VFS Root Path", Description = "Per root location of the main virtual file system links")]
-    [DefaultValue(ShokoRelayConstants.FolderVfsDefault)]
-    [VfsRebuild]
-    public string VfsRootPath { get; set; } = ShokoRelayConstants.FolderVfsDefault;
-
-    /// <summary>Folder name for the movie specific VFS root.</summary>
-    [Display(Name = "Movie VFS Root Path", Description = "Per root location of movie specific VFS links, if enabled")]
-    [DefaultValue(ShokoRelayConstants.FolderMoviesDefault)]
-    [VfsRebuild]
-    public string MovieVfsRootPath { get; set; } = ShokoRelayConstants.FolderMoviesDefault;
-
     /// <summary>Folder name for downloaded themes.</summary>
     [Display(Name = "AnimeThemes Root Path", Description = "Per root location of AnimeThemes .webm files")]
     [DefaultValue(ShokoRelayConstants.FolderAnimeThemesDefault)]
@@ -619,17 +602,42 @@ public class AdvancedConfig
     [DefaultValue("default")]
     public string SelectedTheme { get; set; } = "default";
 
+    /// <summary>Folder name for the ShokoRelay VFS root.</summary>
+    [Display(Name = "VFS Root Path", Description = "Per root location of the main virtual file system links")]
+    [DefaultValue(ShokoRelayConstants.FolderVfsDefault)]
+    [Browsable(false)]
+    [VfsRebuild]
+    public string VfsRootPath { get; set; } = ShokoRelayConstants.FolderVfsDefault;
+
+    /// <summary>Folder name for the movie specific VFS root.</summary>
+    [Display(Name = "Movie VFS Root Path", Description = "Per root location of movie specific VFS links, if enabled")]
+    [DefaultValue(ShokoRelayConstants.FolderMoviesDefault)]
+    [Browsable(false)]
+    [VfsRebuild]
+    public string MovieVfsRootPath { get; set; } = ShokoRelayConstants.FolderMoviesDefault;
+
     /// <summary>Whether to completely disable internal VFS generation.</summary>
     [Display(Name = "Disable VFS Generation", Description = "Disable internal VFS generation. *Requires external emulation of the complete VFS structure")]
-    [Browsable(false)]
     [DefaultValue(false)]
+    [Browsable(false)]
     public bool DisableVfsGeneration { get; set; } = false;
+
+    /// <summary>Optional custom base directory paths keyed by Shoko managed folder name for saving VFS folders when using hard links.</summary>
+    [Display(Name = "Hardlinked VFS Path", Description = "Per managed folder name overrides for where VFS folders are saved when using hard links")]
+    [Browsable(false)]
+    public Dictionary<string, string> HardlinkedVfsPath { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Whether to require language codes on subtitle files for them to be copied to the VFS.</summary>
     [Display(Name = "Require Subtitle Language Codes", Description = "Enable to require language codes on subtitle files for them to be copied to the VFS")]
-    [Browsable(false)]
     [DefaultValue(false)]
+    [Browsable(false)]
     public bool RequireSubtitleLanguageCodes { get; set; } = false;
+
+    /// <summary>Subtitle language mappings, in collision priority order.</summary>
+    [Display(Name = "Subtitle Language Mappings", Description = "Per line mappings for subtitle language codes")]
+    [Browsable(false)]
+    [VfsRebuild]
+    public OrderedDictionary<string, string> SubtitleLanguageMappings { get; set; } = [];
 }
 
 #endregion

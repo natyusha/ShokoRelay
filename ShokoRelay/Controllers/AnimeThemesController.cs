@@ -450,7 +450,7 @@ public class AnimeThemesController(
         }
 
         // Stream via FileStream rather than PhysicalFile to prevent browsers from receiving physical file paths or triggering security errors
-        return !IsInsideManagedFolders(fullPath) || !string.Equals(Path.GetExtension(fullPath), ".webm", StringComparison.OrdinalIgnoreCase) || !fileSystem.FileExists(fullPath)
+        return !IsInsideManagedOrVfsFolders(fullPath) || !string.Equals(Path.GetExtension(fullPath), ".webm", StringComparison.OrdinalIgnoreCase) || !fileSystem.FileExists(fullPath)
             ? NotFound()
             : File(fileSystem.OpenFile(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), "video/webm", enableRangeProcessing: true);
     }
@@ -537,6 +537,12 @@ public class AnimeThemesController(
     /// <param name="allowRoot">When <c>true</c>, also permits the managed folder root directory itself.</param>
     /// <returns><c>true</c> if the path is inside a managed folder; otherwise, <c>false</c>.</returns>
     private bool IsInsideManagedFolders(string fullPath, bool allowRoot = false) => VfsShared.GetManagedFolderPaths(videoService).Any(root => VfsShared.IsPathUnderDirectory(fullPath, root, allowRoot));
+
+    /// <summary>Checks whether a normalized full path resides within any configured Shoko managed folder or active VFS base path.</summary>
+    /// <param name="fullPath">The full filesystem path to validate.</param>
+    /// <returns><c>true</c> if the path is inside a managed folder or an active VFS base path; otherwise, <c>false</c>.</returns>
+    private bool IsInsideManagedOrVfsFolders(string fullPath) =>
+        IsInsideManagedFolders(fullPath) || VfsShared.GetVfsBasePaths(videoService, onlyVfsEnabled: true).Any(vfsBase => VfsShared.IsPathUnderDirectory(fullPath, vfsBase));
 
     /// <summary>Resolves the Shoko Series ID from the path segments of a cached VFS WebM entry.</summary>
     /// <param name="segments">The normalized path segments of the VFS entry.</param>

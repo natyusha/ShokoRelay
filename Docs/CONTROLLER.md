@@ -172,6 +172,7 @@ GET  /metadata/{ratingKey}/extras                              -> GetMetadataExt
   - _AniDB IDs resolve to Shoko IDs and must be known to Shoko_
 - Part suffixes support both physical multi-part files and virtual TMDB episode segments.
 - Crossover episodes (files belonging to multiple series) are skipped for local metadata/subtitle linking to avoid conflicts.
+- External `Guid` arrays include `anidb://{AnidbAnimeID}` for series and `anidb://{AnidbEpisodeID}` for episodes and movies alongside linked `tmdb://`, `tvdb://`, and `imdb://` identifiers.
 
 ---
 
@@ -296,6 +297,8 @@ GET  /vfs/tree?refresh={true|false}                            -> GetVfsTree
 - Executing `BuildVfs` also generates or updates `vfs_blueprint.cache` in the plugin's `CachePath`.
 - If `Advanced.DisableVfsGeneration` is enabled, the endpoints will act as if a dry-run is being performed.
   - This will simulate the build in memory to populate the caches and frontend UI without writing actual symlinks/directories to disk.
+- If `Advanced.HardlinkedVfsPath` is configured `!ShokoRelayVFS` and `!ShokoRelayMovieVFS` are written under the configured path instead of inside the managed folder.
+  - The setting is a dictionary mapping Shoko managed folder names to custom output base paths and requires VFS generation to be using `HardLinks`, or `Automatic` on Windows.
 
 ---
 
@@ -336,7 +339,7 @@ GET  /sync-watched/start                                       -> StartWatchedSy
 ##### Notes:
 
 - The response for `PurgeMissingFiles` includes a `Processed` property containing the count of records removed.
-- When syncing `Plex←Shoko` (`import=true`) with `Include Ratings` enabled, the Plex query includes both watched and unwatched items so ratings on already-watched episodes can be updated.
+- When syncing `Plex←Shoko` (`import=true`) with `Include Ratings` enabled, the Plex query includes both watched and unwatched items so ratings on already-watched episodes can also be updated.
   - This can be noticeably slower on large libraries than when ratings are disabled.
 - Scheduled automations are anchored to UTC midnight using `Automation.UtcOffsetHours`.
 - Plex Home user tokens are obtained transiently via Plex Home switching, and regular shared-server user tokens are read transiently from Plex.tv; neither is persisted.
@@ -352,22 +355,6 @@ GET /reports/credits                                           -> GetCreditRepor
 
 - `GetTagReport` generates an in-memory CSV report of all tags across Shoko series after applying the default tag overrides (`default_tag_overrides.csv`).
 - `GetCreditReport` generates an in-memory CSV report of all cast, crew, and studio credits across Shoko series after applying the default credit overrides (`default_credit_overrides.csv`).
-
-##### Notes:
-
-- Each report is grouped by normalized key with merged variants appended after `;`.
-
----
-
-### Shoko Extras
-
-```
-POST /shoko/purge-relay-custom-images                          -> PurgeLocalImages
-POST /shoko/purge-all-custom-images                            -> PurgeAllLocalImages
-```
-
-- `PurgeLocalImages` removes and purges all Shoko Relay uploaded custom user-submitted posters and Plex-generated episode screenshots from Shoko.
-- `PurgeAllLocalImages` removes and purges all custom user-submitted posters and Plex-generated episode screenshots from Shoko.
 
 ##### Notes:
 

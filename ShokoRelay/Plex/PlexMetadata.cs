@@ -311,7 +311,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             ["Image"]                 = imagesArray,
             //["OriginalImage"]       = Should be able to implement this but might make more sense to leave it to Shoko
             ["Genre"]                 = TagHelper.GetFilteredTags(series, tmdbMovie ?? (IWithTags?)tmdbSeries, metadataService),
-            ["Guid"]                  = BuildXrefGuidArray(series, tmdbSeries, tmdbMovie),
+            ["Guid"]                  = BuildXrefGuidArray(series, tmdbSeries, tmdbMovie, episode),
             ["Country"]               = BuildCountryArray(series, tmdbSeries, tmdbMovie),
             ["Role"]                  = CastHelper.GetCastAndCrew(series, metadataService, tmdbSeries),
             ["Director"]              = CastHelper.GetDirectors(series, metadataService),
@@ -495,7 +495,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             ["parentIndex"]           = mapped.Season,
 
             ["Image"]                 = Settings.TmdbThumbnails ? ImageHelper.BuildSnapshotArray(episode, episodeTitle, Settings.AddEveryImage, Settings.TmdbImageLanguage) : [],
-            ["Guid"]                  = BuildEpisodeXrefGuidArray(resolvedTmdbEpisode, tmdbMovie, tmdbEpisodes),
+            ["Guid"]                  = BuildEpisodeXrefGuidArray(episode, resolvedTmdbEpisode, tmdbMovie, tmdbEpisodes),
             //["OriginalImage"]       = Should be able to implement this but might make more sense to leave it to Shoko
             //["Role"]                = CastHelper.GetCastAndCrew(episode, metadataService), // Large array not used by Plex clients and present in grandparent
             ["Director"]              = CastHelper.GetDirectors(episode, metadataService),
@@ -586,17 +586,22 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
     private static object[]? CreateTagArray(IEnumerable<string>? tags) =>
         tags?.Where(tag => !string.IsNullOrWhiteSpace(tag)).Distinct(StringComparer.OrdinalIgnoreCase).Select(tag => (object)new { tag }).ToArray() is { Length: > 0 } arrayValue ? arrayValue : null;
 
-    /// <summary>Builds an array of external cross-reference GUIDs (TMDB/TVDB/IMDB) for a series or movie.</summary>
+    /// <summary>Builds an array of external cross-reference GUIDs (AniDB/TMDB/TVDB/IMDB) for a series or movie.</summary>
     /// <param name="series">The Shoko series metadata.</param>
     /// <param name="tmdbSeries">The TMDB series metadata object.</param>
     /// <param name="tmdbMovie">The optional TMDB movie metadata override.</param>
+    /// <param name="movieEpisode">Optional movie episode used to emit an AniDB episode GUID instead of the series GUID.</param>
     /// <returns>An array of objects containing external IDs.</returns>
-    private object[] BuildXrefGuidArray(ISeries series, ISeries? tmdbSeries = null, IMovie? tmdbMovie = null)
+    private object[] BuildXrefGuidArray(IShokoSeries series, ISeries? tmdbSeries = null, IMovie? tmdbMovie = null, IEpisode? movieEpisode = null)
     {
-        var resolvedMovie = tmdbMovie ?? (series as IShokoSeries)?.GetLinkedMovies(MetadataSource.TMDB)?.FirstOrDefault();
-        return resolvedMovie != null ? CreateXrefGuids($"tmdb://{resolvedMovie.ID.ID}", resolvedMovie.GetCrossSourceID("imdb", MetadataEntityType.Movie) is { } imdbId ? $"imdb://{imdbId}" : null)
-            : tmdbSeries != null ? CreateXrefGuids($"tmdb://{tmdbSeries.ID.ID}", tmdbSeries.GetCrossSourceID("tvdb", MetadataEntityType.Series) is { } seriesTvdbId ? $"tvdb://{seriesTvdbId}" : null)
-            : [];
+        string? anidbGuid =
+            movieEpisode is IShokoEpisode { AnidbEpisodeID: > 0 } shokoEpisode ? $"anidb://{shokoEpisode.AnidbEpisodeID}"
+            : movieEpisode is null && series.AnidbAnimeID > 0 ? $"anidb://{series.AnidbAnimeID}"
+            : null;
+        var resolvedMovie = tmdbMovie ?? series.GetLinkedMovies(MetadataSource.TMDB)?.FirstOrDefault();
+        return resolvedMovie != null ? CreateXrefGuids($"tmdb://{resolvedMovie.ID.ID}", resolvedMovie.GetCrossSourceID("imdb", MetadataEntityType.Movie) is { } imdbId ? $"imdb://{imdbId}" : null, anidbGuid)
+            : tmdbSeries != null ? CreateXrefGuids($"tmdb://{tmdbSeries.ID.ID}", tmdbSeries.GetCrossSourceID("tvdb", MetadataEntityType.Series) is { } seriesTvdbId ? $"tvdb://{seriesTvdbId}" : null, anidbGuid)
+            : CreateXrefGuids(anidbGuid);
     }
 
     /// <summary>Builds an array of external cross-reference GUIDs (TMDB) for a season.</summary>
@@ -604,20 +609,24 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
     /// <returns>An array of objects containing external IDs.</returns>
     private object[] BuildSeasonXrefGuidArray(ISeason? tmdbSeason) => CreateXrefGuids(tmdbSeason?.ID.ID is { Length: > 0 } id ? $"tmdb://{id}" : null);
 
-    /// <summary>Builds an array of external cross-reference GUIDs (TMDB/TVDB) for an episode.</summary>
+    /// <summary>Builds an array of external cross-reference GUIDs (AniDB/TMDB/TVDB) for an episode.</summary>
+    /// <param name="episode">The Shoko episode metadata.</param>
     /// <param name="tmdbEpisode">The pre-resolved TMDB episode metadata object.</param>
     /// <param name="tmdbMovie">The optional TMDB movie metadata override.</param>
     /// <param name="tmdbEpisodes">The pre-resolved collection of TMDB episodes mapped to the Shoko episode.</param>
     /// <returns>An array of objects containing external IDs.</returns>
-    private object[] BuildEpisodeXrefGuidArray(IEpisode? tmdbEpisode, IMovie? tmdbMovie, IReadOnlyList<IEpisode>? tmdbEpisodes) =>
+    private object[] BuildEpisodeXrefGuidArray(IEpisode episode, IEpisode? tmdbEpisode, IMovie? tmdbMovie, IReadOnlyList<IEpisode>? tmdbEpisodes) =>
         CreateXrefGuids([
             tmdbEpisode != null ? $"tmdb://{tmdbEpisode.ID.ID}" : (tmdbMovie != null ? $"tmdb://{tmdbMovie.ID.ID}" : null),
             tmdbEpisode?.GetCrossSourceID("tvdb", MetadataEntityType.Episode) is { } episodeTvdbId
                 ? $"tvdb://{episodeTvdbId}"
                 : (tmdbMovie?.GetCrossSourceID("tvdb", MetadataEntityType.Movie) is { } movieTvdbId ? $"tvdb://{movieTvdbId}" : null),
             .. tmdbEpisodes is { Count: > 0 } list
-                ? list.SelectMany(episode => episode.GetCrossSourceID("tvdb", MetadataEntityType.Episode) is { } tvdbId ? [$"tmdb://{episode.ID.ID}", $"tvdb://{tvdbId}"] : new[] { $"tmdb://{episode.ID.ID}" })
+                ? list.SelectMany(linkedEpisode =>
+                    linkedEpisode.GetCrossSourceID("tvdb", MetadataEntityType.Episode) is { } tvdbId ? [$"tmdb://{linkedEpisode.ID.ID}", $"tvdb://{tvdbId}"] : new[] { $"tmdb://{linkedEpisode.ID.ID}" }
+                )
                 : [],
+            episode is IShokoEpisode { AnidbEpisodeID: > 0 } shokoEpisode ? $"anidb://{shokoEpisode.AnidbEpisodeID}" : null,
         ]);
 
     /// <summary>Resolves production country codes to English names for a series or movie.</summary>

@@ -159,12 +159,16 @@ public class ShokoController(
 
         try
         {
-            // Normalize Managed Folder paths to remove trailing slashes for consistent comparison with blueprint keys. Filter out folders that are disabled for VFS.
+            // Normalize Managed Folder paths and effective VFS base paths to match blueprint keys consistently while filtering out VFS-disabled folders.
             var managedFolders = videoService
                 .GetAllManagedFolders()
                 ?.Where(VfsShared.IsVfsEnabledFolder)
-                .Select(folder => new { Path = folder.Path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), folder.Name })
-                .OrderByDescending(folder => folder.Path.Length)
+                .Select(folder => new
+                {
+                    ManagedPath = VfsShared.TrimRoot(folder.Path) ?? string.Empty,
+                    VfsBasePath = VfsShared.ResolveVfsBasePath(folder) ?? string.Empty,
+                    folder.Name,
+                })
                 .ToList()
                 ?? [];
 
@@ -176,10 +180,14 @@ public class ShokoController(
             // Map blueprint entries to their friendly Shoko names and group them to prevent redundant tabs for sub-directories.
             var roots = data.Select(root =>
                 {
-                    var parentDir = Path.GetDirectoryName(root.Key)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) ?? string.Empty;
-                    var match = managedFolders.FirstOrDefault(folder => string.Equals(parentDir, folder.Path, StringComparison.OrdinalIgnoreCase));
+                    var parentDir = VfsShared.TrimRoot(Path.GetDirectoryName(root.Key)) ?? string.Empty;
+                    var vfsBaseMatches = managedFolders.Where(folder => string.Equals(parentDir, folder.VfsBasePath, VfsShared.PathComparison)).ToList();
+                    var match =
+                        vfsBaseMatches.Count == 1
+                            ? vfsBaseMatches[0]
+                            : (vfsBaseMatches.Count == 0 ? managedFolders.FirstOrDefault(folder => string.Equals(parentDir, folder.ManagedPath, VfsShared.PathComparison)) : null);
                     var fallback = Path.GetFileName(parentDir);
-                    string tabName = match?.Name ?? (string.IsNullOrEmpty(fallback) ? "Unknown" : fallback);
+                    string tabName = match?.Name ?? (!string.IsNullOrEmpty(fallback) ? fallback : (!string.IsNullOrEmpty(parentDir) ? parentDir : "Unknown"));
 
                     return new { Name = tabName, Series = root.Value.Values };
                 })

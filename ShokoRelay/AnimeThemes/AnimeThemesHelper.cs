@@ -156,9 +156,10 @@ internal sealed record AnimeThemesVideoLookup(
 /// <param name="FinalName">The resolved VFS filename inside the Shorts folder.</param>
 /// <param name="RelativePath">The relative path inside the AnimeThemes root without leading slashes.</param>
 /// <param name="SourcePath">The resolved physical source file path.</param>
+/// <param name="TargetManagedRoot">The physical managed folder root holding (or receiving) the source file.</param>
 /// <param name="OriginalSeriesId">The Shoko series ID that contributed this theme.</param>
 /// <param name="ExistsLocally">Whether the source file already exists in the target root.</param>
-internal sealed record ResolvedThemeCandidate(AnimeThemesMappingEntry Entry, string FinalName, string RelativePath, string SourcePath, int OriginalSeriesId, bool ExistsLocally);
+internal sealed record ResolvedThemeCandidate(AnimeThemesMappingEntry Entry, string FinalName, string RelativePath, string SourcePath, string TargetManagedRoot, int OriginalSeriesId, bool ExistsLocally);
 
 #endregion
 
@@ -465,12 +466,12 @@ internal static partial class AnimeThemesHelper
     /// <summary>Resolves, deduplicates, and formats VFS theme links for an override group of series against a target root.</summary>
     /// <param name="overrideSeries">The ordered list of Shoko series in the override group (primary first).</param>
     /// <param name="entriesByAniDb">Parsed mapping entries indexed by AniDB anime ID.</param>
-    /// <param name="resolveSource">Resolver returning the local existence flag and physical source path (or <c>null</c> to skip) for a relative theme path.</param>
+    /// <param name="resolveSource">Resolver returning the local existence flag, physical source path (or <c>null</c> to skip), and physical managed folder root for a relative theme path.</param>
     /// <returns>The deduplicated list of resolved theme link candidates.</returns>
     internal static List<ResolvedThemeCandidate> ResolveSeriesThemeLinks(
         IReadOnlyList<IShokoSeries> overrideSeries,
         ILookup<int, AnimeThemesMappingEntry> entriesByAniDb,
-        Func<string, (bool ExistsLocally, string? SourcePath)> resolveSource
+        Func<string, (bool ExistsLocally, string? SourcePath, string? TargetManagedRoot)> resolveSource
     )
     {
         var results = new List<ResolvedThemeCandidate>();
@@ -487,8 +488,8 @@ internal static partial class AnimeThemesHelper
                         .Select(entry =>
                         {
                             string relativePath = entry.FilePath.TrimLeadingSlashes();
-                            var (existsLocally, sourcePath) = resolveSource(relativePath);
-                            if (string.IsNullOrEmpty(sourcePath))
+                            var (existsLocally, sourcePath, targetManagedRoot) = resolveSource(relativePath);
+                            if (string.IsNullOrEmpty(sourcePath) || string.IsNullOrEmpty(targetManagedRoot))
                                 return null;
 
                             var lookup = new AnimeThemesVideoLookup(entry);
@@ -498,6 +499,7 @@ internal static partial class AnimeThemesHelper
                                 Lookup = lookup,
                                 Signature = Path.GetFileNameWithoutExtension(BuildNewFileName(lookup with { Nc = false }, "")),
                                 SourcePath = sourcePath,
+                                TargetManagedRoot = targetManagedRoot,
                                 Extension = Path.GetExtension(sourcePath),
                                 RelativePath = relativePath,
                                 SeriesIndex = seriesIndex,
@@ -523,7 +525,7 @@ internal static partial class AnimeThemesHelper
             foreach (var item in finalSurvivors)
             {
                 string finalName = BuildNewFileName(item!.Lookup, (counter > 1 ? $" ({counter})" : "") + item.Extension, item.SeriesIndex);
-                results.Add(new ResolvedThemeCandidate(item.Entry, finalName, item.RelativePath, item.SourcePath, item.OriginalId, item.ExistsLocally));
+                results.Add(new ResolvedThemeCandidate(item.Entry, finalName, item.RelativePath, item.SourcePath, item.TargetManagedRoot, item.OriginalId, item.ExistsLocally));
                 counter++;
             }
         }

@@ -16,7 +16,7 @@ public partial class VfsBuilder
                 if (!TryResolveAndValidate(state, mapping, out var sourceInfo))
                     continue;
 
-                string rootPath = Path.Combine(sourceInfo.ImportRoot, state.RootFolderName);
+                string rootPath = Path.Combine(sourceInfo.VfsBasePath, state.RootFolderName);
                 string seriesPath = Path.Combine(rootPath, state.FolderId.ToString());
                 state.ResolvedVfsSeriesPaths.Add(seriesPath);
 
@@ -91,13 +91,13 @@ public partial class VfsBuilder
                 state.VideoBaseNames,
                 state.EpisodePad,
                 state.Session,
-                (importRoot, season, fileName, source) =>
+                (vfsBase, season, fileName, source) =>
                 {
                     string path = string.IsNullOrEmpty(season)
-                        ? Path.Combine(importRoot, state.RootFolderName, state.FolderId.ToString(), fileName)
-                        : Path.Combine(importRoot, state.RootFolderName, state.FolderId.ToString(), season, fileName);
+                        ? Path.Combine(vfsBase, state.RootFolderName, state.FolderId.ToString(), fileName)
+                        : Path.Combine(vfsBase, state.RootFolderName, state.FolderId.ToString(), season, fileName);
                     state.ExpectedFiles.Add(path);
-                    state.OnLink?.Invoke(Path.Combine(importRoot, state.RootFolderName), season, fileName, source);
+                    state.OnLink?.Invoke(Path.Combine(vfsBase, state.RootFolderName), season, fileName, source);
                 },
                 state.SkipCheck
             );
@@ -122,7 +122,7 @@ public partial class VfsBuilder
                 continue;
 
             string folderName = mapping.PrimaryEpisode.ID.ID;
-            string rootPath = Path.Combine(sourceInfo.ImportRoot, state.MovieRootName);
+            string rootPath = Path.Combine(sourceInfo.VfsBasePath, state.MovieRootName);
             string moviePath = Path.Combine(rootPath, folderName);
 
             state.ResolvedVfsSeriesPaths.Add(moviePath);

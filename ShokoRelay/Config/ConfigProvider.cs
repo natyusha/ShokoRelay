@@ -243,6 +243,7 @@ public partial class ConfigProvider : IDisposable
             ApplyDefaultValues(loaded);
             NormalizeVfsRoots(loaded);
             NormalizePathMappings(loaded);
+            NormalizeHardlinkedVfsPaths(loaded, _logger);
             NormalizeSubtitleMappings(loaded);
             NormalizeCsvFields(loaded);
             NormalizeSettings(loaded, _logger);
@@ -368,6 +369,7 @@ public partial class ConfigProvider : IDisposable
         if (!isValid)
             throw new ArgumentException($"Config validation failed: {string.Join("; ", validationResults.Select(result => result.ErrorMessage).Where(message => !string.IsNullOrWhiteSpace(message)))}");
         NormalizePathMappings(settings);
+        NormalizeHardlinkedVfsPaths(settings, _logger);
         NormalizeSubtitleMappings(settings);
         NormalizeCsvFields(settings);
         lock (_settingsLock)
@@ -406,6 +408,19 @@ public partial class ConfigProvider : IDisposable
     #endregion
 
     #region Normalize & Validate
+
+    /// <summary>Applies default values to string properties on an object hierarchy where [DefaultValue] attributes exist.</summary>
+    /// <param name="objectValue">The object to apply default values to.</param>
+    private static void ApplyDefaultValues(object objectValue)
+    {
+        foreach (var prop in objectValue.GetType().GetProperties().Where(prop => prop.CanRead && prop.CanWrite))
+        {
+            if (prop.PropertyType == typeof(string) && string.IsNullOrWhiteSpace(prop.GetValue(objectValue) as string) && prop.GetCustomAttribute<DefaultValueAttribute>() is { } defaultAttr)
+                prop.SetValue(objectValue, defaultAttr.Value);
+            else if (prop.PropertyType.IsClass && prop.PropertyType != typeof(string) && !typeof(IDictionary).IsAssignableFrom(prop.PropertyType) && prop.GetValue(objectValue) is { } nestedObject)
+                ApplyDefaultValues(nestedObject);
+        }
+    }
 
     /// <summary>Ensures the standard VFS root and the Movie VFS root do not collide.</summary>
     /// <param name="settings">The relay configuration instance to normalize.</param>
@@ -452,6 +467,45 @@ public partial class ConfigProvider : IDisposable
         settings.Advanced.PathMappings = mapped.DistinctBy(mapping => mapping.Key, VfsShared.PathComparer).ToDictionary(mapping => mapping.Key, mapping => mapping.Value, VfsShared.PathComparer);
     }
 
+    /// <summary>Normalizes custom hardlinked VFS base paths keyed by managed folder name, discarding blank or non-rooted entries.</summary>
+    /// <param name="settings">The relay configuration instance to update.</param>
+    /// <param name="logger">Optional logger for warning on invalid non-rooted paths.</param>
+    private static void NormalizeHardlinkedVfsPaths(RelayConfig settings, ILogger? logger = null)
+    {
+        if (settings.Advanced.HardlinkedVfsPath is not { Count: > 0 })
+        {
+            settings.Advanced.HardlinkedVfsPath = new(StringComparer.OrdinalIgnoreCase);
+            return;
+        }
+
+        var normalized = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (folderName, rawPath) in settings.Advanced.HardlinkedVfsPath)
+        {
+            string trimmedName = folderName?.Trim() ?? string.Empty;
+            string trimmedPath = VfsShared.NormalizeSeparators(rawPath ?? string.Empty).Trim();
+            if (trimmedName.Length == 0 || trimmedPath.Length == 0)
+                continue;
+
+            try
+            {
+                if (!Path.IsPathRooted(trimmedPath))
+                {
+                    logger?.LogWarning("Config: Ignoring non-rooted HardlinkedVfsPath '{Path}' for managed folder '{FolderName}'", trimmedPath, trimmedName);
+                    continue;
+                }
+
+                if (VfsShared.TrimRoot(trimmedPath, fullPath: true) is { Length: > 0 } resolvedPath)
+                    normalized.TryAdd(trimmedName, resolvedPath);
+            }
+            catch (Exception exception)
+            {
+                logger?.LogWarning(exception, "Config: Ignoring invalid HardlinkedVfsPath '{Path}' for managed folder '{FolderName}'", trimmedPath, trimmedName);
+            }
+        }
+
+        settings.Advanced.HardlinkedVfsPath = normalized;
+    }
+
     /// <summary>Normalizes the subtitle language mappings to ensure they are case-insensitive while preserving priority order.</summary>
     /// <param name="settings">The relay configuration instance to update.</param>
     private static void NormalizeSubtitleMappings(RelayConfig settings)
@@ -493,19 +547,6 @@ public partial class ConfigProvider : IDisposable
         settings.Advanced.ManagedFolderExclusions = NormalizeList(settings.Advanced.ManagedFolderExclusions, lineSeparators, Environment.NewLine, StringComparer.OrdinalIgnoreCase);
         settings.Advanced.CollectionExclusions = NormalizeList(settings.Advanced.CollectionExclusions, lineSeparators, Environment.NewLine, StringComparer.OrdinalIgnoreCase);
         settings.TagOverrides = NormalizeList(settings.TagOverrides, lineSeparators, Environment.NewLine, StringComparer.OrdinalIgnoreCase);
-    }
-
-    /// <summary>Applies default values to string properties on an object hierarchy where [DefaultValue] attributes exist.</summary>
-    /// <param name="objectValue">The object to apply default values to.</param>
-    private static void ApplyDefaultValues(object objectValue)
-    {
-        foreach (var prop in objectValue.GetType().GetProperties().Where(prop => prop.CanRead && prop.CanWrite))
-        {
-            if (prop.PropertyType == typeof(string) && string.IsNullOrWhiteSpace(prop.GetValue(objectValue) as string) && prop.GetCustomAttribute<DefaultValueAttribute>() is { } defaultAttr)
-                prop.SetValue(objectValue, defaultAttr.Value);
-            else if (prop.PropertyType.IsClass && prop.PropertyType != typeof(string) && !typeof(IDictionary).IsAssignableFrom(prop.PropertyType) && prop.GetValue(objectValue) is { } nestedObject)
-                ApplyDefaultValues(nestedObject);
-        }
     }
 
     /// <summary>Recursively scans an object for properties with [Range] attributes and clamps their values accordingly.</summary>

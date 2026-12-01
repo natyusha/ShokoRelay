@@ -76,6 +76,41 @@ internal static class VfsShared
             : normalizedInput.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
     }
 
+    /// <summary>Resolves the base directory where VFS roots should be saved for a managed folder, applying <see cref="AdvancedConfig.HardlinkedVfsPath"/> when hard links are active.</summary>
+    /// <param name="folder">The Shoko managed folder.</param>
+    /// <param name="importRootFallback">Fallback import root path when <paramref name="folder"/> has no path.</param>
+    /// <param name="settings">Optional configuration settings override.</param>
+    /// <returns>The resolved VFS base directory path, or <c>null</c> if unavailable.</returns>
+    public static string? ResolveVfsBasePath(IManagedFolder? folder, string? importRootFallback = null, RelayConfig? settings = null)
+    {
+        var effectiveSettings = settings ?? Settings;
+        return ShouldUseHardLinks(effectiveSettings)
+            && !string.IsNullOrWhiteSpace(folder?.Name)
+            && effectiveSettings.Advanced.HardlinkedVfsPath.TryGetValue(folder.Name, out var customPath)
+            && !string.IsNullOrWhiteSpace(customPath)
+            && Path.IsPathRooted(customPath)
+                ? TrimRoot(customPath, fullPath: true)
+            : !string.IsNullOrWhiteSpace(folder?.Path) ? TrimRoot(folder.Path)
+            : importRootFallback;
+    }
+
+    /// <summary>Returns distinct, non-empty VFS base directory paths across configured managed folders, honouring <see cref="AdvancedConfig.HardlinkedVfsPath"/> when active.</summary>
+    /// <param name="videoService">Shoko video service.</param>
+    /// <param name="onlyVfsEnabled">When <c>true</c>, restricts results to folders eligible for VFS generation.</param>
+    /// <param name="requireExists">When <c>true</c>, filters out base paths that do not currently exist on disk.</param>
+    /// <param name="fileSystem">Optional Shoko file system service for long-path-safe directory checks.</param>
+    /// <param name="settings">Optional configuration settings override.</param>
+    /// <returns>A list of distinct VFS base directory paths.</returns>
+    public static List<string> GetVfsBasePaths(IVideoService videoService, bool onlyVfsEnabled = false, bool requireExists = false, IFileSystem? fileSystem = null, RelayConfig? settings = null) =>
+        [
+            .. (videoService.GetAllManagedFolders() ?? [])
+                .Where(folder => !onlyVfsEnabled || IsVfsEnabledFolder(folder))
+                .Select(folder => ResolveVfsBasePath(folder, settings: settings))
+                .Where(path => !string.IsNullOrWhiteSpace(path) && (!requireExists || (fileSystem?.DirectoryExists(path) ?? Directory.Exists(path))))
+                .OfType<string>()
+                .Distinct(PathComparer),
+        ];
+
     /// <summary>Determines the root import path for a video file.</summary>
     /// <param name="location">The video file location.</param>
     /// <returns>The resolved import root path, or <c>null</c> if unavailable.</returns>
@@ -142,15 +177,16 @@ internal static class VfsShared
                 continue;
 
             string? importRoot = ResolveImportRootPath(location);
-            if (string.IsNullOrWhiteSpace(importRoot))
+            string? vfsBase = ResolveVfsBasePath(location.ManagedFolder, importRoot);
+            if (string.IsNullOrWhiteSpace(vfsBase))
                 continue;
 
             if (doStandard)
-                roots.Add(Path.Combine(importRoot, rootName, folderId.ToString()));
+                roots.Add(Path.Combine(vfsBase, rootName, folderId.ToString()));
 
             if (doMovie)
                 foreach (var episodeId in mainEpisodeIds)
-                    roots.Add(Path.Combine(importRoot, movieRootName, episodeId.ToString()));
+                    roots.Add(Path.Combine(vfsBase, movieRootName, episodeId.ToString()));
         }
 
         return roots;

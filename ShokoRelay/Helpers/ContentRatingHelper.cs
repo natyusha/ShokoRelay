@@ -1,5 +1,4 @@
 using System.Collections.Frozen;
-using Shoko.Abstractions.Metadata.Anidb;
 using Shoko.Abstractions.Metadata.Containers;
 
 namespace ShokoRelay.Helpers;
@@ -53,7 +52,7 @@ public static class ContentRatingHelper
         anidbWeights.Clear();
 
         // Build AniDB weight dictionary and populate tagSet for precision-based decisions (defaults to 0 when not present).
-        var anidbTags = (series as IShokoSeries)?.AnidbAnime?.Tags ?? (series as IAnidbAnime)?.Tags;
+        var anidbTags = (series as IShokoSeries)?.AnidbAnime?.Tags;
         if (anidbTags != null)
             foreach (var animeTag in anidbTags)
             {

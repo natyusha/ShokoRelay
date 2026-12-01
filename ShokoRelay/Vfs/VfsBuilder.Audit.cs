@@ -29,7 +29,7 @@ public partial class VfsBuilder
 
         string rootName = VfsShared.ResolveRootFolderName();
         string movieRootName = VfsShared.ResolveMovieRootFolderName();
-        var allRoots = VfsShared.GetManagedFolderPaths(videoService, onlyVfsEnabled: true);
+        var allRoots = VfsShared.GetVfsBasePaths(videoService, onlyVfsEnabled: true);
 
         var validFolderIds = new HashSet<int>();
         var validMovieFolders = new HashSet<int>();
