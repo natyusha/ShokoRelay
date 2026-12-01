@@ -187,14 +187,6 @@ public static class MapHelper
         var distinctVideos = seriesEpisodes.SelectMany(tuple => tuple.Videos).DistinctBy(video => video.LocalID).ToList();
         var videoFileNameCache = distinctVideos.ToDictionary(video => video.LocalID, video => Path.GetFileName(video.Files.FirstOrDefault()?.Path ?? string.Empty));
         var episodeFileLists = seriesEpisodes.ToDictionary(tuple => tuple.Episode.ID, tuple => tuple.Videos.OrderBy(video => videoFileNameCache.GetValueOrDefault(video.LocalID, string.Empty)).ToList());
-        var splitPartGroups = seriesEpisodes
-            .SelectMany(tuple =>
-                tuple
-                    .Videos.Where(video => VfsHelper.HasPlexSplitTag(videoFileNameCache.GetValueOrDefault(video.LocalID, string.Empty)))
-                    .GroupBy(video => video.IsVariation)
-                    .Select(group => (Key: (tuple.Episode.ID, IsVariation: group.Key), Videos: group.OrderBy(video => videoFileNameCache.GetValueOrDefault(video.LocalID, string.Empty)).ToList()))
-            )
-            .ToDictionary(item => item.Key, item => item.Videos);
         var allVideos = distinctVideos.OrderBy(video => videoFileNameCache[video.LocalID]).ToList();
 
         // Pass 1: Resolve all coordinates and crossover statuses once
@@ -291,6 +283,23 @@ public static class MapHelper
                 }
         }
 
+        // Group split-tagged files by resolved Plex coordinate and variation state so relation-linked episodes (e.g. O1/O2 -> S04E01) pair cleanly
+        var splitPartGroups = new Dictionary<(int Season, int Episode, bool IsVariation), List<IVideo>>();
+        foreach (var video in allVideos)
+        {
+            if (!videoCoords.TryGetValue(video.LocalID, out var info))
+                continue;
+
+            string fileName = videoFileNameCache.GetValueOrDefault(video.LocalID, string.Empty);
+            if (!VfsHelper.HasPlexSplitTag(fileName))
+                continue;
+
+            var key = (info.Coords.Season, info.Coords.Episode, video.IsVariation);
+            if (!splitPartGroups.TryGetValue(key, out var list))
+                splitPartGroups[key] = list = [];
+            list.Add(video);
+        }
+
         // Pass 2: Build final mappings
         var tmdbEpisodesCache = new Dictionary<int, List<IEpisode>>();
         foreach (var video in allVideos)
@@ -302,7 +311,7 @@ public static class MapHelper
             var firstEpisode = deduped[0].Episode;
             string fileName = Path.GetFileName(video.Files?.FirstOrDefault()?.Path ?? "");
             bool hasSplitTag = VfsHelper.HasPlexSplitTag(fileName);
-            var splitList = hasSplitTag ? splitPartGroups.GetValueOrDefault((firstEpisode.ID, video.IsVariation)) : null;
+            var splitList = hasSplitTag ? splitPartGroups.GetValueOrDefault((coords.Season, coords.Episode, video.IsVariation)) : null;
             var (fileIndex, fileCount) = hasSplitTag && splitList != null ? (splitList.FindIndex(item => item.LocalID == video.LocalID), splitList.Count) : (0, 1);
             bool allowPart = fileCount > 1 && fileIndex >= 0 && hasSplitTag && deduped.Select(entry => entry.Episode.Type).Distinct().Count() <= 1;
 
@@ -325,7 +334,7 @@ public static class MapHelper
         return [.. result.DistinctBy(mapping => (mapping.Video.LocalID, mapping.Coords, mapping.PartIndex, mapping.IsVariation))];
     }
 
-    /// <summary>Deduplicates a collection of episode-coordinate pairs sharing a single video file, prioritizing primary cross-referenced entries.</summary>
+    /// <summary>Deduplicates a collection of episode-coordinate pairs sharing a single video file, prioritizing regular episodes and primary cross-referenced entries.</summary>
     /// <param name="episodes">The raw list of episode-coordinate pairs associated with the video file.</param>
     /// <param name="video">The video file metadata used to evaluate cross-reference priorities.</param>
     /// <returns>A prioritized list of unique episode-coordinate pairs.</returns>
@@ -333,6 +342,14 @@ public static class MapHelper
     {
         if (episodes.Count <= 1)
             return episodes;
+
+        static int GetEpisodeTypePriority(EpisodeType type) =>
+            type switch
+            {
+                EpisodeType.Episode => 0,
+                EpisodeType.Special => 1,
+                _ => 2,
+            };
 
         var deduped = new List<(IEpisode Episode, PlexCoords Coords)>();
         var index = new Dictionary<(int, int), int>();
@@ -349,8 +366,16 @@ public static class MapHelper
                 deduped.Add(entry);
                 continue;
             }
-            if (xrefPositions == null)
+            int existingPriority = GetEpisodeTypePriority(deduped[existingIndex].Episode.Type);
+            int entryPriority = GetEpisodeTypePriority(entry.Episode.Type);
+            if (entryPriority < existingPriority)
+            {
+                deduped[existingIndex] = entry;
                 continue;
+            }
+            if (entryPriority > existingPriority || xrefPositions == null)
+                continue;
+
             int existingPosition = xrefPositions.GetValueOrDefault(deduped[existingIndex].Episode.ID, -1);
             int entryPosition = xrefPositions.GetValueOrDefault(entry.Episode.ID, -1);
             if (entryPosition >= 0 && (existingPosition == -1 || entryPosition < existingPosition))
@@ -359,7 +384,11 @@ public static class MapHelper
         // Reorder list so the first cross-referenced episode is the Primary
         if (xrefPositions != null && deduped.Count > 1)
         {
-            var best = deduped.Select((item, itemIndex) => (item, index: itemIndex, position: xrefPositions.GetValueOrDefault(item.Episode.ID, int.MaxValue))).OrderBy(entry => entry.position).First();
+            var best = deduped
+                .Select((item, itemIndex) => (item, index: itemIndex, typePriority: GetEpisodeTypePriority(item.Episode.Type), position: xrefPositions.GetValueOrDefault(item.Episode.ID, int.MaxValue)))
+                .OrderBy(entry => entry.position)
+                .ThenBy(entry => entry.typePriority)
+                .First();
             if (best.index > 0)
             {
                 deduped.RemoveAt(best.index);
