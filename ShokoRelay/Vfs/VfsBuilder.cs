@@ -386,24 +386,16 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
 
         // Dynamically register physically present AnimeThemes mapping files inside the blueprint Shorts directory to protect them from cleanup
         var overrideSeries = OverrideHelper.GetGroup(folderId, metadataService).Select(metadataService.GetShokoSeriesByID).OfType<IShokoSeries>().ToList();
-        var managedRootsByVfsBase = (videoService.GetAllManagedFolders() ?? [])
-            .Where(VfsShared.IsVfsEnabledFolder)
-            .Select(folder => (ManagedRoot: VfsShared.TrimRoot(folder.Path), VfsBase: VfsShared.ResolveVfsBasePath(folder)))
-            .Where(item => !string.IsNullOrEmpty(item.ManagedRoot) && !string.IsNullOrEmpty(item.VfsBase))
-            .GroupBy(item => item.VfsBase!, VfsShared.PathComparer)
-            .ToDictionary(group => group.Key, group => group.Select(item => item.ManagedRoot!).Distinct(VfsShared.PathComparer).ToList(), VfsShared.PathComparer);
-        var seriesManagedRoots = fileData
-            .Mappings.SelectMany(mapping => mapping.Video.Files)
-            .Where(file => VfsShared.IsVfsEnabledFolder(file.ManagedFolder) && !string.IsNullOrWhiteSpace(file.Path))
-            .Select(VfsShared.ResolveImportRootPath)
-            .OfType<string>()
-            .ToHashSet(VfsShared.PathComparer);
+        var managedRootsByVfsBase = VfsShared.GetManagedRootsByVfsBase(videoService);
+        var seriesManagedRoots = VfsShared.GetSeriesManagedRoots(fileData);
+
+        string? absoluteThemeRoot = VfsShared.ResolveAnimeThemesAbsolutePath();
+        string themeRootName = VfsShared.ResolveAnimeThemesFolderName();
 
         foreach (var seriesPath in state.ResolvedVfsSeriesPaths)
         {
             string vfsRootDir = Path.GetDirectoryName(seriesPath)!;
             string vfsBase = Path.GetDirectoryName(vfsRootDir)!;
-            string themeRootName = VfsShared.ResolveAnimeThemesFolderName();
             bool isMoviePath = string.Equals(Path.GetFileName(vfsRootDir), movieRootName, VfsShared.PathComparison);
             string folderName = Path.GetFileName(seriesPath);
             var candidateManagedRoots = (managedRootsByVfsBase.TryGetValue(vfsBase, out var mappedRoots) && mappedRoots.Count > 0 ? mappedRoots : [vfsBase])
@@ -412,8 +404,11 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
 
             var resolvedThemes = AnimeThemesHelper.ResolveSeriesThemeLinks(overrideSeries, session.ThemeMappings, relativePath =>
             {
+                if (absoluteThemeRoot != null)
+                    return VfsHelper.GetThemeSourcePath(relativePath, absoluteThemeRoot, session, fileSystem) is { } absSourcePath ? (true, absSourcePath, absoluteThemeRoot) : (false, null, null);
+
                 foreach (string candidateRoot in candidateManagedRoots)
-                    if (VfsHelper.GetThemeSourcePath(relativePath, candidateRoot, themeRootName, session, fileSystem) is { } sourcePath)
+                    if (VfsHelper.GetThemeSourcePath(relativePath, Path.Combine(candidateRoot, themeRootName), session, fileSystem) is { } sourcePath)
                         return (true, sourcePath, candidateRoot);
                 return (false, null, null);
             });

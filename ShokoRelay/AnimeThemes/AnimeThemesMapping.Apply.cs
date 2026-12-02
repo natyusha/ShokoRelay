@@ -38,9 +38,12 @@ public partial class AnimeThemesMapping
 
             var entries = AnimeThemesHelper.ParseMappingContentWithComments(await VfsShared.ReadAllTextSharedAsync(mapPath, cancellationToken).ConfigureAwait(false)).Entries;
             var (stopwatch, state) = (Stopwatch.StartNew(), new MappingState());
+            string? absoluteThemeRoot = VfsShared.ResolveAnimeThemesAbsolutePath();
             string themeRootName = VfsShared.ResolveAnimeThemesFolderName();
             string vfsRoot = VfsShared.ResolveRootFolderName();
-            var transferMode = Settings.Advanced.AnimeThemesCrossRootMode;
+            var transferMode = absoluteThemeRoot != null ? AnimeThemesTransferMode.Disabled : Settings.Advanced.AnimeThemesCrossRootMode;
+            if (absoluteThemeRoot != null && Settings.Advanced.AnimeThemesCrossRootMode != AnimeThemesTransferMode.Disabled)
+                logger.LogDebug("AnimeThemes VFS: Absolute AnimeThemes Path '{Path}' is active; cross-root transfer mode is ignored (cross-volume links fall back to symbolic links).", absoluteThemeRoot);
 
             // Pre-index entries by AniDB ID and Video ID for instant lookups
             var entriesByAniDb = entries.Where(entry => entry.AniDbId > 0).ToLookup(entry => entry.AniDbId);
@@ -61,19 +64,18 @@ public partial class AnimeThemesMapping
             // Pre-build cross-root index when transfer mode is enabled
             CrossRootContext? crossRootContext =
                 transferMode != AnimeThemesTransferMode.Disabled ? BuildCrossRootContext(themeRootName, transferMode, seriesFilter, entries, entriesByAniDb, folderGroups, cancellationToken) : null;
-            var rootThemeIdentities = new ConcurrentDictionary<string, Lazy<HashSet<StatIdentity>>>(VfsShared.PathComparer);
+            var themeDirIdentities = new ConcurrentDictionary<string, Lazy<HashSet<StatIdentity>>>(VfsShared.PathComparer);
             var webmListingOptions = new FileSystemListingOptions { Recursive = true, Extensions = [".webm"] };
 
-            HashSet<StatIdentity> GetThemeIdentitiesForRoot(string rootPath) =>
-                rootThemeIdentities
-                    .GetOrAdd(rootPath, targetRoot => new Lazy<HashSet<StatIdentity>>(() =>
+            HashSet<StatIdentity> GetThemeIdentitiesForThemeDir(string themeDir) =>
+                themeDirIdentities
+                    .GetOrAdd(themeDir, targetDir => new Lazy<HashSet<StatIdentity>>(() =>
                     {
                         var identities = new HashSet<StatIdentity>();
-                        string themeDir = Path.Combine(targetRoot, themeRootName);
-                        if (!fileSystem.DirectoryExists(themeDir))
+                        if (!fileSystem.DirectoryExists(targetDir))
                             return identities;
 
-                        foreach (var themeFile in fileSystem.GetFilePaths(themeDir, webmListingOptions, cancellationToken))
+                        foreach (var themeFile in fileSystem.GetFilePaths(targetDir, webmListingOptions, cancellationToken))
                             if (fileSystem.GetFileStat(themeFile) is { } stat)
                                 identities.Add(stat.Identity);
                         return identities;
@@ -81,12 +83,7 @@ public partial class AnimeThemesMapping
                     .Value;
 
             // Map each active VFS base path back to the physical managed folder root(s) that host !AnimeThemes
-            var managedRootsByVfsBase = (videoService.GetAllManagedFolders() ?? [])
-                .Where(VfsShared.IsVfsEnabledFolder)
-                .Select(folder => (ManagedRoot: VfsShared.TrimRoot(folder.Path), VfsBase: VfsShared.ResolveVfsBasePath(folder)))
-                .Where(item => !string.IsNullOrEmpty(item.ManagedRoot) && !string.IsNullOrEmpty(item.VfsBase))
-                .GroupBy(item => item.VfsBase!, VfsShared.PathComparer)
-                .ToDictionary(group => group.Key, group => group.Select(item => item.ManagedRoot!).Distinct(VfsShared.PathComparer).ToList(), VfsShared.PathComparer);
+            var managedRootsByVfsBase = VfsShared.GetManagedRootsByVfsBase(videoService);
 
             var itemProgress = progress.Throttle().ForItems(folderGroups.Count);
             itemProgress.Report(0);
@@ -114,13 +111,7 @@ public partial class AnimeThemesMapping
                     var myPrefixes = folderGroup.Select(series => overrideOrder.IndexOf(series!.LocalID) is var index && index > 0 ? $"P{index + 1} ❯ " : null).ToHashSet();
 
                     var overrideSeries = overrideOrder.Select(metadataService.GetShokoSeriesByID).OfType<IShokoSeries>().ToList();
-                    var seriesManagedRoots = MapHelper
-                        .GetConsolidatedSeriesFileData(primarySeries, metadataService)
-                        .Mappings.SelectMany(mapping => mapping.Video.Files)
-                        .Where(file => VfsShared.IsVfsEnabledFolder(file.ManagedFolder) && !string.IsNullOrWhiteSpace(file.Path))
-                        .Select(VfsShared.ResolveImportRootPath)
-                        .OfType<string>()
-                        .ToHashSet(VfsShared.PathComparer);
+                    var seriesManagedRoots = VfsShared.GetSeriesManagedRoots(MapHelper.GetConsolidatedSeriesFileData(primarySeries, metadataService));
 
                     foreach (var vfsPath in vfsPaths)
                     {
@@ -129,11 +120,18 @@ public partial class AnimeThemesMapping
                         var orderedManagedRoots = (managedRootsByVfsBase.TryGetValue(vfsBase, out var mappedRoots) && mappedRoots.Count > 0 ? mappedRoots : [vfsBase])
                             .OrderByDescending(managedRoot => seriesManagedRoots.Contains(managedRoot))
                             .ToList();
+                        var orderedThemeDirs = absoluteThemeRoot != null ? [absoluteThemeRoot] : orderedManagedRoots.Select(managedRoot => Path.Combine(managedRoot, themeRootName)).ToList();
                         var plannedFilenames = new HashSet<string>(VfsShared.PathComparer);
 
                         var resolvedLinks = AnimeThemesHelper.ResolveSeriesThemeLinks(overrideSeries, entriesByAniDb, relativePath =>
                         {
                             string normalizedRelative = VfsShared.NormalizeSeparators(relativePath);
+                            if (absoluteThemeRoot != null)
+                            {
+                                string absCandidate = Path.Combine(absoluteThemeRoot, normalizedRelative);
+                                return fileSystem.FileExists(absCandidate) ? (true, Path.GetFullPath(absCandidate), absoluteThemeRoot) : (false, null, null);
+                            }
+
                             foreach (string candidateRoot in orderedManagedRoots)
                             {
                                 string candidateSource = Path.Combine(candidateRoot, themeRootName, normalizedRelative);
@@ -163,9 +161,10 @@ public partial class AnimeThemesMapping
 
                                 if (!Settings.Advanced.DisableVfsGeneration)
                                     fileSystem.CreateDirectory(shortsDir);
-                                string? relativeTarget = string.Equals(vfsBase, item.TargetManagedRoot, VfsShared.PathComparison)
-                                    ? VfsShared.NormalizeSeparators(Path.Combine("..", "..", "..", themeRootName, item.RelativePath))
-                                    : null;
+                                string? relativeTarget =
+                                    absoluteThemeRoot == null && string.Equals(vfsBase, item.TargetManagedRoot, VfsShared.PathComparison)
+                                        ? VfsShared.NormalizeSeparators(Path.Combine("..", "..", "..", themeRootName, item.RelativePath))
+                                        : null;
                                 if (VfsShared.TryCreateLink(item.SourcePath, destinationPath, logger, fileSystem, targetOverride: relativeTarget))
                                 {
                                     int bitmask =
@@ -196,12 +195,17 @@ public partial class AnimeThemesMapping
                                     continue;
 
                                 // Protection for Plex Local Extras: Only delete the file if it's a symlink or hardlink pointing to the AnimeThemes repository.
-                                bool isAnimeThemesSymlink = fileSystem.ReadSymbolicLink(file) is { } linkTarget && linkTarget.Contains(themeRootName, StringComparison.OrdinalIgnoreCase);
+                                bool isAnimeThemesSymlink =
+                                    fileSystem.ReadSymbolicLink(file) is { } linkTarget
+                                    && (
+                                        linkTarget.Contains(themeRootName, StringComparison.OrdinalIgnoreCase)
+                                        || (absoluteThemeRoot != null && fileSystem.ResolveSymbolicLink(file) is { } resolvedLink && VfsShared.IsPathUnderDirectory(resolvedLink, absoluteThemeRoot))
+                                    );
                                 bool isAnimeThemesHardlink =
                                     !isAnimeThemesSymlink
                                     && fileName.EndsWith(".webm", StringComparison.OrdinalIgnoreCase)
                                     && fileSystem.GetFileStat(file, followSymbolicLinks: false) is { LinkCount: > 1 } hardlinkStat
-                                    && orderedManagedRoots.Any(managedRoot => GetThemeIdentitiesForRoot(managedRoot).Contains(hardlinkStat.Identity));
+                                    && orderedThemeDirs.Any(themeDir => GetThemeIdentitiesForThemeDir(themeDir).Contains(hardlinkStat.Identity));
                                 if (!isAnimeThemesSymlink && !isAnimeThemesHardlink)
                                     continue;
 
@@ -387,14 +391,7 @@ public partial class AnimeThemesMapping
                 if (primarySeries == null)
                     continue;
 
-                var roots = MapHelper
-                    .GetConsolidatedSeriesFileData(primarySeries, metadataService)
-                    .Mappings.SelectMany(mapping => mapping.Video.Files)
-                    .Where(file => VfsShared.IsVfsEnabledFolder(file.ManagedFolder) && !string.IsNullOrWhiteSpace(file.Path))
-                    .Select(VfsShared.ResolveImportRootPath)
-                    .OfType<string>()
-                    .Distinct(VfsShared.PathComparer)
-                    .ToList();
+                var roots = VfsShared.GetSeriesManagedRoots(MapHelper.GetConsolidatedSeriesFileData(primarySeries, metadataService)).ToList();
                 if (roots.Count == 0)
                     continue;
 
@@ -433,14 +430,7 @@ public partial class AnimeThemesMapping
                 if (File.Exists(cachePath))
                 {
                     var entriesByVideoId = entries.ToLookup(entry => entry.VideoId);
-                    var vfsBasePairs = (videoService.GetAllManagedFolders() ?? [])
-                        .Where(VfsShared.IsVfsEnabledFolder)
-                        .Select(folder => (VfsBase: VfsShared.ResolveVfsBasePath(folder), ManagedRoot: VfsShared.TrimRoot(folder.Path)))
-                        .Where(item => !string.IsNullOrEmpty(item.VfsBase) && !string.IsNullOrEmpty(item.ManagedRoot))
-                        .GroupBy(item => item.VfsBase!, VfsShared.PathComparer)
-                        .Select(group => (VfsBase: group.Key, ManagedRoots: group.Select(item => item.ManagedRoot!).Distinct(VfsShared.PathComparer).ToList()))
-                        .OrderByDescending(pair => pair.VfsBase.Length)
-                        .ToList();
+                    var vfsBasePairs = VfsShared.GetManagedRootsByVfsBase(videoService).Select(pair => (VfsBase: pair.Key, ManagedRoots: pair.Value)).OrderByDescending(pair => pair.VfsBase.Length).ToList();
 
                     foreach (var line in VfsShared.ReadLinesShared(cachePath))
                     {

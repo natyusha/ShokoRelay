@@ -126,6 +126,8 @@ public class SyncToPlex(
             result = newResult;
 
             string? targetAgent = string.IsNullOrWhiteSpace(target.Agent) ? null : target.Agent;
+            string ResolveItemGuid(PlexMetadataItem plexItem, IShokoEpisode episode) =>
+                plexItem.Guid ?? (target.LibraryType == PlexLibraryType.Movie ? episode.GetPlexMovieGuid(targetAgent) : episode.GetPlexGuid(agentScheme: targetAgent));
 
             var bucketStages = targetStages.InStages([.. Enumerable.Repeat(1m, Math.Max(1, userBuckets.Count))]);
             bucketStages.Report(0);
@@ -254,7 +256,7 @@ public class SyncToPlex(
                                         plexItem.ParentIndex ?? episode.SeasonNumber,
                                         plexItem.Index ?? episode.EpisodeNumber,
                                         plexItem.RatingKey,
-                                        plexItem.Guid ?? (target.LibraryType == PlexLibraryType.Movie ? episode.GetPlexMovieGuid(targetAgent) : episode.GetPlexGuid(agentScheme: targetAgent)),
+                                        ResolveItemGuid(plexItem, episode),
                                         null,
                                         userData.LastPlayedAt,
                                         true,
@@ -333,7 +335,7 @@ public class SyncToPlex(
                                                     plexItem.ParentIndex ?? episode.SeasonNumber,
                                                     plexItem.Index ?? episode.EpisodeNumber,
                                                     plexItem.RatingKey,
-                                                    plexItem.Guid ?? (target.LibraryType == PlexLibraryType.Movie ? episode.GetPlexMovieGuid(targetAgent) : episode.GetPlexGuid(agentScheme: targetAgent)),
+                                                    ResolveItemGuid(plexItem, episode),
                                                     null,
                                                     userData.LastPlayedAt,
                                                     true,
@@ -463,7 +465,7 @@ public class SyncToPlex(
                                         plexItem.ParentIndex ?? episode.SeasonNumber,
                                         plexItem.Index ?? episode.EpisodeNumber,
                                         plexItem.RatingKey,
-                                        plexItem.Guid ?? (target.LibraryType == PlexLibraryType.Movie ? episode.GetPlexMovieGuid(targetAgent) : episode.GetPlexGuid(agentScheme: targetAgent)),
+                                        ResolveItemGuid(plexItem, episode),
                                         null,
                                         null,
                                         true,

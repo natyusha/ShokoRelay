@@ -114,10 +114,11 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
         string originalBase = Path.GetFileNameWithoutExtension(sourceFile);
         var candidates = cache.GetOrAdd(sourceDir, dir => new Lazy<string[]>(() => fileSystem.GetFilePaths(dir, s_episodeListingOptions))).Value;
         var mappings = Settings.Advanced.SubtitleLanguageMappings;
+        bool hasActiveMappings = mappings is { Count: > 0 } && mappings.Any(entry => !string.IsNullOrWhiteSpace(entry.Value));
         bool requireLanguageCode = Settings.Advanced.RequireSubtitleLanguageCodes;
 
         // Fast-path for unmapped sidecars: bypasses target checks, sorting, and tuple allocations
-        if (mappings is not { Count: > 0 })
+        if (!hasActiveMappings)
         {
             foreach (var sidecarFile in candidates)
             {

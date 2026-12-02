@@ -4,6 +4,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Http;
 using Shoko.Abstractions.Plugin;
 
@@ -21,8 +22,30 @@ public partial class ConfigProvider : IDisposable
     /// <summary>Service for accessing the current HTTP context, used for URL discovery.</summary>
     private readonly IHttpContextAccessor? _httpContextAccessor;
 
-    /// <summary>Shared JSON serializer options for reading and writing configuration files.</summary>
-    private static readonly JsonSerializerOptions s_options = new() { AllowTrailingCommas = true, WriteIndented = true };
+    /// <summary>Shared JSON serializer options for reading and writing configuration files in declaration order.</summary>
+    private static readonly JsonSerializerOptions s_options = new()
+    {
+        AllowTrailingCommas = true,
+        WriteIndented = true,
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { OrderPropertiesByDeclaration } },
+    };
+
+    /// <summary>Assigns JSON serialization order matching C# declaration order so Provider settings always precede nested sections.</summary>
+    /// <param name="typeInfo">The JSON type metadata to configure.</param>
+    private static void OrderPropertiesByDeclaration(JsonTypeInfo typeInfo)
+    {
+        if (typeInfo.Kind != JsonTypeInfoKind.Object)
+            return;
+
+        var declarationOrder = typeInfo
+            .Type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Select(prop => (prop.Name, Order: prop.MetadataToken))
+            .ToDictionary(entry => entry.Name, entry => entry.Order, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var jsonProperty in typeInfo.Properties)
+            if (declarationOrder.TryGetValue(jsonProperty.Name, out int order))
+                jsonProperty.Order = order;
+    }
 
     /// <summary>Pre-cached array of overridable configuration properties to eliminate reflection overhead on requests.</summary>
     private static readonly PropertyInfo[] s_overridableProps =
@@ -214,7 +237,7 @@ public partial class ConfigProvider : IDisposable
 
     #region Settings Management
 
-    /// <summary>Return the current settings, loading from disk if not already cached.</summary>
+    /// <summary>Return the current settings, loading from disk if not already cached and persisting sorted defaults when needed.</summary>
     /// <returns>The current <see cref="RelayConfig"/> instance.</returns>
     public RelayConfig GetSettings()
     {
@@ -228,9 +251,11 @@ public partial class ConfigProvider : IDisposable
                 return _settings;
 
             RelayConfig loaded;
+            string? existingJson;
             try
             {
-                loaded = File.Exists(_filePath) ? JsonSerializer.Deserialize<RelayConfig>(ReadFileWithRetry(_filePath), s_options) ?? new() : new();
+                existingJson = File.Exists(_filePath) ? ReadFileWithRetry(_filePath) : null;
+                loaded = existingJson != null ? JsonSerializer.Deserialize<RelayConfig>(existingJson, s_options) ?? new() : new();
             }
             catch (Exception exception)
             {
@@ -248,6 +273,19 @@ public partial class ConfigProvider : IDisposable
             NormalizeSubtitleMappings(loaded);
             NormalizeCsvFields(loaded);
             NormalizeSettings(loaded, _logger);
+
+            string normalizedJson = JsonSerializer.Serialize(loaded, s_options);
+            if (!string.Equals(existingJson, normalizedJson, StringComparison.Ordinal))
+                try
+                {
+                    Volatile.Write(ref _suppressSettingsWatcherUntil, Environment.TickCount64 + 500);
+                    VfsShared.WriteTextAtomic(_filePath, normalizedJson);
+                }
+                catch (Exception exception)
+                {
+                    _logger?.LogWarning(exception, "Config: Failed to persist normalized settings to {FilePath}", _filePath);
+                }
+
             return _settings = loaded;
         }
     }
@@ -285,11 +323,12 @@ public partial class ConfigProvider : IDisposable
             if (httpContext.Items.TryGetValue("EffectiveRelayContext", out var cached) && cached is ValueTuple<RelayConfig, string?> cachedContext)
                 return cachedContext;
 
-            string? overridePath = httpContext.Request.RouteValues["overrides"]?.ToString();
-            bool hasRouteOverrides = !string.IsNullOrWhiteSpace(overridePath);
-
+            string? overridePath;
+            bool hasRouteOverrides;
             try
             {
+                overridePath = httpContext.Request.RouteValues["overrides"]?.ToString();
+                hasRouteOverrides = !string.IsNullOrWhiteSpace(overridePath);
                 if (!hasRouteOverrides && httpContext.Request.Method != HttpMethods.Get)
                 {
                     var defaultContext = (settings, (string?)null);
@@ -513,58 +552,71 @@ public partial class ConfigProvider : IDisposable
         settings.Advanced.PathMappings = mapped.DistinctBy(mapping => mapping.Key, VfsShared.PathComparer).ToDictionary(mapping => mapping.Key, mapping => mapping.Value, VfsShared.PathComparer);
     }
 
-    /// <summary>Normalizes custom hardlinked VFS base paths keyed by managed folder name, discarding blank or non-rooted entries.</summary>
+    /// <summary>Normalizes custom hardlinked VFS base paths keyed by managed folder name, seeding a template entry when empty.</summary>
     /// <param name="settings">The relay configuration instance to update.</param>
     /// <param name="logger">Optional logger for warning on invalid non-rooted paths.</param>
     private static void NormalizeHardlinkedVfsPaths(RelayConfig settings, ILogger? logger = null)
     {
-        if (settings.Advanced.HardlinkedVfsPath is not { Count: > 0 })
-        {
-            settings.Advanced.HardlinkedVfsPath = new(StringComparer.OrdinalIgnoreCase);
-            return;
-        }
-
         var normalized = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (folderName, rawPath) in settings.Advanced.HardlinkedVfsPath)
+        PopulateNormalizedMappings(settings.Advanced.HardlinkedVfsPath, normalized, "ManagedFolderName", (folderName, rawPath) =>
         {
-            string trimmedName = folderName?.Trim() ?? string.Empty;
-            string trimmedPath = VfsShared.NormalizeSeparators(rawPath ?? string.Empty).Trim();
-            if (trimmedName.Length == 0 || trimmedPath.Length == 0)
-                continue;
-
+            string trimmedPath = VfsShared.NormalizeSeparators(rawPath).Trim();
             try
             {
                 if (!Path.IsPathRooted(trimmedPath))
                 {
-                    logger?.LogWarning("Config: Ignoring non-rooted HardlinkedVfsPath '{Path}' for managed folder '{FolderName}'", trimmedPath, trimmedName);
-                    continue;
+                    logger?.LogWarning("Config: Ignoring non-rooted HardlinkedVfsPath '{Path}' for managed folder '{FolderName}'", trimmedPath, folderName);
+                    return null;
                 }
 
-                if (VfsShared.TrimRoot(trimmedPath, fullPath: true) is { Length: > 0 } resolvedPath)
-                    normalized.TryAdd(trimmedName, resolvedPath);
+                return VfsShared.TrimRoot(trimmedPath, fullPath: true);
             }
             catch (Exception exception)
             {
-                logger?.LogWarning(exception, "Config: Ignoring invalid HardlinkedVfsPath '{Path}' for managed folder '{FolderName}'", trimmedPath, trimmedName);
+                logger?.LogWarning(exception, "Config: Ignoring invalid HardlinkedVfsPath '{Path}' for managed folder '{FolderName}'", trimmedPath, folderName);
+                return null;
             }
-        }
+        });
 
         settings.Advanced.HardlinkedVfsPath = normalized;
     }
 
-    /// <summary>Normalizes the subtitle language mappings to ensure they are case-insensitive while preserving priority order.</summary>
+    /// <summary>Normalizes the subtitle language mappings to ensure they are case-insensitive while preserving priority order, seeding a template entry when empty.</summary>
     /// <param name="settings">The relay configuration instance to update.</param>
     private static void NormalizeSubtitleMappings(RelayConfig settings)
     {
-        if (settings.Advanced.SubtitleLanguageMappings.Count == 0)
-            return;
+        var normalized = new OrderedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        PopulateNormalizedMappings(settings.Advanced.SubtitleLanguageMappings, normalized, "OriginalTag");
+        settings.Advanced.SubtitleLanguageMappings = normalized;
+    }
 
-        var dict = new OrderedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in settings.Advanced.SubtitleLanguageMappings)
-            if (!dict.ContainsKey(entry.Key))
-                dict.Add(entry.Key, entry.Value);
+    /// <summary>Copies trimmed, non-empty key/value pairs into <paramref name="target"/> and seeds <paramref name="placeholderKey"/> with an empty string when no valid entries exist.</summary>
+    /// <param name="source">Source mapping entries to normalize.</param>
+    /// <param name="target">Destination case-insensitive dictionary.</param>
+    /// <param name="placeholderKey">Template key inserted with an empty value when <paramref name="target"/> is empty.</param>
+    /// <param name="transformValue">Optional value validator/transformer returning <c>null</c> to skip invalid entries.</param>
+    private static void PopulateNormalizedMappings(
+        IEnumerable<KeyValuePair<string, string>>? source,
+        IDictionary<string, string> target,
+        string placeholderKey,
+        Func<string, string, string?>? transformValue = null
+    )
+    {
+        if (source != null)
+            foreach (var (rawKey, rawValue) in source)
+            {
+                string trimmedKey = rawKey?.Trim() ?? string.Empty;
+                string trimmedValue = rawValue?.Trim() ?? string.Empty;
+                if (trimmedKey.Length == 0 || trimmedValue.Length == 0)
+                    continue;
 
-        settings.Advanced.SubtitleLanguageMappings = dict;
+                string? resolvedValue = transformValue != null ? transformValue(trimmedKey, trimmedValue) : trimmedValue;
+                if (!string.IsNullOrEmpty(resolvedValue))
+                    target.TryAdd(trimmedKey, resolvedValue);
+            }
+
+        if (target.Count == 0)
+            target[placeholderKey] = string.Empty;
     }
 
     /// <summary>Normalizes comma-separated and newline-separated settings fields by trimming and removing duplicates.</summary>

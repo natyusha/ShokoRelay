@@ -538,11 +538,13 @@ public class AnimeThemesController(
     /// <returns><c>true</c> if the path is inside a managed folder; otherwise, <c>false</c>.</returns>
     private bool IsInsideManagedFolders(string fullPath, bool allowRoot = false) => VfsShared.GetManagedFolderPaths(videoService).Any(root => VfsShared.IsPathUnderDirectory(fullPath, root, allowRoot));
 
-    /// <summary>Checks whether a normalized full path resides within any configured Shoko managed folder or active VFS base path.</summary>
+    /// <summary>Checks whether a normalized full path resides within any configured Shoko managed folder, active VFS base path, or absolute AnimeThemes root.</summary>
     /// <param name="fullPath">The full filesystem path to validate.</param>
-    /// <returns><c>true</c> if the path is inside a managed folder or an active VFS base path; otherwise, <c>false</c>.</returns>
+    /// <returns><c>true</c> if the path is inside an allowed directory; otherwise, <c>false</c>.</returns>
     private bool IsInsideManagedOrVfsFolders(string fullPath) =>
-        IsInsideManagedFolders(fullPath) || VfsShared.GetVfsBasePaths(videoService, onlyVfsEnabled: true).Any(vfsBase => VfsShared.IsPathUnderDirectory(fullPath, vfsBase));
+        IsInsideManagedFolders(fullPath)
+        || VfsShared.GetVfsBasePaths(videoService, onlyVfsEnabled: true).Any(vfsBase => VfsShared.IsPathUnderDirectory(fullPath, vfsBase))
+        || (VfsShared.ResolveAnimeThemesAbsolutePath() is { } themeRoot && VfsShared.IsPathUnderDirectory(fullPath, themeRoot));
 
     /// <summary>Resolves the Shoko Series ID from the path segments of a cached VFS WebM entry.</summary>
     /// <param name="segments">The normalized path segments of the VFS entry.</param>
@@ -663,19 +665,12 @@ public class AnimeThemesController(
     {
         try
         {
-            var managedFolders = VfsShared.GetManagedFolderPaths(videoService, onlyVfsEnabled: true);
-            string themeRootName = VfsShared.ResolveAnimeThemesFolderName();
-
             // Scan physically present .webm files once into an in-memory dictionary
             var physicalThemes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var webmOptions = new FileSystemListingOptions { Recursive = true, Extensions = [".webm"] };
-            foreach (var managedFolder in managedFolders)
-            {
-                string themeDir = Path.Combine(managedFolder, themeRootName);
-                if (fileSystem.DirectoryExists(themeDir))
-                    foreach (var file in fileSystem.GetFilePaths(themeDir, webmOptions))
-                        physicalThemes.TryAdd(Path.GetRelativePath(themeDir, file).Replace('\\', '/').TrimStart('/'), file);
-            }
+            foreach (var themeDir in VfsShared.GetAnimeThemesDirectories(videoService, onlyVfsEnabled: true, requireExists: true, fileSystem: fileSystem))
+            foreach (var file in fileSystem.GetFilePaths(themeDir, webmOptions))
+                physicalThemes.TryAdd(Path.GetRelativePath(themeDir, file).Replace('\\', '/').TrimStart('/'), file);
 
             if (physicalThemes.Count == 0)
                 return;

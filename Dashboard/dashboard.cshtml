@@ -697,9 +697,9 @@
             <h4>Folder Exclusions</h4>
             <small>
               Allows specific folders within your Shoko managed destinations to be ignored during VFS generation. Any Shoko managed folders that are not marked as "Destination" or "None" as well as
-              <code>!ShokoRelayVFS</code>, <code>!ShokoRelayMovieVFS</code>, AnimeThemes Root Path and Collection Images Root Path are excluded by default. These exclusions are also registered with Shoko's
-              video service as "Ignored Folders" which will not be scanned as media. To avoid cases where Shoko isn't scanning things you might want it to, ensure unique folder names are used here. Anything
-              which matches Plex's
+              <code>!ShokoRelayVFS</code>, <code>!ShokoRelayMovieVFS</code>, "AnimeThemes Path" (per-root folder name, or absolute path when using hard links), and "Collection Images Path" (per-root folder name
+              or absolute path) are excluded by default. These exclusions are also registered with Shoko's video service as "Ignored Folders" which will not be scanned as media. To avoid cases where Shoko isn't
+              scanning things you might want it to, ensure unique folder names are used here. Anything which matches Plex's
               <a href="https://support.plex.tv/articles/local-files-for-tv-show-trailers-and-extras/" target="_blank" rel="noopener noreferrer" title="Plex Articles">
                 Local Files for TV Show Trailers and Extras
               </a>

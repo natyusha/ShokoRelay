@@ -222,7 +222,7 @@ The button in the top right of the Automation Controls panel will run all three 
 - Any collections matching keywords defined under **Provider Settings > Advanced > Collection Exclusions** will be ignored and protected from removal or item unassignment
 - _Requires Plex authentication_
 
-As a bonus this supports using the primary series images as the collection images (if configured under "Provider Settings"). Custom local posters can also be used by placing them in the configured **Collection Images Root Path** (default `!CollectionImages`) folder. These files are simply named after the Shoko group name (or ID) that you wish them to apply to. If the name of a file matches that of a smart collection the images will be applied to it too. Empty collections (excluding smart collections) will also be removed automatically during collection generation.
+As a bonus this supports using the primary series images as the collection images (if configured under "Provider Settings"). Custom local posters can also be used by placing them in the configured **Collection Images Path** (default `!CollectionImages`) which supports a per-root folder name or an absolute path. These files are simply named after the Shoko group name (or ID) that you wish them to apply to. If the name of a file matches that of a smart collection the images will be applied to it too. Empty collections (excluding smart collections) will also be removed automatically during collection generation.
 
 Applying a hyphenated suffix to the image that matches Plex's naming conventions for logos or backdrops will allow them to be set as well. Examples will be provided below for applying various local collection images to a group named "Zanarkand" in Shoko:
 
@@ -242,7 +242,7 @@ Applying a hyphenated suffix to the image that matches Plex's naming conventions
 ### Plex Image Sync
 
 - An optional Plex automation which syncs the following types of local metadata images back to Shoko and marks them as preferred:
-  - Collection Posters in the configured **Collection Images Root Path**
+  - Collection Posters in the configured **Collection Images Path**
   - Local posters from the VFS Root of a series (`poster.ext`, `folder.ext` or `show.ext`)
   - Local backdrops from the VFS Root of a series (`art.ext`, `backdrop.ext`, `background.ext` or `fanart.ext`)
   - Local logos from the VFS Root of a series (`clearlogo.ext` or `logo.ext`)
@@ -276,7 +276,7 @@ Shoko Relay includes full [AnimeThemes](https://animethemes.moe/) integration. T
 
 ### Themes as Video Extras
 
-The plugin will look for '.webm' theme files in a folder called `!AnimeThemes` (or the configured `AnimeThemes Root Path`) which is located in the root of your anime library (this works for any "destination" type folder managed by Shoko). These files must have the same name as they do on the AnimeThemes website and then a mapping must be generated for them, in what is essentially a 3 step process. Simply navigate to the "AnimeThemes: VFS" section of the dashboard page to get started.
+The plugin will look for '.webm' theme files in a folder called `!AnimeThemes` which is located in the root of your anime library (this works for any "destination" type folder managed by Shoko). The base folder name can be configured under **AnimeThemes Path** and if VFS Generation Mode is set to use hard links it can be an absolute path instead. These files must have the same name as they do on the AnimeThemes website and then a mapping must be generated for them, in what is essentially a 3 step process. Simply navigate to the "AnimeThemes: VFS" section of the dashboard page to get started.
 
 1. Download anime theme videos and place them in the `!AnimeThemes` folder
    - There is a torrent available with over 19000+ themes and a button on the dashboard for downloading themes that aren't in said torrent

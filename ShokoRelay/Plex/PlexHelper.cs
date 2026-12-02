@@ -174,18 +174,26 @@ public static partial class PlexHelper
         if (string.IsNullOrWhiteSpace(normalizedTitle) && collectionId <= 0 && groupId <= 0)
             return null;
 
-        List<string> roots =
-            series != null ? [.. ResolveImportRoots(series, metadataService)]
-            : globalRoots != null ? [.. globalRoots]
-            : [.. (metadataService.GetAllShokoSeries() ?? []).SelectMany(shokoSeries => ResolveImportRoots(shokoSeries, metadataService)).Distinct(VfsShared.PathComparer)];
-
-        if (roots.Count == 0)
-            return null;
-
-        string postersFolderName = VfsShared.ResolveCollectionImagesFolderName();
-        foreach (var root in roots)
+        string? absolutePostersPath = VfsShared.ResolveCollectionImagesAbsolutePath();
+        List<string> posterDirs;
+        if (absolutePostersPath != null)
+            posterDirs = [absolutePostersPath];
+        else
         {
-            string postersPath = Path.Combine(root, postersFolderName);
+            List<string> roots =
+                series != null ? [.. ResolveImportRoots(series, metadataService)]
+                : globalRoots != null ? [.. globalRoots]
+                : [.. (metadataService.GetAllShokoSeries() ?? []).SelectMany(shokoSeries => ResolveImportRoots(shokoSeries, metadataService)).Distinct(VfsShared.PathComparer)];
+
+            if (roots.Count == 0)
+                return null;
+
+            string postersFolderName = VfsShared.ResolveCollectionImagesFolderName();
+            posterDirs = [.. roots.Select(root => Path.Combine(root, postersFolderName))];
+        }
+
+        foreach (var postersPath in posterDirs)
+        {
             if (fileSystem != null ? !fileSystem.DirectoryExists(postersPath) : !Directory.Exists(postersPath))
                 continue;
             foreach (var file in fileSystem != null ? fileSystem.GetFilePaths(postersPath) : Directory.EnumerateFiles(postersPath))

@@ -249,15 +249,7 @@ public class MetadataController(
         SafeRequest(() =>
         {
             bool isMovieEndpoint = IsMovieRoute();
-            if (
-                PlexHelper.IsMovieKey(ratingKey)
-                || (
-                    isMovieEndpoint
-                    && int.TryParse(ratingKey, out int movieEpisodeId)
-                    && MetadataService.GetShokoEpisodeByID(movieEpisodeId) is { ShokoSeriesID: var movieSeriesId }
-                    && mapper.GetSeriesContext(movieSeriesId.ToString()) is not null
-                )
-            )
+            if (IsMovieRequestKey(ratingKey, isMovieEndpoint))
             {
                 var (episode, movieContext, tmdbMovie) = TryResolveMovieContext(ratingKey, allowNumeric: isMovieEndpoint);
                 return episode != null && movieContext != null
@@ -345,15 +337,7 @@ public class MetadataController(
 
             object[] images;
             bool isMovieEndpoint = IsMovieRoute();
-            if (
-                PlexHelper.IsMovieKey(ratingKey)
-                || (
-                    isMovieEndpoint
-                    && int.TryParse(ratingKey, out int movieEpisodeId)
-                    && MetadataService.GetShokoEpisodeByID(movieEpisodeId) is { ShokoSeriesID: var movieSeriesId }
-                    && mapper.GetSeriesContext(movieSeriesId.ToString()) is not null
-                )
-            )
+            if (IsMovieRequestKey(ratingKey, isMovieEndpoint))
             {
                 var (episode, movieContext, tmdbMovie) = TryResolveMovieContext(ratingKey, allowNumeric: isMovieEndpoint);
                 return episode == null || movieContext == null ? NotFound() : OkImages(ExtractImages(mapper.MapMovie(episode, movieContext, tmdbMovie)), ConfigProvider.GetEffectiveAgentScheme(isMovie: true));
@@ -492,6 +476,19 @@ public class MetadataController(
 
         return null;
     }
+
+    /// <summary>Determines whether a rating key on the current route should resolve as a standalone movie.</summary>
+    /// <param name="ratingKey">The Plex rating key.</param>
+    /// <param name="isMovieEndpoint">Whether the request arrived via a <c>/movie</c> route.</param>
+    /// <returns><c>true</c> if the key targets a movie item; otherwise, <c>false</c>.</returns>
+    private bool IsMovieRequestKey(string ratingKey, bool isMovieEndpoint) =>
+        PlexHelper.IsMovieKey(ratingKey)
+        || (
+            isMovieEndpoint
+            && int.TryParse(ratingKey, out int movieEpisodeId)
+            && MetadataService.GetShokoEpisodeByID(movieEpisodeId) is { ShokoSeriesID: var movieSeriesId }
+            && mapper.GetSeriesContext(movieSeriesId.ToString()) is not null
+        );
 
     /// <summary>Parses the ratingKey and resolves the corresponding episode, series context, and TMDB movie metadata for a standalone movie.</summary>
     /// <param name="ratingKey">The custom Plex rating key for the movie.</param>

@@ -55,7 +55,7 @@ GET  /reports/{fileName}                                       -> GetReport
 - `GetPlayerPage` Serves the stand-alone AnimeThemes video player (`player.cshtml`).
 - `GetAssetFile` Serves static assets (JS, CSS, fonts, images) from the `dashboard` folder using MIME type mapping and path traversal boundary checks.
 - `GetConfig` returns the current configuration payload (JSON) used by the dashboard page.
-  - The `ConfigProvider` handles serialization and sanitization. Structure is nested into `Automation`, `Playback`, and `Advanced`.
+  - The `ConfigProvider` handles serialization, sorting (Provider settings first in `RelayConfig.cs` order), and sanitization. Structure is nested into `Automation`, `Playback`, and `Advanced`.
   - This also includes `anidb_vfs_overrides.csv` in the response as a separate entry from the main payload.
 - `SaveConfig` persists automation/provider settings (tokens handled separately).
   - `/config` does not expose the Plex token. Instead the response includes `PlexLibrary.HasToken`.
@@ -302,7 +302,12 @@ GET  /vfs/tree?refresh={true|false}                            -> GetVfsTree
 - If `Advanced.DisableVfsGeneration` is enabled, the endpoints will act as if a dry-run is being performed.
   - This will simulate the build in memory to populate the caches and frontend UI without writing actual symlinks/directories to disk.
 - If `Advanced.HardlinkedVfsPath` is configured `!ShokoRelayVFS` and `!ShokoRelayMovieVFS` are written under the configured path instead of inside the managed folder.
-  - The setting is a dictionary mapping Shoko managed folder names to custom output base paths and requires VFS generation to be using `HardLinks`, or `Automatic` on Windows.
+  - The setting is a dictionary mapping Shoko managed folder names to custom output base paths (seeded with `"ManagedFolderName": ""` in `preferences.json` by default)
+    - _Requires VFS generation to be using `HardLinks`, or `Automatic` on Windows._
+- `Advanced.AnimeThemesRootPath` can be set to an absolute path when VFS generation uses hard links (`HardLinks`, or `Automatic` on Windows); otherwise it acts as a per-root folder name.
+  - When an absolute path is active, all themes are served from that single directory and `Advanced.AnimeThemesCrossRootMode` is bypassed (cross-volume links fall back to symbolic links).
+- `Advanced.CollectionImagesRootPath` can be set to either a per-root folder name or an absolute path in any VFS generation mode.
+- `Advanced.SubtitleLanguageMappings` is seeded with `"OriginalTag": ""` in `preferences.json` by default.
 
 ---
 

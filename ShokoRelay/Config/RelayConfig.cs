@@ -214,15 +214,6 @@ public enum MovieGenerationMode
 /// <summary>Main configuration class representing options stored in preferences.json.</summary>
 public class RelayConfig
 {
-    /// <summary>Automation settings.</summary>
-    public AutomationConfig Automation { get; set; } = new();
-
-    /// <summary>Playback and UI settings.</summary>
-    public PlaybackConfig Playback { get; set; } = new();
-
-    /// <summary>Advanced system settings.</summary>
-    public AdvancedConfig Advanced { get; set; } = new();
-
     /// <summary>Whether to append prefixes like OVA to the end of titles.</summary>
     [Display(Name = "Move Common Series Title Prefixes", Description = "Enable to append 'Gekijouban', 'OVA', etc. to the series title, after an em dash '—'")]
     [DefaultValue(true)]
@@ -337,6 +328,15 @@ public class RelayConfig
     [DefaultValue("SHOKO")]
     [LanguageSetting]
     public string TmdbImageLanguage { get; set; } = "SHOKO";
+
+    /// <summary>Automation settings.</summary>
+    public AutomationConfig Automation { get; set; } = new();
+
+    /// <summary>Playback and UI settings.</summary>
+    public PlaybackConfig Playback { get; set; } = new();
+
+    /// <summary>Advanced system settings.</summary>
+    public AdvancedConfig Advanced { get; set; } = new();
 }
 
 #endregion
@@ -552,14 +552,14 @@ public class AdvancedConfig
     [VfsRebuild]
     public AnimeThemesOverlapLevel AnimeThemesOverlapLevel { get; set; } = AnimeThemesOverlapLevel.All;
 
-    /// <summary>Folder name for downloaded themes.</summary>
-    [Display(Name = "AnimeThemes Root Path", Description = "Per root location of AnimeThemes .webm files")]
+    /// <summary>Folder name or absolute path (when using hard links) for downloaded themes.</summary>
+    [Display(Name = "AnimeThemes Path", Description = "Per root folder (or hardlinks path) for AnimeThemes .webm files")]
     [DefaultValue(ShokoRelayConstants.FolderAnimeThemesDefault)]
     [VfsRebuild]
     public string AnimeThemesRootPath { get; set; } = ShokoRelayConstants.FolderAnimeThemesDefault;
 
-    /// <summary>Folder name for custom collection images.</summary>
-    [Display(Name = "Collection Images Root Path", Description = "Per root location of custom local collection images")]
+    /// <summary>Folder name or absolute path for custom collection images.</summary>
+    [Display(Name = "Collection Images Path", Description = "Per root folder (or path) for custom local collection images")]
     [DefaultValue(ShokoRelayConstants.FolderCollectionImagesDefault)]
     public string CollectionImagesRootPath { get; set; } = ShokoRelayConstants.FolderCollectionImagesDefault;
 
@@ -602,6 +602,12 @@ public class AdvancedConfig
     [DefaultValue("default")]
     public string SelectedTheme { get; set; } = "default";
 
+    /// <summary>Whether to completely disable internal VFS generation.</summary>
+    [Display(Name = "Disable VFS Generation", Description = "Disable internal VFS generation. *Requires external emulation of the complete VFS structure")]
+    [DefaultValue(false)]
+    [Browsable(false)]
+    public bool DisableVfsGeneration { get; set; } = false;
+
     /// <summary>Folder name for the ShokoRelay VFS root.</summary>
     [Display(Name = "VFS Root Path", Description = "Per root location of the main virtual file system links")]
     [DefaultValue(ShokoRelayConstants.FolderVfsDefault)]
@@ -616,16 +622,10 @@ public class AdvancedConfig
     [VfsRebuild]
     public string MovieVfsRootPath { get; set; } = ShokoRelayConstants.FolderMoviesDefault;
 
-    /// <summary>Whether to completely disable internal VFS generation.</summary>
-    [Display(Name = "Disable VFS Generation", Description = "Disable internal VFS generation. *Requires external emulation of the complete VFS structure")]
-    [DefaultValue(false)]
-    [Browsable(false)]
-    public bool DisableVfsGeneration { get; set; } = false;
-
     /// <summary>Optional custom base directory paths keyed by Shoko managed folder name for saving VFS folders when using hard links.</summary>
     [Display(Name = "Hardlinked VFS Path", Description = "Per managed folder name overrides for where VFS folders are saved when using hard links")]
     [Browsable(false)]
-    public Dictionary<string, string> HardlinkedVfsPath { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> HardlinkedVfsPath { get; set; } = new(StringComparer.OrdinalIgnoreCase) { ["ManagedFolderName"] = "" };
 
     /// <summary>Whether to require language codes on subtitle files for them to be copied to the VFS.</summary>
     [Display(Name = "Require Subtitle Language Codes", Description = "Enable to require language codes on subtitle files for them to be copied to the VFS")]
@@ -637,7 +637,7 @@ public class AdvancedConfig
     [Display(Name = "Subtitle Language Mappings", Description = "Per line mappings for subtitle language codes")]
     [Browsable(false)]
     [VfsRebuild]
-    public OrderedDictionary<string, string> SubtitleLanguageMappings { get; set; } = [];
+    public OrderedDictionary<string, string> SubtitleLanguageMappings { get; set; } = new(StringComparer.OrdinalIgnoreCase) { ["OriginalTag"] = "" };
 }
 
 #endregion

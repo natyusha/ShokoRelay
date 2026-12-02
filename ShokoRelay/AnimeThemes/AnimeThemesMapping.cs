@@ -95,8 +95,7 @@ public partial class AnimeThemesMapping(
         bool startedTask = TaskHelper.StartTask(ShokoRelayConstants.TaskAtMapBuild);
         try
         {
-            string themeFolder = VfsShared.ResolveAnimeThemesFolderName();
-            var roots = VfsShared.GetManagedFolderPaths(videoService, onlyVfsEnabled: true).Select(path => Path.Combine(path, themeFolder)).Where(fileSystem.DirectoryExists).ToList();
+            var roots = VfsShared.GetAnimeThemesDirectories(videoService, onlyVfsEnabled: true, requireExists: true, fileSystem: fileSystem);
             if (roots.Count == 0)
                 throw new DirectoryNotFoundException("AnimeThemes root folder not found");
 
@@ -389,11 +388,8 @@ public partial class AnimeThemesMapping(
 
             if (string.IsNullOrEmpty(relativePath))
             {
-                string themeFolder = VfsShared.ResolveAnimeThemesFolderName();
                 var matchedFile = VfsShared
-                    .GetManagedFolderPaths(videoService, onlyVfsEnabled: true)
-                    .Select(root => Path.Combine(root, themeFolder))
-                    .Where(fileSystem.DirectoryExists)
+                    .GetAnimeThemesDirectories(videoService, onlyVfsEnabled: true, requireExists: true, fileSystem: fileSystem)
                     .Select(dir =>
                         (
                             Root: dir,

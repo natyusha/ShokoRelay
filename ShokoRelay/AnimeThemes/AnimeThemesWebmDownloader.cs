@@ -75,47 +75,49 @@ public class AnimeThemesWebmDownloader(
         var downloadedItems = new List<(string RelativePath, string FileName)>();
         var (downloaded, skipped, errors) = (0, 0, 0);
 
+        string? absoluteThemeRoot = VfsShared.ResolveAnimeThemesAbsolutePath();
         string themeRootName = VfsShared.ResolveAnimeThemesFolderName();
         var managedFolders = VfsShared.GetManagedFolderPaths(videoService, onlyVfsEnabled: true);
-        string? targetRoot = null;
+        string? baseThemePath = null;
         if (!string.IsNullOrWhiteSpace(query.Destination))
         {
             string normalizedDestination = VfsShared.TrimRoot(query.Destination, fullPath: true)!;
-            targetRoot = managedFolders.FirstOrDefault(folderPath => string.Equals(VfsShared.TrimRoot(folderPath, fullPath: true), normalizedDestination, VfsShared.PathComparison));
-            if (targetRoot == null)
+            if (absoluteThemeRoot != null && string.Equals(absoluteThemeRoot, normalizedDestination, VfsShared.PathComparison))
+                baseThemePath = absoluteThemeRoot;
+            else if (managedFolders.FirstOrDefault(folderPath => string.Equals(VfsShared.TrimRoot(folderPath, fullPath: true), normalizedDestination, VfsShared.PathComparison)) is { } matchedRoot)
+                baseThemePath = Path.Combine(matchedRoot, themeRootName);
+            else
             {
-                messages.Add($"Destination '{query.Destination}' is not a VFS-enabled Shoko managed folder.");
+                messages.Add($"Destination '{query.Destination}' is not a VFS-enabled Shoko managed folder{(absoluteThemeRoot != null ? " or configured AnimeThemes Root Path" : "")}.");
                 return new WebmDownloadResult(0, 0, 1, downloads, messages);
             }
         }
+        else if (absoluteThemeRoot != null)
+            baseThemePath = absoluteThemeRoot;
+        else if ((managedFolders.FirstOrDefault(folderPath => fileSystem.DirectoryExists(Path.Combine(folderPath!, themeRootName))) ?? managedFolders.FirstOrDefault()) is { } targetRoot)
+            baseThemePath = Path.Combine(targetRoot, themeRootName);
 
-        targetRoot ??= managedFolders.FirstOrDefault(folderPath => fileSystem.DirectoryExists(Path.Combine(folderPath!, themeRootName))) ?? managedFolders.FirstOrDefault();
-
-        if (string.IsNullOrWhiteSpace(targetRoot))
+        if (string.IsNullOrWhiteSpace(baseThemePath))
         {
             messages.Add("No suitable destination managed folder found.");
             return new WebmDownloadResult(0, 0, 1, downloads, messages);
         }
 
-        string baseThemePath = Path.Combine(targetRoot, themeRootName);
         logger.LogInformation("AnimeThemes WebM: Starting download operation to -> {Path}", baseThemePath);
 
-        // Scan targetRoot first, then other VFS-enabled roots so files relocated via Move mode are still treated as existing
+        // Scan baseThemePath first, then other AnimeThemes roots so files relocated via Move mode are still treated as existing
         var existingFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var scanRoots = managedFolders.OrderByDescending(folderPath => string.Equals(folderPath, targetRoot, VfsShared.PathComparison));
+        var scanDirs = VfsShared
+            .GetAnimeThemesDirectories(videoService, onlyVfsEnabled: true, requireExists: true, fileSystem: fileSystem)
+            .OrderByDescending(dir => string.Equals(dir, baseThemePath, VfsShared.PathComparison));
         var webmListingOptions = new FileSystemListingOptions { Recursive = true, Extensions = [".webm"] };
-        foreach (var root in scanRoots)
-        {
-            string themeDir = Path.Combine(root, themeRootName);
-            if (!fileSystem.DirectoryExists(themeDir))
-                continue;
+        foreach (var themeDir in scanDirs)
             try
             {
                 foreach (var file in fileSystem.GetFilePaths(themeDir, webmListingOptions, cancellationToken))
                     existingFiles.TryAdd(Path.GetFileName(file), "/" + Path.GetRelativePath(themeDir, file).Replace('\\', '/'));
             }
             catch { }
-        }
 
         // Cache files that already have a valid AniDB ID mapping to avoid redundant processing
         var mappedFilesWithAnidb = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

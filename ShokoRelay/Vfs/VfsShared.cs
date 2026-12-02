@@ -102,13 +102,30 @@ internal static class VfsShared
     /// <param name="settings">Optional configuration settings override.</param>
     /// <returns>A list of distinct VFS base directory paths.</returns>
     public static List<string> GetVfsBasePaths(IVideoService videoService, bool onlyVfsEnabled = false, bool requireExists = false, IFileSystem? fileSystem = null, RelayConfig? settings = null) =>
+        SelectManagedFolderPaths(videoService, folder => ResolveVfsBasePath(folder, settings: settings), onlyVfsEnabled, requireExists, fileSystem);
+
+    /// <summary>Maps each active VFS base path to the distinct physical managed folder root(s) that correspond to it.</summary>
+    /// <param name="videoService">Shoko video service.</param>
+    /// <param name="settings">Optional configuration settings override.</param>
+    /// <returns>A dictionary mapping VFS base paths to their physical managed folder roots.</returns>
+    public static Dictionary<string, List<string>> GetManagedRootsByVfsBase(IVideoService videoService, RelayConfig? settings = null) =>
+        (videoService.GetAllManagedFolders() ?? [])
+            .Where(IsVfsEnabledFolder)
+            .Select(folder => (ManagedRoot: TrimRoot(folder.Path), VfsBase: ResolveVfsBasePath(folder, settings: settings)))
+            .Where(item => !string.IsNullOrEmpty(item.ManagedRoot) && !string.IsNullOrEmpty(item.VfsBase))
+            .GroupBy(item => item.VfsBase!, PathComparer)
+            .ToDictionary(group => group.Key, group => group.Select(item => item.ManagedRoot!).Distinct(PathComparer).ToList(), PathComparer);
+
+    /// <summary>Collects the distinct physical managed folder import roots containing VFS-enabled files for a series.</summary>
+    /// <param name="fileData">Consolidated file mappings for the series.</param>
+    /// <returns>A set of distinct physical managed folder root paths.</returns>
+    public static HashSet<string> GetSeriesManagedRoots(MapHelper.SeriesFileData fileData) =>
         [
-            .. (videoService.GetAllManagedFolders() ?? [])
-                .Where(folder => !onlyVfsEnabled || IsVfsEnabledFolder(folder))
-                .Select(folder => ResolveVfsBasePath(folder, settings: settings))
-                .Where(path => !string.IsNullOrWhiteSpace(path) && (!requireExists || (fileSystem?.DirectoryExists(path) ?? Directory.Exists(path))))
-                .OfType<string>()
-                .Distinct(PathComparer),
+            .. fileData
+                .Mappings.SelectMany(mapping => mapping.Video.Files)
+                .Where(file => IsVfsEnabledFolder(file.ManagedFolder) && !string.IsNullOrWhiteSpace(file.Path))
+                .Select(ResolveImportRootPath)
+                .OfType<string>(),
         ];
 
     /// <summary>Determines the root import path for a video file.</summary>
@@ -199,11 +216,22 @@ internal static class VfsShared
     /// <param name="fileSystem">Optional Shoko file system service for long-path-safe directory checks.</param>
     /// <returns>A list of managed folder paths.</returns>
     public static List<string> GetManagedFolderPaths(IVideoService videoService, bool onlyVfsEnabled = false, bool requireExists = false, IFileSystem? fileSystem = null) =>
+        SelectManagedFolderPaths(videoService, folder => folder.Path, onlyVfsEnabled, requireExists, fileSystem);
+
+    /// <summary>Projects distinct, non-empty paths across configured managed folders using the supplied selector.</summary>
+    /// <param name="videoService">Shoko video service.</param>
+    /// <param name="selector">Projection returning a path for each managed folder.</param>
+    /// <param name="onlyVfsEnabled">When <c>true</c>, restricts results to folders eligible for VFS generation.</param>
+    /// <param name="requireExists">When <c>true</c>, filters out directories that do not currently exist on disk.</param>
+    /// <param name="fileSystem">Optional Shoko file system service for long-path-safe directory checks.</param>
+    /// <returns>A list of distinct non-empty directory paths.</returns>
+    private static List<string> SelectManagedFolderPaths(IVideoService videoService, Func<IManagedFolder, string?> selector, bool onlyVfsEnabled, bool requireExists, IFileSystem? fileSystem) =>
         [
             .. (videoService.GetAllManagedFolders() ?? [])
                 .Where(folder => !onlyVfsEnabled || IsVfsEnabledFolder(folder))
-                .Select(folder => folder.Path)
+                .Select(selector)
                 .Where(path => !string.IsNullOrWhiteSpace(path) && (!requireExists || (fileSystem?.DirectoryExists(path) ?? Directory.Exists(path))))
+                .OfType<string>()
                 .Distinct(PathComparer),
         ];
 
@@ -269,6 +297,42 @@ internal static class VfsShared
     public static string ResolveCollectionImagesFolderName(RelayConfig? settings = null) =>
         ResolveFolderName((settings ?? Settings).Advanced.CollectionImagesRootPath, ShokoRelayConstants.FolderCollectionImagesDefault);
 
+    /// <summary>Resolves the absolute AnimeThemes root directory when <see cref="AdvancedConfig.AnimeThemesRootPath"/> is rooted and hard links are active; otherwise <c>null</c>.</summary>
+    /// <param name="settings">Optional configuration settings override.</param>
+    /// <returns>The normalized absolute AnimeThemes path, or <c>null</c> when per-root folder mode applies.</returns>
+    public static string? ResolveAnimeThemesAbsolutePath(RelayConfig? settings = null)
+    {
+        var effectiveSettings = settings ?? Settings;
+        string configured = effectiveSettings.Advanced.AnimeThemesRootPath;
+        return ShouldUseHardLinks(effectiveSettings) && !string.IsNullOrWhiteSpace(configured) && Path.IsPathRooted(configured) ? TrimRoot(configured, fullPath: true) : null;
+    }
+
+    /// <summary>Returns all active AnimeThemes root directories across managed folders, or the single configured absolute directory when active.</summary>
+    /// <param name="videoService">Shoko video service.</param>
+    /// <param name="onlyVfsEnabled">When <c>true</c>, restricts per-root lookup to folders eligible for VFS generation.</param>
+    /// <param name="requireExists">When <c>true</c>, filters out directories that do not currently exist on disk.</param>
+    /// <param name="fileSystem">Optional Shoko file system service for long-path-safe directory checks.</param>
+    /// <param name="settings">Optional configuration settings override.</param>
+    /// <returns>A list of distinct AnimeThemes directory paths.</returns>
+    public static List<string> GetAnimeThemesDirectories(IVideoService videoService, bool onlyVfsEnabled = false, bool requireExists = false, IFileSystem? fileSystem = null, RelayConfig? settings = null)
+    {
+        bool DirectoryExists(string path) => fileSystem?.DirectoryExists(path) ?? Directory.Exists(path);
+        if (ResolveAnimeThemesAbsolutePath(settings) is { } absolutePath)
+            return !requireExists || DirectoryExists(absolutePath) ? [absolutePath] : [];
+
+        string themeFolder = ResolveAnimeThemesFolderName(settings);
+        return [.. GetManagedFolderPaths(videoService, onlyVfsEnabled).Select(root => Path.Combine(root, themeFolder)).Where(path => !requireExists || DirectoryExists(path)).Distinct(PathComparer)];
+    }
+
+    /// <summary>Resolves the absolute Collection Images directory when <see cref="AdvancedConfig.CollectionImagesRootPath"/> is rooted; otherwise <c>null</c>.</summary>
+    /// <param name="settings">Optional configuration settings override.</param>
+    /// <returns>The normalized absolute Collection Images path, or <c>null</c> when per-root folder mode applies.</returns>
+    public static string? ResolveCollectionImagesAbsolutePath(RelayConfig? settings = null)
+    {
+        string configured = (settings ?? Settings).Advanced.CollectionImagesRootPath;
+        return !string.IsNullOrWhiteSpace(configured) && Path.IsPathRooted(configured) ? TrimRoot(configured, fullPath: true) : null;
+    }
+
     /// <summary>Assembles a unique set of folder names that should be ignored by VFS and Link operations based on current settings.</summary>
     /// <param name="settings">The current relay configuration.</param>
     /// <returns>A HashSet of folder names.</returns>
@@ -287,13 +351,11 @@ internal static class VfsShared
             if (s_ignoreCache is { } rechecked && ReferenceEquals(rechecked.Settings, settings))
                 return rechecked;
 
-            var ignored = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ResolveRootFolderName(settings),
-                ResolveMovieRootFolderName(settings),
-                ResolveAnimeThemesFolderName(settings),
-                ResolveCollectionImagesFolderName(settings),
-            };
+            var ignored = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ResolveRootFolderName(settings), ResolveMovieRootFolderName(settings) };
+            if (ResolveAnimeThemesAbsolutePath(settings) is null)
+                ignored.Add(ResolveAnimeThemesFolderName(settings));
+            if (ResolveCollectionImagesAbsolutePath(settings) is null)
+                ignored.Add(ResolveCollectionImagesFolderName(settings));
             var multi = new List<string>();
             foreach (var folder in (settings.Advanced.FolderExclusions ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
@@ -565,6 +627,16 @@ internal static class VfsShared
         }
 
         var plexLocalExtras = settings.Advanced.PlexLocalExtras;
+        var absThemePath = ResolveAnimeThemesAbsolutePath(settings);
+        var absCollectionPath = ResolveCollectionImagesAbsolutePath(settings);
+        if ((absThemePath != null || absCollectionPath != null) && Path.IsPathRooted(originalPath))
+        {
+            var managedRoots = (videoService.GetAllManagedFolders() ?? []).Select(folder => TrimRoot(folder.Path)).Where(folderPath => !string.IsNullOrWhiteSpace(folderPath)).ToHashSet(PathComparer);
+            if (absThemePath != null && !managedRoots.Contains(absThemePath) && IsPathUnderDirectory(originalPath, absThemePath, allowEqual: true))
+                return true;
+            if (absCollectionPath != null && !managedRoots.Contains(absCollectionPath) && IsPathUnderDirectory(originalPath, absCollectionPath, allowEqual: true))
+                return true;
+        }
         var names = ignoredNames ?? GetIgnoredFolderNames(settings);
         var alternateLookup = names.GetAlternateLookup<ReadOnlySpan<char>>();
         int lastSeparatorIndex = -1;

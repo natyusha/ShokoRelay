@@ -331,17 +331,14 @@ public static class CastHelper
                     return;
 
                 var thumbImage = creator.PrimaryImage;
+                ICreator? tmdbMatch = null;
                 if (priority == 1 && index?.FindMatch(creator, creator.Title) is { } match)
                 {
                     matchedTmdb!.Add(match);
-                    if (Settings.TmdbCastImages && getCreator(match)?.PrimaryImage is { } tmdbImage)
-                        thumbImage = tmdbImage;
+                    tmdbMatch = getCreator(match);
                 }
 
-                string? thumb =
-                    priority == 1 && Settings.TmdbCastImages && !isPerson && s_globalStudioThumbs.TryGetValue(NormalizeCreditKey(tag), out var cachedLogo)
-                        ? cachedLogo
-                        : (thumbImage != null ? ImageHelper.GetImageUrl(thumbImage, forceRemote: true) : null);
+                string? thumb = ResolveCreditThumbUrl(creator, tmdbMatch, tag, isPerson, priority);
 
                 finalRoles.Add(
                     new
@@ -542,13 +539,13 @@ public static class CastHelper
                     if (IsCreditBlacklisted(tag))
                         return null;
 
-                    var thumbImage =
-                        priority == 1 && Settings.TmdbCastImages && tmdbCrewIndex?.FindMatch(crew.Creator, crew.Creator.Title) is { Creator.PrimaryImage: { } tmdbImage } ? tmdbImage : crew.Creator.PrimaryImage;
-
-                    string? thumb =
-                        priority == 1 && Settings.TmdbCastImages && !isPerson && s_globalStudioThumbs.TryGetValue(NormalizeCreditKey(tag), out var cachedLogo)
-                            ? cachedLogo
-                            : (thumbImage != null ? ImageHelper.GetImageUrl(thumbImage, forceRemote: true) : null);
+                    string? thumb = ResolveCreditThumbUrl(
+                        crew.Creator,
+                        priority == 1 && Settings.TmdbCastImages ? tmdbCrewIndex?.FindMatch(crew.Creator, crew.Creator.Title)?.Creator : null,
+                        tag,
+                        isPerson,
+                        priority
+                    );
 
                     return new { Tag = tag, Thumb = thumb };
                 })
@@ -556,6 +553,22 @@ public static class CastHelper
                 .DistinctBy(entry => NormalizeCreditKey(entry!.Tag))
                 .Select(entry => (object)new { tag = entry!.Tag, thumb = entry.Thumb }),
         ];
+    }
+
+    /// <summary>Resolves the preferred portrait or studio logo URL for a cast or crew credit.</summary>
+    /// <param name="creator">Primary creator metadata.</param>
+    /// <param name="tmdbMatch">Optional matched TMDB creator for image preference overrides.</param>
+    /// <param name="resolvedTag">Resolved credit display name.</param>
+    /// <param name="isPerson">Whether the credit represents an individual person rather than a company.</param>
+    /// <param name="priority">Source priority (1 = AniDB, 2 = TMDB).</param>
+    /// <returns>The resolved thumbnail URL, or <c>null</c> if unavailable.</returns>
+    private static string? ResolveCreditThumbUrl(ICreator creator, ICreator? tmdbMatch, string resolvedTag, bool isPerson, int priority)
+    {
+        if (priority == 1 && Settings.TmdbCastImages && !isPerson && s_globalStudioThumbs.TryGetValue(NormalizeCreditKey(resolvedTag), out var cachedLogo))
+            return cachedLogo;
+
+        var thumbImage = priority == 1 && Settings.TmdbCastImages && tmdbMatch?.PrimaryImage is { } tmdbImage ? tmdbImage : creator.PrimaryImage;
+        return thumbImage != null ? ImageHelper.GetImageUrl(thumbImage, forceRemote: true) : null;
     }
 
     /// <summary>Deduplicates a collection of crew members per role type, preferring AniDB entries over matching TMDB entries.</summary>

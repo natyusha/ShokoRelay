@@ -444,7 +444,7 @@ public static partial class ReportHelper
     /// <param name="filter">Optional comma-separated list of Shoko or AniDB series IDs to filter the operation.</param>
     public static void BuildAtVfsBuildReport(StringBuilder builder, AnimeThemesMappingApplyResult result, List<int> filter)
     {
-        var mode = Settings.Advanced.AnimeThemesCrossRootMode;
+        var mode = VfsShared.ResolveAnimeThemesAbsolutePath() != null ? AnimeThemesTransferMode.Disabled : Settings.Advanced.AnimeThemesCrossRootMode;
         string modeName = typeof(AnimeThemesTransferMode).GetField(mode.ToString())?.GetCustomAttribute<DisplayAttribute>()?.Name ?? mode.ToString();
 
         var stats = new Dictionary<string, object>

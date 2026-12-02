@@ -321,6 +321,7 @@ public static partial class VfsHelper
 
         var recursiveOptions = new FileSystemListingOptions { Recursive = true };
         string themeRootName = VfsShared.ResolveAnimeThemesFolderName();
+        string? absoluteThemeRoot = VfsShared.ResolveAnimeThemesAbsolutePath();
         foreach (var seriesPath in resolvedVfsSeriesPaths)
         {
             if (!fileSystem.DirectoryExists(seriesPath))
@@ -333,7 +334,10 @@ public static partial class VfsHelper
                         if (fileSystem.GetStat(file, followSymbolicLinks: false) is SymbolicLinkStat symlinkStat)
                         {
                             // Allow AnimeThemesMapping to manage its own files
-                            if (symlinkStat.Target?.Contains(themeRootName, StringComparison.OrdinalIgnoreCase) == true)
+                            if (
+                                symlinkStat.Target?.Contains(themeRootName, StringComparison.OrdinalIgnoreCase) == true
+                                || (absoluteThemeRoot != null && fileSystem.ResolveSymbolicLink(file) is { } resolvedTarget && VfsShared.IsPathUnderDirectory(resolvedTarget, absoluteThemeRoot))
+                            )
                                 continue;
 
                             if (symlinkStat.IsDirectoryLink == true)
@@ -357,16 +361,14 @@ public static partial class VfsHelper
         }
     }
 
-    /// <summary>Checks if a mapped theme file physically exists within the import root, using an in-memory cache to prevent disk thrashing.</summary>
-    /// <param name="relativePath">The relative path of the theme file inside the !AnimeThemes folder.</param>
-    /// <param name="importRoot">The physical import root directory.</param>
-    /// <param name="themeRootName">The name of the AnimeThemes directory.</param>
-    /// <param name="session">Active build session context containing caches.</param>
+    /// <summary>Checks if a mapped theme file physically exists within an AnimeThemes directory, using an in-memory cache to prevent disk thrashing.</summary>
+    /// <param name="relativePath">The relative path of the theme file inside the AnimeThemes directory.</param>
+    /// <param name="themeRootPath">The absolute AnimeThemes directory path.</param>
+    /// <param name="session">Active build session context containing cached physical theme mappings.</param>
     /// <param name="fileSystem">Shoko file system service.</param>
     /// <returns>The absolute path of the theme file if it exists; otherwise, null.</returns>
-    public static string? GetThemeSourcePath(string relativePath, string importRoot, string themeRootName, VfsBuildSession session, IFileSystem fileSystem)
+    public static string? GetThemeSourcePath(string relativePath, string themeRootPath, VfsBuildSession session, IFileSystem fileSystem)
     {
-        string themeRootPath = Path.Combine(importRoot, themeRootName);
         var cache = session
             .PhysicalThemeCaches.GetOrAdd(themeRootPath, root => new Lazy<Dictionary<string, string>>(() =>
             {
