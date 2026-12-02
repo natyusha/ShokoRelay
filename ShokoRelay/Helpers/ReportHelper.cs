@@ -182,6 +182,7 @@ public static partial class ReportHelper
         var stats = new Dictionary<string, object>
         {
             ["Elapsed Time"] = $"{result.TotalElapsed.TotalSeconds:F2}s",
+            ["Critic Rating Mode"] = Settings.CriticRatingMode,
             ["Series Processed"] = result.ProcessedShows,
             ["Series Updated"] = result.UpdatedShows,
             ["Episodes Processed"] = result.ProcessedEpisodes,
@@ -439,6 +440,16 @@ public static partial class ReportHelper
             stats["Errors"] = result.Errors;
 
         var items = new List<string>();
+        if (result.PerUser.Count > 0)
+        {
+            items.Add("Per-User Summary:");
+            foreach (var (plexUser, userStats) in result.PerUser.OrderBy(userEntry => userEntry.Key))
+                items.Add(
+                    $"  {plexUser}: Processed={userStats.Processed}, Marked={userStats.MarkedWatched}, Progress={userStats.ProgressUpdated}, Skipped={userStats.Skipped}{(userStats.Errors > 0 ? $", Errors={userStats.Errors}" : "")}"
+                );
+            items.Add("");
+        }
+
         foreach (var userGroup in result.PerUserChanges.OrderBy(userEntry => userEntry.Key))
         {
             string? shokoUser = userGroup.Value.FirstOrDefault(change => !string.IsNullOrWhiteSpace(change.ShokoUser))?.ShokoUser;
@@ -489,7 +500,7 @@ public static partial class ReportHelper
     public static void BuildSourceLinkReport(StringBuilder builder, SourceLinkResult result)
     {
         var stats = new Dictionary<string, object> { ["Mode"] = result.IsPurge ? "Purge" : "Map", ["Operations Completed"] = result.Count };
-        BuildReport(builder, "Source Link Report", stats, result.IsPurge ? null : "Links Created:", result.Details.OrderBy(detail => detail));
+        BuildReport(builder, "Source Link Report", stats, result.IsPurge ? "Links Purged:" : "Links Created:", result.Details.OrderBy(detail => detail));
     }
 
     /// <summary>Build the report content for <see cref="ShokoRelayConstants.TaskAtVfsBuild"/>.</summary>
@@ -508,6 +519,7 @@ public static partial class ReportHelper
             ["Series Matched"] = result.SeriesMatched,
             ["Series Skipped"] = result.Skipped,
             ["Links Created"] = result.LinksCreated,
+            ["Errors"] = result.Errors.Count,
         };
         if (mode != AnimeThemesTransferMode.Disabled || result.Hardlinked > 0 || result.Copied > 0 || result.Moved > 0)
         {

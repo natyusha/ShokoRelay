@@ -37,7 +37,7 @@ public class SyncToShoko(
     /// <param name="libraryName">Optional filter to restrict sync to a specific Plex library.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="progress">Optional progress reporter (0 to 100).</param>
-    /// <param name="ignoreRewatches">Optional override to resolve the earliest Plex watch date from session history for multi-watch items.</param>
+    /// <param name="ignoreRewatches">Optional override to resolve the earliest Plex watch date from session history for unwatched episodes.</param>
     /// <returns>Execution result.</returns>
     public async Task<PlexWatchedSyncResult> SyncWatchedAsync(
         bool dryRun,
@@ -388,8 +388,8 @@ public class SyncToShoko(
                                 libraryName: target.Title,
                                 episode.LocalID,
                                 $"{episode.Series?.GetDisplayTitle()} [{episode.ShokoSeriesID}]",
-                                item.ParentIndex ?? 0,
-                                item.Index ?? 0,
+                                item.ParentIndex ?? coords.Season,
+                                item.Index ?? coords.Episode,
                                 item.RatingKey,
                                 item.Guid ?? (target.LibraryType == PlexLibraryType.Movie ? episode.GetPlexMovieGuid() : episode.GetPlexGuid()),
                                 null,
