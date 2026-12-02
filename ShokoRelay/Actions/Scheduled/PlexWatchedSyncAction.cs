@@ -60,7 +60,8 @@ public class PlexWatchedSyncAction(SyncToShoko watchedSyncService, PlexClient pl
                                 report.Direction,
                                 report.DryRun,
                                 settings.Automation.ShokoSyncWatchedIncludeRatings,
-                                settings.Automation.ShokoSyncWatchedIgnoreRewatches
+                                settings.Automation.ShokoSyncWatchedIgnoreRewatches,
+                                settings.Automation.ShokoSyncWatchedIncludeProgress
                             ),
                         logger
                     );

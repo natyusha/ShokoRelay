@@ -192,10 +192,11 @@ public sealed class PurgeMissingJob(ShokoImportService shokoImportService, PlexC
         ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskShokoPurgeMissing,
             $"{ShokoRelayConstants.TaskShokoPurgeMissing}.report",
-            (builder, report) => ReportHelper.BuildPurgeMissingReport(builder, report.DryRun, report.Removed, report.PlexRemoved, report.PlexMessages),
+            (builder, report) => ReportHelper.BuildPurgeMissingReport(builder, report.DryRun, report.TrashOnly, report.Removed, report.PlexRemoved, report.PlexMessages, report.SkippedOfflineFolders),
             async () =>
             {
-                List<string> removed = TrashOnly ? [] : [.. await shokoImportService.PurgeMissingFilesAsync(DryRun, CancellationToken).ConfigureAwait(false)];
+                var skippedOfflineFolders = new List<string>();
+                List<string> removed = TrashOnly ? [] : [.. await shokoImportService.PurgeMissingFilesAsync(DryRun, CancellationToken, skippedOfflineFolders).ConfigureAwait(false)];
                 Progress.Report(50);
 
                 var plexRemoved = new List<string>();
@@ -213,7 +214,7 @@ public sealed class PurgeMissingJob(ShokoImportService shokoImportService, PlexC
                 else if (TrashOnly)
                     plexMessages.Add("Empty Plex Trash is disabled. Configure a threshold under Provider Settings > Advanced or pass 'threshold=N'.");
 
-                return new ShokoController.PurgeMissingResult(DryRun, TrashOnly, removed.Count, removed, plexRemoved, plexMessages);
+                return new ShokoController.PurgeMissingResult(DryRun, TrashOnly, removed.Count, removed, plexRemoved, plexMessages, skippedOfflineFolders);
             },
             semaphore: VfsShared.VfsLock
         );

@@ -396,11 +396,12 @@ public class SyncToShoko(
                                 wouldMark || wouldUpdateProgress || rated,
                                 alreadyWatched,
                                 wouldUpdateProgress ? "progress_updated"
+                                    : wouldMark && rated ? "marked_and_rated"
                                     : wouldMark ? null
                                     : rated ? "rating_updated"
                                     : alreadyWatched ? "already_watched"
                                     : "no_files",
-                                plexUserRating: appliedRating ?? item.UserRating,
+                                plexUserRating: appliedRating,
                                 shokoUserRating: episodeUserData?.UserRating,
                                 usedEarlierWatchDate: wouldMark && usedEarlierWatchDate
                             )

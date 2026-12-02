@@ -53,7 +53,8 @@ public record VfsBuildResult(
 /// <param name="OrphanedFoldersRemoved">Number of orphaned series or empty subfolders deleted.</param>
 /// <param name="RemovedItems">List of deleted paths.</param>
 /// <param name="Errors">Encountered errors.</param>
-public record VfsAuditResult(int SeriesChecked, int BrokenLinksRemoved, int OrphanedFoldersRemoved, List<string> RemovedItems, List<string> Errors);
+/// <param name="TotalElapsed">Total time taken for the audit operation.</param>
+public record VfsAuditResult(int SeriesChecked, int BrokenLinksRemoved, int OrphanedFoldersRemoved, List<string> RemovedItems, List<string> Errors, TimeSpan TotalElapsed = default);
 
 /// <summary>Represents a file entity inside the VFS Blueprint.</summary>
 /// <param name="Name">The formatted filename.</param>

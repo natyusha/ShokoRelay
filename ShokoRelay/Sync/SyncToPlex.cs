@@ -244,26 +244,6 @@ public class SyncToPlex(
                                     plexItem.RatingKey,
                                     target.ServerName
                                 );
-                                SyncHelper.AddPerUserChange(
-                                    result.PerUserChanges,
-                                    userName,
-                                    SyncHelper.MakeChange(
-                                        userName,
-                                        shokoUser: mappedLabel,
-                                        libraryName: target.Title,
-                                        episode.LocalID,
-                                        $"{episode.Series?.GetDisplayTitle()} [{episode.ShokoSeriesID}]",
-                                        plexItem.ParentIndex ?? episode.SeasonNumber,
-                                        plexItem.Index ?? episode.EpisodeNumber,
-                                        plexItem.RatingKey,
-                                        ResolveItemGuid(plexItem, episode),
-                                        null,
-                                        userData.LastPlayedAt,
-                                        true,
-                                        true,
-                                        plexUserRating: userData.UserRating
-                                    )
-                                );
                             }
 
                             bool rated = false;
@@ -309,7 +289,6 @@ public class SyncToPlex(
                                         rated = true;
                                         result = SyncHelper.IncVotesUpdated(result);
                                         if (!scrobbled)
-                                        {
                                             logger.LogInformation(
                                                 "WatchedSyncService: {Prefix}Plex <- Shoko: {User} rated {Type} -> {Title} [{SeriesId}] - S{Season:D2}E{Episode:D2} ({Rating:F1}) (RatingKey: {RatingKey}) on {Server}",
                                                 logPrefix,
@@ -323,33 +302,35 @@ public class SyncToPlex(
                                                 plexItem.RatingKey,
                                                 target.ServerName
                                             );
-                                            SyncHelper.AddPerUserChange(
-                                                result.PerUserChanges,
-                                                userName,
-                                                SyncHelper.MakeChange(
-                                                    userName,
-                                                    shokoUser: mappedLabel,
-                                                    libraryName: target.Title,
-                                                    episode.LocalID,
-                                                    $"{episode.Series?.GetDisplayTitle()} [{episode.ShokoSeriesID}]",
-                                                    plexItem.ParentIndex ?? episode.SeasonNumber,
-                                                    plexItem.Index ?? episode.EpisodeNumber,
-                                                    plexItem.RatingKey,
-                                                    ResolveItemGuid(plexItem, episode),
-                                                    null,
-                                                    userData.LastPlayedAt,
-                                                    true,
-                                                    SyncHelper.IsWatched(userData),
-                                                    reason: "rating_updated",
-                                                    plexUserRating: userData.UserRating
-                                                )
-                                            );
-                                        }
                                     }
                                 }
                             }
 
-                            if (!scrobbled && !rated && !string.IsNullOrEmpty(plexItem.RatingKey))
+                            if (scrobbled || rated)
+                                SyncHelper.AddPerUserChange(
+                                    result.PerUserChanges,
+                                    userName,
+                                    SyncHelper.MakeChange(
+                                        userName,
+                                        shokoUser: mappedLabel,
+                                        libraryName: target.Title,
+                                        episode.LocalID,
+                                        $"{episode.Series?.GetDisplayTitle()} [{episode.ShokoSeriesID}]",
+                                        plexItem.ParentIndex ?? episode.SeasonNumber,
+                                        plexItem.Index ?? episode.EpisodeNumber,
+                                        plexItem.RatingKey,
+                                        ResolveItemGuid(plexItem, episode),
+                                        null,
+                                        userData.LastPlayedAt,
+                                        true,
+                                        SyncHelper.IsWatched(userData),
+                                        reason: scrobbled && rated ? "marked_and_rated"
+                                            : scrobbled ? null
+                                            : "rating_updated",
+                                        plexUserRating: rated ? userData.UserRating : null
+                                    )
+                                );
+                            else if (!string.IsNullOrEmpty(plexItem.RatingKey))
                                 candidateSkippedKeys.Add(plexItem.RatingKey);
                         }
                     }

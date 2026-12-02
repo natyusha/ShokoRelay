@@ -39,7 +39,7 @@ public sealed class PlexDiscoveryJob(PlexAuth plexAuth, ConfigProvider configPro
                 Progress.Report(40);
                 var discovery = await plexAuth.DiscoverShokoLibrariesAsync(configProvider.GetPlexToken(), configProvider.GetPlexClientIdentifier(), CancellationToken).ConfigureAwait(false);
                 PlexAuth.PersistDiscoveryResults(configProvider, discovery);
-                return new PlexDiscoveryResult(PlexAuth.CollectDiscoveredLibraries(discovery.ShokoLibraries), configProvider.GetSettings().Advanced.PlexServerUrl);
+                return new PlexDiscoveryResult(PlexAuth.CollectDiscoveredLibraries(discovery.ShokoLibraries), configProvider.GetSettings().Advanced.PlexServerUrl, discovery.Servers);
             },
             semaphore: SyncHelper.SyncLock
         );
@@ -276,7 +276,8 @@ public sealed class WatchSyncJob(SyncToShoko syncToShoko, SyncToPlex syncToPlex,
                     report.Direction,
                     report.DryRun,
                     Ratings ?? Settings.Automation.ShokoSyncWatchedIncludeRatings,
-                    IgnoreRewatches ?? Settings.Automation.ShokoSyncWatchedIgnoreRewatches
+                    IgnoreRewatches ?? Settings.Automation.ShokoSyncWatchedIgnoreRewatches,
+                    SyncProgress ?? Settings.Automation.ShokoSyncWatchedIncludeProgress
                 ),
             async () =>
             {

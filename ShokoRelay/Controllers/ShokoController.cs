@@ -263,7 +263,8 @@ public class ShokoController(
     /// <param name="Removed">List of Shoko file paths removed.</param>
     /// <param name="PlexRemoved">List of Plex trashed item display names.</param>
     /// <param name="PlexMessages">List of Plex trash status messages.</param>
-    public record PurgeMissingResult(bool DryRun, bool TrashOnly, int Processed, List<string> Removed, List<string> PlexRemoved, List<string> PlexMessages);
+    /// <param name="SkippedOfflineFolders">Optional list of offline or unmounted managed folders skipped during missing-file evaluation.</param>
+    public record PurgeMissingResult(bool DryRun, bool TrashOnly, int Processed, List<string> Removed, List<string> PlexRemoved, List<string> PlexMessages, List<string>? SkippedOfflineFolders = null);
 
     /// <summary>Removes records for video files that no longer exist on disk from Shoko, or safely empties Plex trash.</summary>
     /// <param name="dryRun">Whether to skip writes.</param>
@@ -384,7 +385,8 @@ public class ShokoController(
                         report.Direction,
                         report.DryRun,
                         settings.Automation.ShokoSyncWatchedIncludeRatings,
-                        settings.Automation.ShokoSyncWatchedIgnoreRewatches
+                        settings.Automation.ShokoSyncWatchedIgnoreRewatches,
+                        settings.Automation.ShokoSyncWatchedIncludeProgress
                     ),
                 Logger
             );

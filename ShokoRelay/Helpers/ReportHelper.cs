@@ -81,10 +81,24 @@ public static partial class ReportHelper
         string? customUrl = !string.IsNullOrWhiteSpace(result.CustomUrl) ? result.CustomUrl.Trim().TrimEnd('/') : null;
 
         AppendHeader(builder, "Plex Discovery Report");
+        if (result.Servers != null)
+            builder.AppendLine($"  Servers Found            : {result.Servers.Count}");
         builder.AppendLine($"  Libraries Found          : {libraries.Count}");
 
         if (customUrl != null)
             builder.AppendLine($"  Configured Override URL  : {customUrl}");
+
+        if (result.Servers is { Count: > 0 })
+        {
+            builder.AppendLine().AppendLine("Discovered Servers:");
+            foreach (var server in result.Servers)
+            {
+                int libraryCount = libraries.Count(library => string.Equals(library.ServerId, server.Id, StringComparison.OrdinalIgnoreCase));
+                builder.AppendLine($"  - {server.Name} (ID: {server.Id})");
+                builder.AppendLine($"    URL       : {(string.IsNullOrWhiteSpace(server.PreferredUri) ? "Unreachable / None" : server.PreferredUri)}");
+                builder.AppendLine($"    Libraries : {libraryCount}");
+            }
+        }
 
         var tvLibraries = libraries.Where(library => !string.Equals(library.Type, "movie", StringComparison.OrdinalIgnoreCase)).ToList();
         var movieLibraries = libraries.Where(library => string.Equals(library.Type, "movie", StringComparison.OrdinalIgnoreCase)).ToList();
@@ -258,6 +272,8 @@ public static partial class ReportHelper
         var vfsMode = Settings.Advanced.VfsGenerationMode;
         string vfsModeName = typeof(VfsGenerationMode).GetField(vfsMode.ToString())?.GetCustomAttribute<DisplayAttribute>()?.Name ?? vfsMode.ToString();
         string linkModeDisplay = vfsMode == VfsGenerationMode.Automatic ? $"{vfsModeName} ({(VfsShared.ShouldUseHardLinks() ? "Hard Links" : "Symbolic Links")})" : vfsModeName;
+        if (Settings.Advanced.DisableVfsGeneration)
+            linkModeDisplay += " [Simulated - VFS Disabled]";
 
         var stats = new Dictionary<string, object>
         {
@@ -323,6 +339,7 @@ public static partial class ReportHelper
     {
         var stats = new Dictionary<string, object>
         {
+            ["Elapsed Time"] = $"{result.TotalElapsed.TotalSeconds:F2}s",
             ["Series Checked"] = result.SeriesChecked,
             ["Broken Links Removed"] = result.BrokenLinksRemoved,
             ["Orphaned Folders Removed"] = result.OrphanedFoldersRemoved,
@@ -336,19 +353,38 @@ public static partial class ReportHelper
     /// <summary>Build the report content for <see cref="ShokoRelayConstants.TaskShokoPurgeMissing"/>.</summary>
     /// <param name="builder"><inheritdoc cref="BuildReport" path="/param[@name='builder']" /></param>
     /// <param name="dryRun">Dry run flag.</param>
+    /// <param name="trashOnly">Whether Shoko database purging was skipped to evaluate/empty Plex trash only.</param>
     /// <param name="removed">List of removed paths.</param>
     /// <param name="plexRemoved">List of Plex trashed paths.</param>
     /// <param name="plexMessages">List of Plex trash status messages.</param>
-    public static void BuildPurgeMissingReport(StringBuilder builder, bool dryRun, IReadOnlyList<string>? removed, IReadOnlyList<string>? plexRemoved, IReadOnlyList<string>? plexMessages)
+    /// <param name="skippedOfflineFolders">Optional list of offline/unmounted managed folders skipped during missing-file evaluation.</param>
+    public static void BuildPurgeMissingReport(
+        StringBuilder builder,
+        bool dryRun,
+        bool trashOnly,
+        IReadOnlyList<string>? removed,
+        IReadOnlyList<string>? plexRemoved,
+        IReadOnlyList<string>? plexMessages,
+        IReadOnlyList<string>? skippedOfflineFolders = null
+    )
     {
         var stats = new Dictionary<string, object>
         {
             ["Mode"] = dryRun ? "Dry Run" : "Live",
+            ["Trash Only"] = trashOnly,
             ["Shoko Missing Files"] = removed?.Count ?? 0,
             ["Plex Trash Items"] = plexRemoved?.Count ?? 0,
         };
+        if (skippedOfflineFolders?.Count > 0)
+            stats["Skipped Offline Folders"] = skippedOfflineFolders.Count;
 
         var items = new List<string>();
+        if (skippedOfflineFolders?.Count > 0)
+        {
+            items.Add("Skipped Offline Folders:");
+            items.AddRange(skippedOfflineFolders.OrderBy(folder => folder).Select(folder => $"  {folder}"));
+            items.Add("");
+        }
         if (plexMessages?.Count > 0)
         {
             items.Add("Plex Trash Status:");
@@ -377,13 +413,15 @@ public static partial class ReportHelper
     /// <param name="dryRun">Dry run flag.</param>
     /// <param name="includeRatings">Whether ratings were synced.</param>
     /// <param name="ignoreRewatches">Whether rewatches were ignored and earliest Plex play dates resolved.</param>
-    public static void BuildSyncWatchedReport(StringBuilder builder, PlexWatchedSyncResult result, string direction, bool dryRun, bool includeRatings, bool ignoreRewatches = false)
+    /// <param name="includeProgress">Whether playback progress was synced.</param>
+    public static void BuildSyncWatchedReport(StringBuilder builder, PlexWatchedSyncResult result, string direction, bool dryRun, bool includeRatings, bool ignoreRewatches = false, bool includeProgress = false)
     {
         var stats = new Dictionary<string, object>
         {
             ["Direction"] = direction,
             ["Mode"] = dryRun ? "Dry Run" : "Live",
             ["Include Ratings"] = includeRatings,
+            ["Include Progress"] = includeProgress,
         };
         if (string.Equals(direction, "Plex->Shoko", StringComparison.OrdinalIgnoreCase))
             stats["Ignore Rewatches"] = ignoreRewatches;
@@ -391,6 +429,12 @@ public static partial class ReportHelper
         stats["Marked"] = result.MarkedWatched;
         stats["Progress Updated"] = result.ProgressUpdated;
         stats["Skipped"] = result.Skipped;
+        if (includeRatings || result.VotesFound > 0)
+        {
+            stats["Votes Found"] = result.VotesFound;
+            stats["Votes Updated"] = result.VotesUpdated;
+            stats["Votes Skipped"] = result.VotesSkipped;
+        }
         if (result.Errors > 0)
             stats["Errors"] = result.Errors;
 
@@ -411,17 +455,17 @@ public static partial class ReportHelper
                         .ThenBy(change => change.EpisodeNumber)
                         .Select(change =>
                         {
+                            string firstPlaySuffix =
+                                change.UsedEarlierWatchDate && change.LastViewedAt.HasValue
+                                    ? $" (First Play: {change.LastViewedAt.Value.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)})"
+                                    : "";
+                            string ratingSuffix = change.PlexUserRating.HasValue ? $" ({change.PlexUserRating.Value.ToString("0.#", CultureInfo.InvariantCulture)})" : "";
                             string action = change.Reason switch
                             {
                                 "progress_updated" => "Updated Progress",
-                                "rating_updated" => "Updated Rating",
-                                _ => change.WouldMark && string.IsNullOrEmpty(change.Reason)
-                                    ? (
-                                        change.UsedEarlierWatchDate && change.LastViewedAt.HasValue
-                                            ? $"Marked (First Play: {change.LastViewedAt.Value.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)})"
-                                            : "Marked"
-                                    )
-                                    : "Already Watched",
+                                "rating_updated" => $"Updated Rating{ratingSuffix}",
+                                "marked_and_rated" => $"Marked{firstPlaySuffix} & Updated Rating{ratingSuffix}",
+                                _ => change.WouldMark && string.IsNullOrEmpty(change.Reason) ? $"Marked{firstPlaySuffix}" : "Already Watched",
                             };
                             return $"    - {change.SeriesTitle} (S{change.SeasonNumber:D2}E{change.EpisodeNumber:D2}) -> {action}";
                         })
@@ -462,6 +506,7 @@ public static partial class ReportHelper
             ["Elapsed Time"] = $"{result.Elapsed.TotalSeconds:F2}s",
             ["Cross-Root Mode"] = modeName,
             ["Series Matched"] = result.SeriesMatched,
+            ["Series Skipped"] = result.Skipped,
             ["Links Created"] = result.LinksCreated,
         };
         if (mode != AnimeThemesTransferMode.Disabled || result.Hardlinked > 0 || result.Copied > 0 || result.Moved > 0)
@@ -503,7 +548,12 @@ public static partial class ReportHelper
     /// <param name="result">Map result data.</param>
     public static void BuildAtVfsMapReport(StringBuilder builder, AnimeThemesMappingBuildResult result)
     {
-        var stats = new Dictionary<string, object> { ["Entries Written"] = result.EntriesWritten, ["Reused"] = result.Reused };
+        var stats = new Dictionary<string, object>
+        {
+            ["Entries Written"] = result.EntriesWritten,
+            ["Reused"] = result.Reused,
+            ["Errors"] = result.Errors,
+        };
         BuildReport(builder, "AnimeThemes: Mapping Build Report", stats, "Messages:", result.Messages);
     }
 
@@ -514,6 +564,7 @@ public static partial class ReportHelper
     {
         var stats = new Dictionary<string, object>
         {
+            ["Root"] = result.Root,
             ["Processed"] = result.Processed,
             ["Skipped"] = result.Skipped,
             ["Errors"] = result.Errors,
@@ -549,6 +600,7 @@ public static partial class ReportHelper
             ["Non-Standard Themes"] = result.UpgradesFound,
             ["Overridden Openings"] = result.OverriddenOps.Count,
             ["Overridden Endings"] = result.OverriddenEds.Count,
+            ["Errors"] = result.ErrorsList.Count,
         };
 
         var items = new List<string>();

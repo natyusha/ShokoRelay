@@ -92,7 +92,8 @@ public class SyncWatchedAction(SyncToShoko syncToShoko, SyncToPlex syncToPlex, P
                                 report.Direction,
                                 report.DryRun,
                                 IncludeRatings ?? settings.Automation.ShokoSyncWatchedIncludeRatings,
-                                IgnoreRewatches ?? settings.Automation.ShokoSyncWatchedIgnoreRewatches
+                                IgnoreRewatches ?? settings.Automation.ShokoSyncWatchedIgnoreRewatches,
+                                IncludeProgress ?? settings.Automation.ShokoSyncWatchedIncludeProgress
                             ),
                         logger
                     );

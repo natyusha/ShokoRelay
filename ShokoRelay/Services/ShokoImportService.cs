@@ -52,8 +52,9 @@ public class ShokoImportService(IVideoService videoService, IVideoReleaseService
     /// <summary>Scan for video file entries whose physical file has disappeared or is now in an ignored location, and optionally remove those records.</summary>
     /// <param name="dryRun">When <c>true</c>, list missing files without deleting them.</param>
     /// <param name="cancellationToken">Optional cancellation token checked before modifying Shoko records.</param>
+    /// <param name="skippedOfflineFolders">Optional collection populated with managed folders skipped because they appeared offline or unmounted.</param>
     /// <returns>A read-only list of paths for files that were identified as missing or ignored.</returns>
-    public async Task<IReadOnlyList<string>> PurgeMissingFilesAsync(bool dryRun = false, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<string>> PurgeMissingFilesAsync(bool dryRun = false, CancellationToken cancellationToken = default, ICollection<string>? skippedOfflineFolders = null)
     {
         const string TaskName = ShokoRelayConstants.TaskShokoPurgeMissing;
         bool startedTask = !dryRun && TaskHelper.StartTask(TaskName);
@@ -82,7 +83,10 @@ public class ShokoImportService(IVideoService videoService, IVideoReleaseService
                         online = false;
                     }
                     if (!online)
+                    {
                         logger.LogWarning("ShokoImportService: Managed folder '{FolderName}' [{FolderId}] is offline/unmounted -> Skipping missing file checks for its contents.", folder.Name, folder.ID);
+                        skippedOfflineFolders?.Add($"'{folder.Name}' [{folder.ID}] ({folder.Path})");
+                    }
                     managedFolderStatus[folder.ID] = online;
                 }
                 return online;

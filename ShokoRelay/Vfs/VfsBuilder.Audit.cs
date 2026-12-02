@@ -162,7 +162,7 @@ public partial class VfsBuilder
             orphanedFolders,
             stopwatch.ElapsedMilliseconds
         );
-        return new VfsAuditResult(seriesChecked, brokenLinks, orphanedFolders, [.. removed.OrderBy(item => item)], [.. errors.OrderBy(item => item)]);
+        return new VfsAuditResult(seriesChecked, brokenLinks, orphanedFolders, [.. removed.OrderBy(item => item)], [.. errors.OrderBy(item => item)], stopwatch.Elapsed);
     }
 
     #endregion
