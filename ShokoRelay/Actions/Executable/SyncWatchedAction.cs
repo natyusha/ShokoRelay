@@ -85,7 +85,15 @@ public class SyncWatchedAction(SyncToShoko syncToShoko, SyncToPlex syncToPlex, P
                     ReportHelper.WriteReport(
                         $"{ShokoRelayConstants.TaskShokoSyncWatched}.report",
                         result,
-                        (builder, report) => ReportHelper.BuildSyncWatchedReport(builder, report, report.Direction, report.DryRun, IncludeRatings ?? settings.Automation.ShokoSyncWatchedIncludeRatings),
+                        (builder, report) =>
+                            ReportHelper.BuildSyncWatchedReport(
+                                builder,
+                                report,
+                                report.Direction,
+                                report.DryRun,
+                                IncludeRatings ?? settings.Automation.ShokoSyncWatchedIncludeRatings,
+                                IgnoreRewatches ?? settings.Automation.ShokoSyncWatchedIgnoreRewatches
+                            ),
                         logger
                     );
                     _progress.Report(100);

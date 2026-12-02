@@ -30,6 +30,7 @@ public record PlexWatchedUserResult(int Processed = 0, int MarkedWatched = 0, in
 /// <param name="Reason">Status reason string.</param>
 /// <param name="PlexUserRating">Plex user rating.</param>
 /// <param name="ShokoUserRating">Shoko user rating.</param>
+/// <param name="UsedEarlierWatchDate">Whether an earlier Plex play timestamp was resolved from session history.</param>
 public record PlexWatchedChange(
     string PlexUser = "",
     string? ShokoUser = null,
@@ -46,7 +47,8 @@ public record PlexWatchedChange(
     bool AlreadyWatchedInShoko = false,
     string? Reason = null,
     double? PlexUserRating = null,
-    double? ShokoUserRating = null
+    double? ShokoUserRating = null,
+    bool UsedEarlierWatchDate = false
 );
 
 /// <summary>Aggregate result of a sync run.</summary>
@@ -181,6 +183,7 @@ public static class SyncHelper
     /// <param name="reason">Status reason string.</param>
     /// <param name="plexUserRating">Plex user rating.</param>
     /// <param name="shokoUserRating">Shoko user rating.</param>
+    /// <param name="usedEarlierWatchDate">Whether an earlier Plex play timestamp was resolved from session history.</param>
     /// <returns>A populated <see cref="PlexWatchedChange"/> record.</returns>
     public static PlexWatchedChange MakeChange(
         string plexUser,
@@ -198,7 +201,8 @@ public static class SyncHelper
         bool alreadyWatchedInShoko = false,
         string? reason = null,
         double? plexUserRating = null,
-        double? shokoUserRating = null
+        double? shokoUserRating = null,
+        bool usedEarlierWatchDate = false
     ) =>
         new()
         {
@@ -218,6 +222,7 @@ public static class SyncHelper
             Reason = reason,
             PlexUserRating = plexUserRating,
             ShokoUserRating = shokoUserRating,
+            UsedEarlierWatchDate = usedEarlierWatchDate,
         };
 
     #endregion

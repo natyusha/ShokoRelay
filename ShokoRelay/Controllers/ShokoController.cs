@@ -377,7 +377,15 @@ public class ShokoController(
             ReportHelper.WriteReport(
                 reportFile,
                 result,
-                (builder, report) => ReportHelper.BuildSyncWatchedReport(builder, report, report.Direction, report.DryRun, settings.Automation.ShokoSyncWatchedIncludeRatings),
+                (builder, report) =>
+                    ReportHelper.BuildSyncWatchedReport(
+                        builder,
+                        report,
+                        report.Direction,
+                        report.DryRun,
+                        settings.Automation.ShokoSyncWatchedIncludeRatings,
+                        settings.Automation.ShokoSyncWatchedIgnoreRewatches
+                    ),
                 Logger
             );
 

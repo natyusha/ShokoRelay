@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using System.Reflection;
 using System.Text;
 using ShokoRelay.AnimeThemes;
@@ -375,18 +376,21 @@ public static partial class ReportHelper
     /// <param name="direction">Sync direction string.</param>
     /// <param name="dryRun">Dry run flag.</param>
     /// <param name="includeRatings">Whether ratings were synced.</param>
-    public static void BuildSyncWatchedReport(StringBuilder builder, PlexWatchedSyncResult result, string direction, bool dryRun, bool includeRatings)
+    /// <param name="ignoreRewatches">Whether rewatches were ignored and earliest Plex play dates resolved.</param>
+    public static void BuildSyncWatchedReport(StringBuilder builder, PlexWatchedSyncResult result, string direction, bool dryRun, bool includeRatings, bool ignoreRewatches = false)
     {
         var stats = new Dictionary<string, object>
         {
             ["Direction"] = direction,
             ["Mode"] = dryRun ? "Dry Run" : "Live",
             ["Include Ratings"] = includeRatings,
-            ["Processed"] = result.Processed,
-            ["Marked"] = result.MarkedWatched,
-            ["Progress Updated"] = result.ProgressUpdated,
-            ["Skipped"] = result.Skipped,
         };
+        if (string.Equals(direction, "Plex->Shoko", StringComparison.OrdinalIgnoreCase))
+            stats["Ignore Rewatches"] = ignoreRewatches;
+        stats["Processed"] = result.Processed;
+        stats["Marked"] = result.MarkedWatched;
+        stats["Progress Updated"] = result.ProgressUpdated;
+        stats["Skipped"] = result.Skipped;
         if (result.Errors > 0)
             stats["Errors"] = result.Errors;
 
@@ -411,7 +415,13 @@ public static partial class ReportHelper
                             {
                                 "progress_updated" => "Updated Progress",
                                 "rating_updated" => "Updated Rating",
-                                _ => change.WouldMark && string.IsNullOrEmpty(change.Reason) ? "Marked" : "Already Watched",
+                                _ => change.WouldMark && string.IsNullOrEmpty(change.Reason)
+                                    ? (
+                                        change.UsedEarlierWatchDate && change.LastViewedAt.HasValue
+                                            ? $"Marked (First Play: {change.LastViewedAt.Value.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)})"
+                                            : "Marked"
+                                    )
+                                    : "Already Watched",
                             };
                             return $"    - {change.SeriesTitle} (S{change.SeasonNumber:D2}E{change.EpisodeNumber:D2}) -> {action}";
                         })

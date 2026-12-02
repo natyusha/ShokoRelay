@@ -266,6 +266,7 @@ public class SyncToShoko(
                                 || Math.Abs(existingData.ProgressPosition.TotalMilliseconds - item.ViewOffset!.Value) >= 5000;
 
                         DateTime? watchedAt = SyncHelper.UnixSecondsToDateTime(item.LastViewedAt);
+                        bool usedEarlierWatchDate = false;
                         if (wouldMark && actualIgnoreRewatches && item.ViewCount > 1 && !string.IsNullOrWhiteSpace(item.RatingKey))
                         {
                             if (!accountIdResolved)
@@ -295,7 +296,10 @@ public class SyncToShoko(
                                 }
 
                                 if (earliestDate.HasValue && (!watchedAt.HasValue || earliestDate.Value < watchedAt.Value))
+                                {
                                     watchedAt = earliestDate;
+                                    usedEarlierWatchDate = true;
+                                }
                             }
                         }
 
@@ -397,7 +401,8 @@ public class SyncToShoko(
                                     : alreadyWatched ? "already_watched"
                                     : "no_files",
                                 plexUserRating: appliedRating ?? item.UserRating,
-                                shokoUserRating: episodeUserData?.UserRating
+                                shokoUserRating: episodeUserData?.UserRating,
+                                usedEarlierWatchDate: wouldMark && usedEarlierWatchDate
                             )
                         );
                     }

@@ -53,7 +53,15 @@ public class PlexWatchedSyncAction(SyncToShoko watchedSyncService, PlexClient pl
                     ReportHelper.WriteReport(
                         $"{ShokoRelayConstants.TaskShokoSyncWatched}.report",
                         result,
-                        (builder, report) => ReportHelper.BuildSyncWatchedReport(builder, report, report.Direction, report.DryRun, settings.Automation.ShokoSyncWatchedIncludeRatings),
+                        (builder, report) =>
+                            ReportHelper.BuildSyncWatchedReport(
+                                builder,
+                                report,
+                                report.Direction,
+                                report.DryRun,
+                                settings.Automation.ShokoSyncWatchedIncludeRatings,
+                                settings.Automation.ShokoSyncWatchedIgnoreRewatches
+                            ),
                         logger
                     );
                 },
