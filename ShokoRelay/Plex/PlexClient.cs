@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ShokoRelay.Sync;
 
 namespace ShokoRelay.Plex;
 
@@ -702,6 +703,98 @@ public class PlexClient(HttpClient httpClient, ConfigProvider configProvider, IL
         string? guidFilter = null,
         long? minLastViewed = null
     ) => GetSectionItemsAsync(target, token, cancellationToken, onlyUnwatched, hasProgress, guidFilter, minLastViewed, PlexConstants.TypeMovie);
+
+    /// <summary>Retrieves the local system accounts configured on the target Plex Media Server.</summary>
+    /// <param name="target">The target Plex library whose server will be queried.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A list of <see cref="PlexSystemAccount"/> entries, or an empty list if unavailable.</returns>
+    public async Task<List<PlexSystemAccount>> GetSystemAccountsAsync(PlexLibraryTarget target, CancellationToken cancellationToken = default)
+    {
+        if (!IsEnabled || target == null || string.IsNullOrWhiteSpace(target.ServerUrl))
+            return [];
+
+        try
+        {
+            using var request = CreateRequest(HttpMethod.Get, "/accounts", target.ServerUrl);
+            using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            return (await PlexApi.ReadContainerAsync(response, cancellationToken).ConfigureAwait(false))?.Account ?? [];
+        }
+        catch (Exception exception) when (IsNetworkOrTimeoutError(exception, cancellationToken))
+        {
+            logger.LogDebug("PlexClient: Failed to query accounts on {ServerName} -> {Message}", target.ServerName, FormatNetworkError(exception));
+            return [];
+        }
+    }
+
+    /// <summary>Queries Plex playback session history to resolve the earliest recorded watch timestamp for a specific metadata item and user.</summary>
+    /// <param name="target">The target Plex library whose server will be queried.</param>
+    /// <param name="ratingKey">The Plex metadata rating key.</param>
+    /// <param name="accountId">The Plex Media Server account ID.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The earliest recorded UTC watch timestamp, or <c>null</c> if unavailable.</returns>
+    public async Task<DateTime?> GetEarliestWatchedAtAsync(PlexLibraryTarget target, string ratingKey, int accountId, CancellationToken cancellationToken = default)
+    {
+        if (!IsEnabled || target == null || string.IsNullOrWhiteSpace(ratingKey) || accountId <= 0)
+            return null;
+
+        try
+        {
+            string path = $"/status/sessions/history/all?metadataItemID={Uri.EscapeDataString(ratingKey)}&accountID={accountId}&sort=viewedAt:asc&X-Plex-Container-Start=0&X-Plex-Container-Size=1";
+            var historyItem = (await GetMetadataItemsAsync(target, path, cancellationToken).ConfigureAwait(false)).FirstOrDefault();
+            return SyncHelper.UnixSecondsToDateTime(historyItem?.ViewedAt);
+        }
+        catch (Exception exception) when (IsNetworkOrTimeoutError(exception, cancellationToken))
+        {
+            logger.LogDebug("PlexClient: Failed to query item history for RatingKey {RatingKey} on {ServerName} -> {Message}", ratingKey, target.ServerName, FormatNetworkError(exception));
+            return null;
+        }
+    }
+
+    /// <summary>Pages Plex playback session history for an entire library section and user, returning the earliest recorded watch date per rating key.</summary>
+    /// <param name="target">The target Plex library.</param>
+    /// <param name="accountId">The Plex Media Server account ID.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A dictionary mapping Plex rating keys to their earliest recorded UTC watch timestamps.</returns>
+    public async Task<Dictionary<string, DateTime>> GetEarliestWatchedMapForSectionAsync(PlexLibraryTarget target, int accountId, CancellationToken cancellationToken = default)
+    {
+        var earliestByKey = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        if (!IsEnabled || target == null || accountId <= 0)
+            return earliestByKey;
+
+        int start = 0;
+        while (true)
+        {
+            try
+            {
+                string path = $"/status/sessions/history/all?librarySectionID={target.SectionId}&accountID={accountId}&sort=viewedAt:asc&X-Plex-Container-Start={start}&X-Plex-Container-Size=500";
+                using var request = CreateRequest(HttpMethod.Get, path, target.ServerUrl);
+                using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                    break;
+
+                var container = await PlexApi.ReadContainerAsync(response, cancellationToken).ConfigureAwait(false);
+                if (container?.Metadata == null || container.Metadata.Count == 0)
+                    break;
+
+                foreach (var historyEntry in container.Metadata)
+                    if (!string.IsNullOrWhiteSpace(historyEntry.RatingKey) && SyncHelper.UnixSecondsToDateTime(historyEntry.ViewedAt) is { } viewedDate)
+                        if (!earliestByKey.TryGetValue(historyEntry.RatingKey, out var existingDate) || viewedDate < existingDate)
+                            earliestByKey[historyEntry.RatingKey] = viewedDate;
+
+                int fetchedCount = start + container.Metadata.Count;
+                if (fetchedCount >= (container.TotalSize ?? fetchedCount) || container.Metadata.Count < 500)
+                    break;
+                start += container.Metadata.Count;
+            }
+            catch (Exception exception) when (IsNetworkOrTimeoutError(exception, cancellationToken))
+            {
+                logger.LogWarning("PlexClient: Failed to query section history for section {SectionId} on {ServerName} -> {Message}", target.SectionId, target.ServerName, FormatNetworkError(exception));
+                break;
+            }
+        }
+
+        return earliestByKey;
+    }
 
     #endregion
 

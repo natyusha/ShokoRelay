@@ -258,6 +258,7 @@ POST /plex/webhook                                             -> PluginPlexWebh
 - Success logs use the format: `user='Name', series='Title', episode='S01E01'`.
 - Rating events update Shoko episode ratings via `IUserDataService.RateEpisode` (or remove them via `IUserDataService.UnrateEpisode` when cleared) if `Automation.ShokoSyncWatchedIncludeRatings` is enabled.
 - Progress events (`media.stop` / `media.pause`) update the VideoUserData ProgressPosition via `IUserDataService.SaveVideoUserData`.
+- When `Automation.ShokoSyncWatchedIgnoreRewatches` is enabled, `media.scrobble` events for episodes already marked watched in Shoko are ignored preserving original `LastPlayedAt` watch dates.
 
 ---
 
@@ -323,8 +324,9 @@ POST /shoko/import                                             -> RunShokoImport
 GET  /shoko/import/start                                       -> StartShokoImportNow
 
 GET  /sync-watched                                             -> SyncPlexWatched            (for preview/testing)
+     [?dryRun={true|false}&sinceHours={int}&ratings={true|false}&progress={true|false}&ignoreRewatches={true|false}&import={true|false}&users={All|Admin|Extra|Advanced|None}&libraryName={name}&queue={true|false}]
 POST /sync-watched                                             -> SyncPlexWatched
-     [?dryRun={true|false}&sinceHours={int}&ratings={true|false}&progress={true|false}&import={true|false}&users={All|Admin|Extra|Advanced|None}&libraryName={name}&queue={true|false}]
+     [?dryRun={true|false}&sinceHours={int}&ratings={true|false}&progress={true|false}&ignoreRewatches={true|false}&import={true|false}&users={All|Admin|Extra|Advanced|None}&libraryName={name}&queue={true|false}]
 
 GET  /sync-watched/start                                       -> StartWatchedSyncNow
 ```
@@ -339,6 +341,9 @@ GET  /sync-watched/start                                       -> StartWatchedSy
   - `sinceHours`: (optional) limit processing to items viewed within this window.
   - `ratings`: (default to configuration) set to true/false to override the `Automation.ShokoSyncWatchedIncludeRatings` setting.
   - `progress`: (default to configuration) set to true/false to override the `Automation.ShokoSyncWatchedIncludeProgress` setting.
+  - `ignoreRewatches`: (default to configuration) set to true/false to override the `Automation.ShokoSyncWatchedIgnoreRewatches` setting.
+    - When enabled during a `Plex→Shoko` sync, unwatched Shoko episodes with multiple Plex views (`viewCount > 1`) query Plex's `/status/sessions/history/all` endpoint.
+    - This is done to use the earliest recorded `viewedAt` timestamp for `LastPlayedAt`.
   - `import`: (default false) Direction: true for Plex←Shoko (Import to Plex), false for Plex→Shoko (Sync to Shoko).
   - `users`: (default to configuration) Restrict sync to specific user groups (`0: All`, `1: Admin`, `2: Extra`, `3: Advanced`, `4: None`). Defaults to configuration.
   - `libraryName`: (optional) restrict processing to a specific Plex library name (e.g. `Anime`).

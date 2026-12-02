@@ -106,6 +106,7 @@
           dryRun: isDryRun,
           ratings: element("sync-ratings").checked,
           progress: element("sync-progress").checked,
+          ignoreRewatches: element("sync-ignore-rewatches").checked,
           users: element("sync-users").value,
           queue: "true",
         });

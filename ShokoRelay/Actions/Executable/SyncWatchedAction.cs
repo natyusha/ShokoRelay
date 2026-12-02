@@ -50,6 +50,10 @@ public class SyncWatchedAction(SyncToShoko syncToShoko, SyncToPlex syncToPlex, P
     [Display(Name = "Include Progress", Description = "Override the Include Progress setting for this run.")]
     public bool? IncludeProgress { get; set; }
 
+    /// <summary>Gets or sets an optional override for ignoring rewatches and resolving the earliest Plex watch date.</summary>
+    [Display(Name = "Ignore Rewatches", Description = "Override the Ignore Rewatches setting for this run.")]
+    public bool? IgnoreRewatches { get; set; }
+
     #endregion
 
     #region Execution
@@ -73,7 +77,9 @@ public class SyncWatchedAction(SyncToShoko syncToShoko, SyncToPlex syncToPlex, P
                 {
                     var result = ImportToPlex
                         ? await syncToPlex.SyncWatchedAsync(DryRun, SinceHours, IncludeRatings, IncludeProgress, cancellationToken: token, progress: _progress).ConfigureAwait(false)
-                        : await syncToShoko.SyncWatchedAsync(DryRun, SinceHours, IncludeRatings, IncludeProgress, cancellationToken: token, progress: _progress).ConfigureAwait(false);
+                        : await syncToShoko
+                            .SyncWatchedAsync(DryRun, SinceHours, IncludeRatings, IncludeProgress, cancellationToken: token, progress: _progress, ignoreRewatches: IgnoreRewatches)
+                            .ConfigureAwait(false);
 
                     result = result with { Direction = ImportToPlex ? "Plex<-Shoko" : "Plex->Shoko" };
                     ReportHelper.WriteReport(

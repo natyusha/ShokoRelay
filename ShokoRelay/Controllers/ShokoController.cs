@@ -321,6 +321,7 @@ public class ShokoController(
     /// <param name="sinceHours">Optional lookback window in hours to limit processed items.</param>
     /// <param name="ratings">Whether to include ratings in the sync. Defaults to configuration.</param>
     /// <param name="progress">Whether to include playback progress in the sync. Defaults to configuration.</param>
+    /// <param name="ignoreRewatches">Whether to ignore rewatches and resolve the earliest Plex watch date. Defaults to configuration.</param>
     /// <param name="import">Direction: <c>true</c> for Plex←Shoko (Import to Plex), <c>false</c> for Plex→Shoko (Sync to Shoko).</param>
     /// <param name="users">Optional override for the sync users configuration (0: All, 1: Admin, 2: Extra, 3: Advanced, 4: None). Defaults to configuration.</param>
     /// <param name="libraryName">Optional filter to restrict sync to a specific Plex library by name.</param>
@@ -334,6 +335,7 @@ public class ShokoController(
         [FromQuery] int? sinceHours = null,
         [FromQuery] bool? ratings = null,
         [FromQuery] bool? progress = null,
+        [FromQuery] bool? ignoreRewatches = null,
         [FromQuery] bool import = false,
         [FromQuery] SyncUserType? users = null,
         [FromQuery] string? libraryName = null,
@@ -347,6 +349,7 @@ public class ShokoController(
                 job.SinceHours = sinceHours;
                 job.Ratings = ratings;
                 job.SyncProgress = progress;
+                job.IgnoreRewatches = ignoreRewatches;
                 job.Import = import;
                 job.Users = users;
                 job.LibraryName = libraryName;

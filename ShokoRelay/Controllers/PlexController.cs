@@ -473,6 +473,12 @@ public class PlexController(
             return Ok(new { status = "ignored", reason = "no_view_offset" });
         }
 
+        if (isScrobble && Settings.Automation.ShokoSyncWatchedIgnoreRewatches && SyncHelper.IsWatched(userDataService.GetEpisodeUserData(shokoEpisode, user)))
+        {
+            Logger.LogInformation("Plex: Scrobble ignored (already watched) -> user='{User}', series='{Series}', {Type}='{Item}'", webhookEvent.Account?.Title, seriesName, typeLabel, itemTitle);
+            return Ok(new { status = "ignored", reason = "already_watched" });
+        }
+
         var saved = await userDataService.SetEpisodeWatchedStatus(shokoEpisode, user, true, watchedAt, videoReason: VideoUserDataSaveReason.PlaybackEnd).ConfigureAwait(false);
         if (saved != null)
             Logger.LogInformation("Plex: Scrobble applied -> user='{User}', series='{Series}', {Type}='{Item}'", webhookEvent.Account?.Title, seriesName, typeLabel, itemTitle);

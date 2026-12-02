@@ -252,6 +252,10 @@ public sealed class WatchSyncJob(SyncToShoko syncToShoko, SyncToPlex syncToPlex,
     [JobKeyMember("library", 6)]
     public string? LibraryName { get; set; }
 
+    /// <summary>Optional override for ignoring rewatches and resolving the earliest Plex watch date.</summary>
+    [JobKeyMember("ignoreRewatches", 7)]
+    public bool? IgnoreRewatches { get; set; }
+
     /// <inheritdoc/>
     [JsonIgnore]
     public override string TypeName => $"{ShokoRelayConstants.Name}: Watch Sync";
@@ -270,7 +274,7 @@ public sealed class WatchSyncJob(SyncToShoko syncToShoko, SyncToPlex syncToPlex,
             {
                 var result = Import
                     ? await syncToPlex.SyncWatchedAsync(DryRun, SinceHours, Ratings, SyncProgress, Users, LibraryName, CancellationToken, Progress).ConfigureAwait(false)
-                    : await syncToShoko.SyncWatchedAsync(DryRun, SinceHours, Ratings, SyncProgress, Users, LibraryName, CancellationToken, Progress).ConfigureAwait(false);
+                    : await syncToShoko.SyncWatchedAsync(DryRun, SinceHours, Ratings, SyncProgress, Users, LibraryName, CancellationToken, Progress, IgnoreRewatches).ConfigureAwait(false);
                 return result with { Direction = Import ? "Plex<-Shoko" : "Plex->Shoko" };
             },
             semaphore: SyncHelper.SyncLock

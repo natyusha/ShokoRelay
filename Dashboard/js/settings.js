@@ -408,6 +408,7 @@
 
     bindField("sync-ratings", "Automation.ShokoSyncWatchedIncludeRatings", "check");
     bindField("sync-progress", "Automation.ShokoSyncWatchedIncludeProgress", "check");
+    bindField("sync-ignore-rewatches", "Automation.ShokoSyncWatchedIgnoreRewatches", "check");
     bindField("sync-users", "Automation.ShokoSyncWatchedUserType", "number");
     bindField("sync-user-mappings", "Automation.AdvancedUserMappings", "text");
     window._sr.initAtConfig?.(config, saveSettings);

@@ -60,6 +60,10 @@ public class PlexMediaContainer
     [JsonPropertyName("Metadata")]
     public List<PlexMetadataItem>? Metadata { get; set; }
 
+    /// <summary>List of local system accounts on the Plex Media Server.</summary>
+    [JsonPropertyName("Account")]
+    public List<PlexSystemAccount>? Account { get; set; }
+
     /// <summary>Number of items in this specific response.</summary>
     [JsonPropertyName("size")]
     public int? Size { get; set; }
@@ -115,6 +119,14 @@ public class PlexMetadataItem
     /// <summary>Unix timestamp of the last viewing.</summary>
     [JsonPropertyName("lastViewedAt")]
     public long? LastViewedAt { get; set; }
+
+    /// <summary>Unix timestamp of a playback history session entry.</summary>
+    [JsonPropertyName("viewedAt")]
+    public long? ViewedAt { get; set; }
+
+    /// <summary>Plex Media Server account ID associated with a playback history entry.</summary>
+    [JsonPropertyName("accountID")]
+    public int? AccountId { get; set; }
 
     /// <summary>Number of child items (e.g., episode count in a season).</summary>
     [JsonPropertyName("childCount")]
@@ -290,5 +302,10 @@ public class PlexWebhookPayload
         public double? UserRating { get; set; }
     }
 }
+
+/// <summary>Represents a local system account entry returned by Plex Media Server's <c>/accounts</c> endpoint.</summary>
+/// <param name="Id">The numeric account ID on the server.</param>
+/// <param name="Name">The account username.</param>
+public sealed record PlexSystemAccount([property: JsonPropertyName("id")] int Id, [property: JsonPropertyName("name")] string? Name);
 
 #endregion

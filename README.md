@@ -181,7 +181,8 @@ com.plexapp.agents.shokorelay
 - This can be enabled in the Plex Web/Desktop App under **Settings > Webhooks**
   - Click **Add Webhook** and enter: `http(s)://{ShokoHost}:{ShokoPort}/api/plugin/ShokoRelay/plex/webhook`
   - Click **Save Changes** to complete the process
-- The webhook respects the **Include Ratings**, **Include Progress** and **Sync Users** settings in the **Sync Watched States Menu**
+- The webhook respects the **Include Ratings**, **Include Progress**, **Ignore Rewatches**, and **Sync Users** settings in the **Sync Watched States Menu**
+  - When **Ignore Rewatches** is enabled, `media.scrobble` webhooks are skipped for episodes already marked watched in Shoko so original watch dates are not overwritten
   - **Sync Users** defaults to "None" and must be configured before the webhook will function
   - For clarity "All" users means both the admin and the configured extra Plex users
 - Managed and regular Plex users must be added to **Extra Plex Users** or **Advanced User Mappings** if you wish them to be included
@@ -256,6 +257,8 @@ Applying a hyphenated suffix to the image that matches Plex's naming conventions
 
 - **Run Import** A button which will make shoko rescan all managed folders for new or unrecognized files
 - **Watch Sync Menu** A button which opens a modal (Sync Watched States Menu) allowing for watched state syncing from Plex to Shoko or Shoko to Plex
+  - When **Ignore Rewatches** is enabled, `Plex → Shoko` syncs resolve the earliest recorded Plex play timestamp from `/status/sessions/history/all`
+    - This is for unwatched Shoko episodes with multiple Plex plays, and forcing `media.scrobble` webhooks to ignore episodes already watched in Shoko
   - This includes any users configured under **Extra Plex Users** in the "Plex Authentication" section unless the **Sync Users** setting excludes them
   - There is also an **Advanced User Mappings** input available in the modal itself which accepts pipe-delimited groups mapping a Shoko username to one or more Plex users
     - The formatting is as follows: `ShokoUser,PlexUser1;PIN,PlexUser2|ShokoUser2,PlexUser3`

@@ -37,6 +37,7 @@ public class SyncToShoko(
     /// <param name="libraryName">Optional filter to restrict sync to a specific Plex library.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="progress">Optional progress reporter (0 to 100).</param>
+    /// <param name="ignoreRewatches">Optional override to resolve the earliest Plex watch date from session history for multi-watch items.</param>
     /// <returns>Execution result.</returns>
     public async Task<PlexWatchedSyncResult> SyncWatchedAsync(
         bool dryRun,
@@ -46,7 +47,8 @@ public class SyncToShoko(
         SyncUserType? userTypeOverride = null,
         string? libraryName = null,
         CancellationToken cancellationToken = default,
-        IProgress<decimal>? progress = null
+        IProgress<decimal>? progress = null,
+        bool? ignoreRewatches = null
     )
     {
         progress?.Report(0);
@@ -59,6 +61,7 @@ public class SyncToShoko(
         var (result, defaultUser, includeAdmin, adminShokoUser, extraUsers, logPrefix) = syncContext;
         bool actualVotes = includeVotes ?? auto.ShokoSyncWatchedIncludeRatings;
         bool actualProgress = includeProgress ?? auto.ShokoSyncWatchedIncludeProgress;
+        bool actualIgnoreRewatches = ignoreRewatches ?? auto.ShokoSyncWatchedIgnoreRewatches;
 
         var appliedWatchedIds = new HashSet<(int ShokoUserId, int EpisodeId)>();
         var appliedProgressIds = new HashSet<(int ShokoUserId, int EpisodeId)>();
@@ -212,6 +215,10 @@ public class SyncToShoko(
 
                 string? mappedLabel = string.IsNullOrWhiteSpace(bucket.ShokoUsername) ? null : targetShokoUser.Username;
                 var seriesToUpdateStats = new Dictionary<int, IShokoSeries>();
+                Dictionary<string, DateTime>? sectionHistoryMap = null;
+                int historyLookups = 0;
+                int? resolvedAccountId = null;
+                bool accountIdResolved = false;
                 var itemProgress = bucketStages.Throttle().ForItems(Math.Max(1, items.Count));
                 itemProgress.Report(0);
 
@@ -259,6 +266,38 @@ public class SyncToShoko(
                                 || Math.Abs(existingData.ProgressPosition.TotalMilliseconds - item.ViewOffset!.Value) >= 5000;
 
                         DateTime? watchedAt = SyncHelper.UnixSecondsToDateTime(item.LastViewedAt);
+                        if (wouldMark && actualIgnoreRewatches && item.ViewCount > 1 && !string.IsNullOrWhiteSpace(item.RatingKey))
+                        {
+                            if (!accountIdResolved)
+                            {
+                                resolvedAccountId = await SyncHelper.ResolvePlexAccountIdAsync(plexClient, target, userName, tokenCache, cancellationToken).ConfigureAwait(false);
+                                accountIdResolved = true;
+                            }
+
+                            if (resolvedAccountId is > 0)
+                            {
+                                DateTime? earliestDate = null;
+                                if (sectionHistoryMap != null)
+                                {
+                                    if (sectionHistoryMap.TryGetValue(item.RatingKey, out var cachedDate))
+                                        earliestDate = cachedDate;
+                                }
+                                else if (historyLookups >= 5)
+                                {
+                                    sectionHistoryMap = await plexClient.GetEarliestWatchedMapForSectionAsync(target, resolvedAccountId.Value, cancellationToken).ConfigureAwait(false);
+                                    if (sectionHistoryMap.TryGetValue(item.RatingKey, out var cachedDate))
+                                        earliestDate = cachedDate;
+                                }
+                                else
+                                {
+                                    historyLookups++;
+                                    earliestDate = await plexClient.GetEarliestWatchedAtAsync(target, item.RatingKey, resolvedAccountId.Value, cancellationToken).ConfigureAwait(false);
+                                }
+
+                                if (earliestDate.HasValue && (!watchedAt.HasValue || earliestDate.Value < watchedAt.Value))
+                                    watchedAt = earliestDate;
+                            }
+                        }
 
                         string? preferredOrderingId = episode.Series != null ? MapHelper.GetPreferredTmdbOrderingId(episode.Series, preferredOrderingIdCache) : null;
 

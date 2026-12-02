@@ -120,6 +120,12 @@ public static class SyncHelper
 
         /// <summary>Cached resolved tokens keyed by (ServerId, PlexUserName).</summary>
         public Dictionary<(string ServerId, string UserName), (string? Token, bool IsSharedFriend)> ResolvedTokens { get; } = [];
+
+        /// <summary>Cached local PMS system accounts keyed by server URL.</summary>
+        public Dictionary<string, List<PlexSystemAccount>> SystemAccountsByServer { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Cached resolved PMS account IDs keyed by (ServerId, PlexUserName).</summary>
+        public Dictionary<(string ServerId, string UserName), int?> ResolvedAccountIds { get; } = [];
     }
 
     /// <summary>Represents a fetched Plex user bucket paired with its target Shoko username and token metadata.</summary>
@@ -773,6 +779,72 @@ public static class SyncHelper
             }
 
         return (userBuckets, result);
+    }
+
+    /// <summary>Resolves the Plex Media Server numeric <c>accountID</c> for a configured Plex user to scope session history queries.</summary>
+    /// <param name="plexClient">Plex Client service.</param>
+    /// <param name="target">Target Plex library.</param>
+    /// <param name="userName">Plex username, title, email, or ID.</param>
+    /// <param name="tokenCache">Per-sync-run token and account cache.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The resolved PMS account ID, or <c>null</c> if unavailable.</returns>
+    public static async Task<int?> ResolvePlexAccountIdAsync(PlexClient plexClient, PlexLibraryTarget target, string userName, PlexUserTokenCache tokenCache, CancellationToken cancellationToken = default)
+    {
+        if (string.Equals(userName, "admin", StringComparison.OrdinalIgnoreCase))
+            return 1;
+
+        var cacheKey = (target.ServerId, userName);
+        if (tokenCache.ResolvedAccountIds.TryGetValue(cacheKey, out var cachedId))
+            return cachedId;
+
+        int? resolvedId = null;
+        if (
+            tokenCache.HomeUsers?.FirstOrDefault(user =>
+                string.Equals(user.Title?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(user.Username?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(user.Uuid, userName, StringComparison.OrdinalIgnoreCase)
+                || (int.TryParse(userName, out int expectedId) && user.Id == expectedId)
+            ) is
+            { Id: > 0 } homeUser
+        )
+            resolvedId = homeUser.Id;
+
+        if (!resolvedId.HasValue && !string.IsNullOrWhiteSpace(target.ServerId) && tokenCache.SharedServersByServer.TryGetValue(target.ServerId, out var sharedUsers))
+        {
+            var matchedFriend = tokenCache.Friends?.FirstOrDefault(friend =>
+                string.Equals(friend.Title?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(friend.Username?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(friend.Email?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(friend.Id?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+            );
+
+            var sharedMatch = sharedUsers.FirstOrDefault(shared =>
+                string.Equals(shared.Username?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(shared.Email?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(shared.UserId?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+                || (
+                    matchedFriend != null
+                    && (
+                        (!string.IsNullOrWhiteSpace(matchedFriend.Username) && string.Equals(shared.Username?.Trim(), matchedFriend.Username.Trim(), StringComparison.OrdinalIgnoreCase))
+                        || (!string.IsNullOrWhiteSpace(matchedFriend.Id) && string.Equals(shared.UserId?.Trim(), matchedFriend.Id.Trim(), StringComparison.OrdinalIgnoreCase))
+                    )
+                )
+            );
+
+            if (int.TryParse(sharedMatch?.UserId, out int sharedUserId) && sharedUserId > 0)
+                resolvedId = sharedUserId;
+        }
+
+        if (!resolvedId.HasValue && !string.IsNullOrWhiteSpace(target.ServerUrl))
+        {
+            if (!tokenCache.SystemAccountsByServer.TryGetValue(target.ServerUrl, out var systemAccounts))
+                tokenCache.SystemAccountsByServer[target.ServerUrl] = systemAccounts = await plexClient.GetSystemAccountsAsync(target, cancellationToken).ConfigureAwait(false);
+
+            if (systemAccounts.FirstOrDefault(account => string.Equals(account.Name?.Trim(), userName, StringComparison.OrdinalIgnoreCase)) is { Id: > 0 } matchedAccount)
+                resolvedId = matchedAccount.Id;
+        }
+
+        return tokenCache.ResolvedAccountIds[cacheKey] = resolvedId;
     }
 
     #endregion

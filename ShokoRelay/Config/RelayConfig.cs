@@ -404,6 +404,12 @@ public class AutomationConfig
     [Browsable(false)]
     public bool ShokoSyncWatchedIncludeProgress { get; set; } = false;
 
+    /// <summary>Whether to ignore rewatches on already-watched episodes and prefer the earliest Plex watch date when importing.</summary>
+    [Display(Name = "Ignore Rewatches", Description = "When enabled, watched state sync and webhooks skip episodes already watched in Shoko and use the earliest Plex watch date")]
+    [DefaultValue(false)]
+    [Browsable(false)]
+    public bool ShokoSyncWatchedIgnoreRewatches { get; set; } = false;
+
     /// <summary>Defines which users are included during watched-state synchronization.</summary>
     [Display(Name = "Sync Users", Description = "Defines which users are included during all sync/scrobble actions")]
     [DefaultValue(SyncUserType.None)]
