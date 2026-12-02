@@ -16,6 +16,34 @@
   "icon_url": "https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Assets/shoko-relay-icon.png",
   "releases": [
     {
+      "version": "1.0.2",
+      "tag": "v1.0.2",
+      "source_revision": "f2948b5315dfa69ab4f659ba7bd519dc22d1deed",
+      "released_at": "2026-12-02T22:32:12Z",
+      "channel": "Stable",
+      "release_notes": "This release adds support for per variation multi-part files and a few other feature requests from discord. Notably, this also fixes an issue where multiple providers with custom options couldn't be added.\r\n\r\n**Changes:**\r\n- Added `anidb://` external GUIDs to Plex metadata responses (AniDB anime ID for series and AniDB episode ID for episodes and movies)\r\n- Added support for custom Plex provider identifiers on `/options/` routes via `CustomName` (defaulting to `options`) so multiple Shoko Relay providers can coexist in Plex, and fixed `POST /options/.../matches` ignoring overrides\r\n- Added an **Ignore Rewatches** toggle in the Watch Sync Menu to prevent `media.scrobble` webhooks from overwriting existing Shoko watch dates and to resolve the earliest Plex play date via Plex session history during `Plex -> Shoko` syncs\r\n- Added the hidden `Advanced.HardlinkedVfsPath` setting to redirect hard-linked VFS folders per Shoko managed folder name\r\n- Allowed **AnimeThemes Path** (when using hard links) and **Collection Images Path** (in all modes) to be configured as absolute filesystem paths\r\n- Support multi-part (`-pt#`) VFS file pairing for variations, episode relations, and TMDB links, placing `[variation]` before `-pt#` and preferring regular episodes over specials/extras on coordinate collisions\r\n- Automatically sorted `preferences.json` in `RelayConfig` order (with Provider settings first), seeded default template entries for hidden mapping settings, and hid `VfsRootPath`, `MovieVfsRootPath`, and `SubtitleLanguageMappings` from the dashboard UI\r\n- Improved diagnostics across task reports, including skipped source-only/excluded managed folders in `shoko-vfs-build.report`, per-user summaries and first-play dates in `shoko-sync-watched.report`, offline folder reporting in `shoko-purge-missing.report`, and server summaries in `plex-auth-refresh.report`\r\n- Expanded the README legacy library migration guide and updated documentation across `README.md`, `Docs/CONTROLLER.md`, and dashboard help text\r\n\r\n**Full Changelog**: https://github.com/natyusha/ShokoRelay/compare/v1.0.1...v1.0.2",
+      "archives": [
+        {
+          "runtime": "linux-arm64",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.2/ShokoRelay-v1.0.2_linux-arm64.zip",
+          "checksum": "sha256:ee7ce310f068d9e09601ed6d239d807f179b423636c2d2f80c9d2a81759ee2a8"
+        },
+        {
+          "runtime": "linux-x64",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.2/ShokoRelay-v1.0.2_linux-x64.zip",
+          "checksum": "sha256:fea928b1550c743eb5b1bad60d98257929b6aa2d9bf10bf16f347e3dbae16280"
+        },
+        {
+          "runtime": "win-x64",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.2/ShokoRelay-v1.0.2_win-x64.zip",
+          "checksum": "sha256:e4bf6750b9ad641dce4ebab243ab26f909c192734fa4aa4a16be3d75303dc860"
+        }
+      ]
+    },
+    {
       "version": "1.0.1",
       "tag": "v1.0.1",
       "source_revision": "8b37fd9d0bcd70ea2dae5bff25f83e3a0ef6097e",
