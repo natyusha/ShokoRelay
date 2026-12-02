@@ -802,27 +802,45 @@ public static class SyncHelper
         if (tokenCache.ResolvedAccountIds.TryGetValue(cacheKey, out var cachedId))
             return cachedId;
 
+        var homeUser = tokenCache.HomeUsers?.FirstOrDefault(user =>
+            string.Equals(user.Title?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(user.Username?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(user.Uuid, userName, StringComparison.OrdinalIgnoreCase)
+            || (int.TryParse(userName, out int expectedId) && user.Id == expectedId)
+        );
+
+        var matchedFriend = tokenCache.Friends?.FirstOrDefault(friend =>
+            string.Equals(friend.Title?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(friend.Username?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(friend.Email?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(friend.Id?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+        );
+
         int? resolvedId = null;
-        if (
-            tokenCache.HomeUsers?.FirstOrDefault(user =>
-                string.Equals(user.Title?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(user.Username?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(user.Uuid, userName, StringComparison.OrdinalIgnoreCase)
-                || (int.TryParse(userName, out int expectedId) && user.Id == expectedId)
-            ) is
-            { Id: > 0 } homeUser
-        )
+        if (!string.IsNullOrWhiteSpace(target.ServerUrl))
+        {
+            if (!tokenCache.SystemAccountsByServer.TryGetValue(target.ServerUrl, out var systemAccounts))
+                tokenCache.SystemAccountsByServer[target.ServerUrl] = systemAccounts = await plexClient.GetSystemAccountsAsync(target, cancellationToken).ConfigureAwait(false);
+
+            var candidateNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { userName };
+            if (!string.IsNullOrWhiteSpace(homeUser?.Title))
+                candidateNames.Add(homeUser.Title.Trim());
+            if (!string.IsNullOrWhiteSpace(homeUser?.Username))
+                candidateNames.Add(homeUser.Username.Trim());
+            if (!string.IsNullOrWhiteSpace(matchedFriend?.Username))
+                candidateNames.Add(matchedFriend.Username.Trim());
+            if (!string.IsNullOrWhiteSpace(matchedFriend?.Title))
+                candidateNames.Add(matchedFriend.Title.Trim());
+
+            if (systemAccounts.FirstOrDefault(account => !string.IsNullOrWhiteSpace(account.Name) && candidateNames.Contains(account.Name.Trim())) is { Id: > 0 } matchedAccount)
+                resolvedId = matchedAccount.Id;
+        }
+
+        if (!resolvedId.HasValue && homeUser is { Id: > 0 })
             resolvedId = homeUser.Id;
 
         if (!resolvedId.HasValue && !string.IsNullOrWhiteSpace(target.ServerId) && tokenCache.SharedServersByServer.TryGetValue(target.ServerId, out var sharedUsers))
         {
-            var matchedFriend = tokenCache.Friends?.FirstOrDefault(friend =>
-                string.Equals(friend.Title?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(friend.Username?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(friend.Email?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(friend.Id?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-            );
-
             var sharedMatch = sharedUsers.FirstOrDefault(shared =>
                 string.Equals(shared.Username?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(shared.Email?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
@@ -838,15 +856,6 @@ public static class SyncHelper
 
             if (int.TryParse(sharedMatch?.UserId, out int sharedUserId) && sharedUserId > 0)
                 resolvedId = sharedUserId;
-        }
-
-        if (!resolvedId.HasValue && !string.IsNullOrWhiteSpace(target.ServerUrl))
-        {
-            if (!tokenCache.SystemAccountsByServer.TryGetValue(target.ServerUrl, out var systemAccounts))
-                tokenCache.SystemAccountsByServer[target.ServerUrl] = systemAccounts = await plexClient.GetSystemAccountsAsync(target, cancellationToken).ConfigureAwait(false);
-
-            if (systemAccounts.FirstOrDefault(account => string.Equals(account.Name?.Trim(), userName, StringComparison.OrdinalIgnoreCase)) is { Id: > 0 } matchedAccount)
-                resolvedId = matchedAccount.Id;
         }
 
         return tokenCache.ResolvedAccountIds[cacheKey] = resolvedId;

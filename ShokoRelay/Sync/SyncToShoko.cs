@@ -267,7 +267,7 @@ public class SyncToShoko(
 
                         DateTime? watchedAt = SyncHelper.UnixSecondsToDateTime(item.LastViewedAt);
                         bool usedEarlierWatchDate = false;
-                        if (wouldMark && actualIgnoreRewatches && item.ViewCount > 1 && !string.IsNullOrWhiteSpace(item.RatingKey))
+                        if (wouldMark && actualIgnoreRewatches && !string.IsNullOrWhiteSpace(item.RatingKey))
                         {
                             if (!accountIdResolved)
                             {
@@ -275,7 +275,7 @@ public class SyncToShoko(
                                 accountIdResolved = true;
                             }
 
-                            if (resolvedAccountId is > 0)
+                            if (resolvedAccountId is > 0 || !string.IsNullOrWhiteSpace(bucket.Token))
                             {
                                 DateTime? earliestDate = null;
                                 if (sectionHistoryMap != null)
@@ -285,14 +285,14 @@ public class SyncToShoko(
                                 }
                                 else if (historyLookups >= 5)
                                 {
-                                    sectionHistoryMap = await plexClient.GetEarliestWatchedMapForSectionAsync(target, resolvedAccountId.Value, cancellationToken).ConfigureAwait(false);
+                                    sectionHistoryMap = await plexClient.GetEarliestWatchedMapForSectionAsync(target, resolvedAccountId, bucket.Token, cancellationToken).ConfigureAwait(false);
                                     if (sectionHistoryMap.TryGetValue(item.RatingKey, out var cachedDate))
                                         earliestDate = cachedDate;
                                 }
                                 else
                                 {
                                     historyLookups++;
-                                    earliestDate = await plexClient.GetEarliestWatchedAtAsync(target, item.RatingKey, resolvedAccountId.Value, cancellationToken).ConfigureAwait(false);
+                                    earliestDate = await plexClient.GetEarliestWatchedAtAsync(target, item.RatingKey, resolvedAccountId, bucket.Token, cancellationToken).ConfigureAwait(false);
                                 }
 
                                 if (earliestDate.HasValue && (!watchedAt.HasValue || earliestDate.Value < watchedAt.Value))
@@ -322,7 +322,7 @@ public class SyncToShoko(
                             appliedWatchedIds.Add((targetShokoUser.LocalID, episode.LocalID));
                             result = SyncHelper.IncMarkedWatched(result, result.PerUser, userName);
                             logger.LogInformation(
-                                "WatchedSyncService: {Prefix}Plex -> Shoko: {User} marked {Type} -> {Title} [{SeriesId}] - S{Season:D2}E{Episode:D2} (RatingKey: {RatingKey})",
+                                "WatchedSyncService: {Prefix}Plex -> Shoko: {User} marked {Type} -> {Title} [{SeriesId}] - S{Season:D2}E{Episode:D2}{FirstPlay} (RatingKey: {RatingKey})",
                                 logPrefix,
                                 userName,
                                 typeLabel,
@@ -330,6 +330,7 @@ public class SyncToShoko(
                                 episode.ShokoSeriesID,
                                 coords.Season,
                                 coords.Episode,
+                                usedEarlierWatchDate && watchedAt.HasValue ? $" (First Play: {watchedAt.Value.ToLocalTime():yyyy-MM-dd})" : "",
                                 item.RatingKey
                             );
                         }

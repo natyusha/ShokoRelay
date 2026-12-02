@@ -258,7 +258,7 @@ Applying a hyphenated suffix to the image that matches Plex's naming conventions
 - **Run Import** A button which will make shoko rescan all managed folders for new or unrecognized files
 - **Watch Sync Menu** A button which opens a modal (Sync Watched States Menu) allowing for watched state syncing from Plex to Shoko or Shoko to Plex
   - When **Ignore Rewatches** is enabled, `Plex → Shoko` syncs resolve the earliest recorded Plex play timestamp from `/status/sessions/history/all`
-    - This is for unwatched Shoko episodes with multiple Plex plays, and forcing `media.scrobble` webhooks to ignore episodes already watched in Shoko
+    - This applies to unwatched Shoko episodes and also causes `media.scrobble` webhooks to ignore episodes already watched in Shoko
   - This includes any users configured under **Extra Plex Users** in the "Plex Authentication" section unless the **Sync Users** setting excludes them
   - There is also an **Advanced User Mappings** input available in the modal itself which accepts pipe-delimited groups mapping a Shoko username to one or more Plex users
     - The formatting is as follows: `ShokoUser,PlexUser1;PIN,PlexUser2|ShokoUser2,PlexUser3`

@@ -11,7 +11,7 @@ public static class PlexApi
     #region JSON Configuration
 
     /// <summary>Shared JsonSerializerOptions used for deserializing Plex responses.</summary>
-    public static readonly JsonSerializerOptions JsonOptions = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+    public static readonly JsonSerializerOptions JsonOptions = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, NumberHandling = JsonNumberHandling.AllowReadingFromString };
 
     #endregion
 

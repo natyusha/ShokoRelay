@@ -342,7 +342,7 @@ GET  /sync-watched/start                                       -> StartWatchedSy
   - `ratings`: (default to configuration) set to true/false to override the `Automation.ShokoSyncWatchedIncludeRatings` setting.
   - `progress`: (default to configuration) set to true/false to override the `Automation.ShokoSyncWatchedIncludeProgress` setting.
   - `ignoreRewatches`: (default to configuration) set to true/false to override the `Automation.ShokoSyncWatchedIgnoreRewatches` setting.
-    - When enabled during a `Plex→Shoko` sync, unwatched Shoko episodes with multiple Plex views (`viewCount > 1`) query Plex's `/status/sessions/history/all` endpoint.
+    - When enabled during a `Plex→Shoko` sync, unwatched Shoko episodes query Plex's `/status/sessions/history/all` endpoint.
     - This is done to use the earliest recorded `viewedAt` timestamp for `LastPlayedAt`.
   - `import`: (default false) Direction: true for Plex←Shoko (Import to Plex), false for Plex→Shoko (Sync to Shoko).
   - `users`: (default to configuration) Restrict sync to specific user groups (`0: All`, `1: Admin`, `2: Extra`, `3: Advanced`, `4: None`). Defaults to configuration.

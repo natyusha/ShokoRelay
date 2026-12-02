@@ -729,19 +729,28 @@ public class PlexClient(HttpClient httpClient, ConfigProvider configProvider, IL
     /// <summary>Queries Plex playback session history to resolve the earliest recorded watch timestamp for a specific metadata item and user.</summary>
     /// <param name="target">The target Plex library whose server will be queried.</param>
     /// <param name="ratingKey">The Plex metadata rating key.</param>
-    /// <param name="accountId">The Plex Media Server account ID.</param>
+    /// <param name="accountId">Optional Plex Media Server account ID; omit when scoping via <paramref name="userToken"/>.</param>
+    /// <param name="userToken">Optional user-scoped Plex token used as fallback when <paramref name="accountId"/> is unavailable.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The earliest recorded UTC watch timestamp, or <c>null</c> if unavailable.</returns>
-    public async Task<DateTime?> GetEarliestWatchedAtAsync(PlexLibraryTarget target, string ratingKey, int accountId, CancellationToken cancellationToken = default)
+    public async Task<DateTime?> GetEarliestWatchedAtAsync(PlexLibraryTarget target, string ratingKey, int? accountId, string? userToken = null, CancellationToken cancellationToken = default)
     {
-        if (!IsEnabled || target == null || string.IsNullOrWhiteSpace(ratingKey) || accountId <= 0)
+        if (!IsEnabled || target == null || string.IsNullOrWhiteSpace(ratingKey) || (!(accountId is > 0) && string.IsNullOrWhiteSpace(userToken)))
             return null;
 
         try
         {
-            string path = $"/status/sessions/history/all?metadataItemID={Uri.EscapeDataString(ratingKey)}&accountID={accountId}&sort=viewedAt:asc&X-Plex-Container-Start=0&X-Plex-Container-Size=1";
-            var historyItem = (await GetMetadataItemsAsync(target, path, cancellationToken).ConfigureAwait(false)).FirstOrDefault();
-            return SyncHelper.UnixSecondsToDateTime(historyItem?.ViewedAt);
+            string accountQuery = accountId is > 0 ? $"&accountID={accountId.Value}" : "";
+            string path = $"/status/sessions/history/all?metadataItemID={Uri.EscapeDataString(ratingKey)}{accountQuery}&sort=viewedAt:asc&X-Plex-Container-Start=0&X-Plex-Container-Size=100";
+            using var request = CreateRequest(HttpMethod.Get, path, target.ServerUrl, accountId is > 0 ? null : userToken);
+            using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            var historyItems = (await PlexApi.ReadContainerAsync(response, cancellationToken).ConfigureAwait(false))?.Metadata ?? [];
+
+            DateTime? earliest = null;
+            foreach (var historyEntry in historyItems)
+                if (SyncHelper.UnixSecondsToDateTime(historyEntry.ViewedAt) is { } viewedDate && (!earliest.HasValue || viewedDate < earliest.Value))
+                    earliest = viewedDate;
+            return earliest;
         }
         catch (Exception exception) when (IsNetworkOrTimeoutError(exception, cancellationToken))
         {
@@ -752,22 +761,25 @@ public class PlexClient(HttpClient httpClient, ConfigProvider configProvider, IL
 
     /// <summary>Pages Plex playback session history for an entire library section and user, returning the earliest recorded watch date per rating key.</summary>
     /// <param name="target">The target Plex library.</param>
-    /// <param name="accountId">The Plex Media Server account ID.</param>
+    /// <param name="accountId">Optional Plex Media Server account ID; omit when scoping via <paramref name="userToken"/>.</param>
+    /// <param name="userToken">Optional user-scoped Plex token used as fallback when <paramref name="accountId"/> is unavailable.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A dictionary mapping Plex rating keys to their earliest recorded UTC watch timestamps.</returns>
-    public async Task<Dictionary<string, DateTime>> GetEarliestWatchedMapForSectionAsync(PlexLibraryTarget target, int accountId, CancellationToken cancellationToken = default)
+    public async Task<Dictionary<string, DateTime>> GetEarliestWatchedMapForSectionAsync(PlexLibraryTarget target, int? accountId, string? userToken = null, CancellationToken cancellationToken = default)
     {
         var earliestByKey = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
-        if (!IsEnabled || target == null || accountId <= 0)
+        if (!IsEnabled || target == null || (!(accountId is > 0) && string.IsNullOrWhiteSpace(userToken)))
             return earliestByKey;
 
+        string accountQuery = accountId is > 0 ? $"&accountID={accountId.Value}" : "";
+        string? effectiveToken = accountId is > 0 ? null : userToken;
         int start = 0;
         while (true)
         {
             try
             {
-                string path = $"/status/sessions/history/all?librarySectionID={target.SectionId}&accountID={accountId}&sort=viewedAt:asc&X-Plex-Container-Start={start}&X-Plex-Container-Size=500";
-                using var request = CreateRequest(HttpMethod.Get, path, target.ServerUrl);
+                string path = $"/status/sessions/history/all?librarySectionID={target.SectionId}{accountQuery}&sort=viewedAt:asc&X-Plex-Container-Start={start}&X-Plex-Container-Size=500";
+                using var request = CreateRequest(HttpMethod.Get, path, target.ServerUrl, effectiveToken);
                 using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
                     break;
