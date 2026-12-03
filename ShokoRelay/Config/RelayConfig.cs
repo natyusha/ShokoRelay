@@ -317,7 +317,7 @@ public class RelayConfig
     [LanguageSetting]
     public string EpisodeTitleLanguage { get; set; } = "SHOKO";
 
-    /// <summary>Priority list of languages for series, season, and episode descriptions.</summary>
+    /// <summary>Priority list of languages for collection, series, season, and episode descriptions.</summary>
     [Display(Name = "Description Language", Description = "Priority, comma separated")]
     [DefaultValue("SHOKO")]
     [LanguageSetting]

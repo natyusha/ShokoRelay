@@ -381,37 +381,84 @@ public static partial class TextHelper
             if (language.Equals("shoko", StringComparison.OrdinalIgnoreCase))
                 return item.PreferredOverview?.Value ?? "";
 
-            overviews ??= item.Overviews;
-
-            if (TextManager != null && language.TryGetTitleLanguage(out var targetLanguage))
-            {
-                if (
-                    overviews.FirstOrDefault(overview => overview.IsEnabled && overview.Preference == TextPreference.Language && overview.Language == targetLanguage && !string.IsNullOrEmpty(overview.Value)) is
-                    { } languagePreference
-                )
-                    return languagePreference.Value;
-
-                baseSelection ??= TextManager.GetOverviewSelection();
-
-                var steps = baseSelection.Steps.Select(step => step.Source).Distinct().Select(source => new OverviewSelectionStep { Source = source, Language = targetLanguage }).ToList();
-
-                if (steps.Count == 0)
-                    steps.Add(new OverviewSelectionStep { Source = null, Language = targetLanguage });
-
-                var selection = new OverviewSelection { Steps = steps, UsePreferences = false };
-
-                if (TextManager.ChooseOverview(overviews, selection) is { Value.Length: > 0 } chosen)
-                    return chosen.Value;
-            }
-            else
-            {
-                var match = overviews.FirstOrDefault(overview => overview.LanguageCode.Equals(language, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(overview.Value));
-                if (match != null)
-                    return match.Value;
-            }
+            if (TryMatchDescriptionByLanguage(item, language, ref overviews, ref baseSelection) is { Length: > 0 } matchedOverview)
+                return matchedOverview;
         }
 
         return item.PreferredOverview?.Value ?? "";
+    }
+
+    /// <summary>Attempts to resolve an item's description for a single language token without falling back to the default preferred overview.</summary>
+    /// <param name="item">Object that exposes an Overviews collection.</param>
+    /// <param name="language">The single language code to evaluate.</param>
+    /// <param name="overviews">Cached overview collection for the item.</param>
+    /// <param name="baseSelection">Cached base overview selection from Shoko's text manager.</param>
+    /// <returns>The matched overview value, or <c>null</c> if no match was found.</returns>
+    private static string? TryMatchDescriptionByLanguage(IWithOverviews item, string language, ref IReadOnlyList<IText>? overviews, ref OverviewSelection? baseSelection)
+    {
+        overviews ??= item.Overviews;
+
+        if (TextManager != null && language.TryGetTitleLanguage(out var targetLanguage))
+        {
+            if (
+                overviews.FirstOrDefault(overview => overview.IsEnabled && overview.Preference == TextPreference.Language && overview.Language == targetLanguage && !string.IsNullOrEmpty(overview.Value)) is
+                { } languagePreference
+            )
+                return languagePreference.Value;
+
+            baseSelection ??= TextManager.GetOverviewSelection();
+
+            var steps = baseSelection.Steps.Select(step => step.Source).Distinct().Select(source => new OverviewSelectionStep { Source = source, Language = targetLanguage }).ToList();
+
+            if (steps.Count == 0)
+                steps.Add(new OverviewSelectionStep { Source = null, Language = targetLanguage });
+
+            var selection = new OverviewSelection { Steps = steps, UsePreferences = false };
+
+            if (TextManager.ChooseOverview(overviews, selection) is { Value.Length: > 0 } chosen)
+                return chosen.Value;
+        }
+        else
+        {
+            var match = overviews.FirstOrDefault(overview => overview.LanguageCode.Equals(language, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(overview.Value));
+            if (match != null)
+                return match.Value;
+        }
+
+        return null;
+    }
+
+    /// <summary>Resolves and sanitizes a Shoko group description per <see cref="RelayConfig.DescriptionLanguage"/>, using the group overview for <c>SHOKO</c> and its primary series otherwise.</summary>
+    /// <param name="group">The Shoko group.</param>
+    /// <param name="primarySeries">Optional pre-resolved primary series of the group.</param>
+    /// <returns>The sanitized collection summary string.</returns>
+    public static string ResolveCollectionDescription(IShokoGroup group, ISeries? primarySeries = null)
+    {
+        string? groupOverview = !string.IsNullOrWhiteSpace(group.PreferredOverview?.Value) ? group.PreferredOverview.Value : null;
+        string languageSetting = Settings.DescriptionLanguage;
+        if (string.IsNullOrWhiteSpace(languageSetting))
+            return SummarySanitizer(groupOverview, Settings.SummaryMode);
+
+        ISeries? resolvedPrimary = null;
+        IReadOnlyList<IText>? overviews = null;
+        OverviewSelection? baseSelection = null;
+
+        foreach (var language in languageSetting.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (language.Equals("shoko", StringComparison.OrdinalIgnoreCase))
+            {
+                if (groupOverview != null)
+                    return SummarySanitizer(groupOverview, Settings.SummaryMode);
+                continue;
+            }
+
+            resolvedPrimary ??= primarySeries ?? (group.AllSeries.Count > 0 ? group.MainSeries : null) ?? group.Series?.FirstOrDefault();
+            if (resolvedPrimary != null && TryMatchDescriptionByLanguage(resolvedPrimary, language, ref overviews, ref baseSelection) is { Length: > 0 } matchedOverview)
+                return SummarySanitizer(matchedOverview, Settings.SummaryMode);
+        }
+
+        string? fallbackOverview = groupOverview ?? (resolvedPrimary ?? (group.AllSeries.Count > 0 ? group.MainSeries : null) ?? group.Series?.FirstOrDefault())?.PreferredOverview?.Value;
+        return SummarySanitizer(fallbackOverview, Settings.SummaryMode);
     }
 
     /// <summary>Resolves and sanitizes an item's description using Shoko's configured language priority and the active summary mode.</summary>

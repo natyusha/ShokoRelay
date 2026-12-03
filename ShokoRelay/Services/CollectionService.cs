@@ -250,8 +250,8 @@ public class CollectionService(
                                 if (posted.Add((collectionId, "metadata")))
                                 {
                                     var group = metadataService.GetShokoGroupByID(series!.TopLevelGroupID);
-                                    var primarySeries = group?.MainSeries ?? group?.Series?.FirstOrDefault() ?? series!;
-                                    var summary = TextHelper.GetSanitizedDescription(primarySeries);
+                                    var primarySeries = (group is { AllSeries.Count: > 0 } ? group.MainSeries : null) ?? group?.Series?.FirstOrDefault() ?? series!;
+                                    var summary = group != null ? TextHelper.ResolveCollectionDescription(group, primarySeries) : TextHelper.GetSanitizedDescription(primarySeries);
                                     await plexCollections.UpdateCollectionMetadataAsync(collectionId, collectionName, summary, target, cancellationToken).ConfigureAwait(false);
                                 }
 

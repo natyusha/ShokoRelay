@@ -219,7 +219,7 @@ The button in the top right of the Automation Controls panel will run all three 
   - This enhanced metadata must be injected manually via Plex's HTTP API instead
 - Click the **Generate Collections** button in the "Quick Actions" section of the dashboard to start this process
 - If **Provider Settings > Advanced > Plex Data Path** is configured this action will also clean up old collection images
-- The primary series description will be used as the collection's summary
+- The Shoko group description (when set and resolved via `SHOKO`) or the primary series description will be used as the collection's summary
 - Any collections matching keywords defined under **Provider Settings > Advanced > Collection Exclusions** will be ignored and protected from removal or item unassignment
 - _Requires Plex authentication_
 
