@@ -473,14 +473,16 @@ public class DashboardController(
         // Replace {{ConstantName}} placeholders with values from ShokoRelayConstants and request-scoped template tokens
         var html = TextHelper
             .TemplatePlaceholderRegex()
-            .Replace(VfsShared.ReadAllTextShared(requested), match => match.Groups["name"].Value switch
+            .Replace(VfsShared.ReadAllTextShared(requested), match =>
+                match.Groups["name"].Value switch
                 {
                     "ShokoBase" => shokoBase,
                     "AssetVersion" => s_assetVersion,
                     "OverridesPlaceholder" => s_encodedOverridesPlaceholder,
                     var constantName when s_templateConstants.TryGetValue(constantName, out var constantValue) => constantValue,
                     _ => match.Value,
-                });
+                }
+            );
 
         if (html.IndexOf("<base", StringComparison.OrdinalIgnoreCase) < 0)
             html = html.Replace("<head>", $"<head>\n    <base href=\"{WebUtility.HtmlEncode($"{Request.PathBase}{ShokoRelayConstants.BasePath}/dashboard/")}\">", StringComparison.OrdinalIgnoreCase);

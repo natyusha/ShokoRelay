@@ -192,10 +192,12 @@ public static partial class TagHelper
 
         // Primary Pass: Capitalize words and apply Upper/Lower lists
         string result = WordRegex()
-            .Replace(text.ToLowerInvariant(), match => s_forceLower.Contains(match.Value) ? match.Value.ToLowerInvariant()
+            .Replace(text.ToLowerInvariant(), match =>
+                s_forceLower.Contains(match.Value) ? match.Value.ToLowerInvariant()
                 : s_forceUpper.Contains(match.Value) ? match.Value.ToUpperInvariant()
                 // Capitalise all words accounting for apostrophes first
-                : char.ToUpperInvariant(match.Value[0]) + match.Value[1..]);
+                : char.ToUpperInvariant(match.Value[0]) + match.Value[1..]
+            );
 
         // Force capitalise the first character no matter what
         result = char.ToUpperInvariant(result[0]) + result[1..];
@@ -394,8 +396,8 @@ public static partial class TagHelper
     /// <returns>An enumerable of cleaned, merged, and deduplicated tag entries.</returns>
     private static IEnumerable<(string CleanName, string NormalizedKey, int Priority)> ExtractNormalizedTags(IEnumerable<(string Name, int Priority)> tags, TagCacheState state) =>
         tags
-        // Strip moderator notes / AniDB comments first
-        .Select(tag => (CleanName: TagCleanupRegex().Replace(tag.Name, "").Trim(), tag.Priority))
+            // Strip moderator notes / AniDB comments first
+            .Select(tag => (CleanName: TagCleanupRegex().Replace(tag.Name, "").Trim(), tag.Priority))
             .Where(tag => !string.IsNullOrWhiteSpace(tag.CleanName))
             // Resolve merge rules using normalized keys
             .Select(tag =>
