@@ -139,11 +139,11 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             ["type"]                  = "collection",
             ["subtype"]               = "show",
             ["title"]                 = title,
-            ["thumb"]                 = primarySeries.GetPreferredImageUrl(ImageEntityType.Primary, Settings.TmdbImageLanguage),
-            ["art"]                   = primarySeries.GetPreferredImageUrl(ImageEntityType.Backdrop, Settings.TmdbImageLanguage),
+            ["thumb"]                 = ImageHelper.GetCollectionImageUrl(group, primarySeries, ImageEntityType.Primary, Settings.TmdbImageLanguage),
+            ["art"]                   = ImageHelper.GetCollectionImageUrl(group, primarySeries, ImageEntityType.Backdrop, Settings.TmdbImageLanguage),
             ["titleSort"]             = title,
             ["summary"]               = TextHelper.ResolveCollectionDescription(group, primarySeries),
-            ["Image"]                 = ImageHelper.GenerateImageArray(primarySeries, title, Settings.AddEveryImage, Settings.TmdbImageLanguage), // This is not part of Plex's OpenAPI spec and is a placeholder
+            ["Image"]                 = ImageHelper.GenerateCollectionImageArray(group, primarySeries, title, Settings.AddEveryImage, Settings.TmdbImageLanguage), // This is not part of Plex's OpenAPI spec and is a placeholder
         };
     }
 

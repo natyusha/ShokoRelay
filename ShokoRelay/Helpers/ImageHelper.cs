@@ -84,6 +84,24 @@ public static class ImageHelper
         return images;
     }
 
+    /// <summary>Gets the entity's own preferred available image for the specified type without inheriting from linked entities.</summary>
+    /// <param name="entity">The Shoko metadata entity.</param>
+    /// <param name="type">The image type to retrieve.</param>
+    /// <returns>The entity's own preferred image, or <c>null</c> if none is explicitly set.</returns>
+    public static IImage? GetPreferredOwnImage(this IWithImages? entity, ImageEntityType type) =>
+        entity
+            ?.GetImages(
+                new ImageFilteringOptions
+                {
+                    ImageType = type,
+                    IsPreferred = true,
+                    IsEnabled = true,
+                    IsAvailable = true,
+                    LinkedEntityImages = false,
+                }
+            )
+            .FirstOrDefault();
+
     /// <summary>Gets the URL of the preferred image for the entity based on the language setting.</summary>
     /// <param name="entity">The Shoko metadata entity.</param>
     /// <param name="type">The image type to retrieve.</param>
@@ -92,6 +110,16 @@ public static class ImageHelper
     /// <returns>The URL of the preferred image, or null if none exists.</returns>
     public static string? GetPreferredImageUrl(this IWithImages entity, ImageEntityType type, string languageSetting, bool forceRemote = false) =>
         FilterImagesByLanguage(entity.GetAvailableImages(type), languageSetting, false).FirstOrDefault() is { } image ? GetImageUrl(image, forceRemote) : null;
+
+    /// <summary>Resolves the preferred image URL for a collection, checking the Shoko group's own preferred image before falling back to its primary series.</summary>
+    /// <param name="group">The Shoko group metadata.</param>
+    /// <param name="primarySeries">The fallback primary series metadata.</param>
+    /// <param name="type">The image type to retrieve.</param>
+    /// <param name="languageSetting">The prioritized language setting string for series fallback.</param>
+    /// <param name="forceRemote">If true, forces the returned URL to point to the remote CDN.</param>
+    /// <returns>The resolved image URL, or <c>null</c> if none exists.</returns>
+    public static string? GetCollectionImageUrl(IShokoGroup? group, ISeries primarySeries, ImageEntityType type, string languageSetting, bool forceRemote = false) =>
+        group.GetPreferredOwnImage(type) is { } groupImage ? GetImageUrl(groupImage, forceRemote) : primarySeries.GetPreferredImageUrl(type, languageSetting, forceRemote);
 
     /// <summary>Filters and orders images based on a prioritized list of language codes.</summary>
     /// <param name="images">The collection of images to filter.</param>
@@ -169,6 +197,54 @@ public static class ImageHelper
                     Type = kind,
                     Url = GetImageUrl(image, forceRemote: addEveryImage),
                 });
+
+        return [.. Project(ImageEntityType.Backdrop, "background"), .. Project(ImageEntityType.Logo, "clearLogo"), .. Project(ImageEntityType.Primary, "coverPoster")];
+    }
+
+    /// <summary>Build an array of ImageInfo records for a collection, prioritizing any preferred image set on the Shoko group before falling back to its primary series.</summary>
+    /// <param name="group">The Shoko group metadata.</param>
+    /// <param name="primarySeries">The fallback primary series metadata.</param>
+    /// <param name="title">Alt text for entries.</param>
+    /// <param name="addEveryImage">Whether to include all images or only preferred ones.</param>
+    /// <param name="imageLanguage">The prioritized language setting string.</param>
+    /// <returns>An array of ImageInfo objects.</returns>
+    public static ImageInfo[] GenerateCollectionImageArray(IShokoGroup? group, ISeries primarySeries, string title, bool addEveryImage, string imageLanguage)
+    {
+        IEnumerable<ImageInfo> Project(ImageEntityType type, string kind)
+        {
+            var groupImage = group.GetPreferredOwnImage(type);
+            if (groupImage != null && !addEveryImage)
+                return
+                [
+                    new ImageInfo
+                    {
+                        Alt = title,
+                        Type = kind,
+                        Url = GetImageUrl(groupImage, forceRemote: false),
+                    },
+                ];
+
+            var seriesImages = FilterImagesByLanguage(primarySeries.GetAvailableImages(type), imageLanguage, addEveryImage)
+                .Where(image => groupImage == null || image.ID != groupImage.ID)
+                .Select(image => new ImageInfo
+                {
+                    Alt = title,
+                    Type = kind,
+                    Url = GetImageUrl(image, forceRemote: addEveryImage),
+                });
+
+            return groupImage != null
+                ? new[]
+                {
+                    new ImageInfo
+                    {
+                        Alt = title,
+                        Type = kind,
+                        Url = GetImageUrl(groupImage, forceRemote: addEveryImage),
+                    },
+                }.Concat(seriesImages)
+                : seriesImages;
+        }
 
         return [.. Project(ImageEntityType.Backdrop, "background"), .. Project(ImageEntityType.Logo, "clearLogo"), .. Project(ImageEntityType.Primary, "coverPoster")];
     }

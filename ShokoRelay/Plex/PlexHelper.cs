@@ -248,6 +248,7 @@ public static partial class PlexHelper
     /// <param name="metadataService">Metadata service used for root and override resolution.</param>
     /// <param name="allowPrimarySeriesFallback">Whether to use primary series poster as fallback.</param>
     /// <param name="fileSystem">Optional Shoko file system service for long-path-safe directory lookups.</param>
+    /// <param name="allowGroupPreferred">Whether to use a preferred image explicitly configured on the Shoko group before falling back to the primary series.</param>
     /// <returns>Local filesystem path string or null.</returns>
     public static string? GetCollectionImage(
         IShokoSeries series,
@@ -257,7 +258,8 @@ public static partial class PlexHelper
         string[] suffixes,
         IMetadataService metadataService,
         bool allowPrimarySeriesFallback = true,
-        IFileSystem? fileSystem = null
+        IFileSystem? fileSystem = null,
+        bool allowGroupPreferred = true
     )
     {
         if (series == null || metadataService == null)
@@ -266,18 +268,26 @@ public static partial class PlexHelper
         if (!string.IsNullOrWhiteSpace(posterPath))
             return posterPath;
 
+        ImageEntityType? imageType =
+            suffix is "-logo" or "-clearlogo" ? ImageEntityType.Logo
+            : suffix is "-art" or "-backdrop" or "-background" or "-fanart" ? ImageEntityType.Backdrop
+            : suffix is "" or "-folder" or "-poster" or "-show" ? ImageEntityType.Primary
+            : null;
+
+        if (!imageType.HasValue || (!allowGroupPreferred && !allowPrimarySeriesFallback))
+            return null;
+
+        var group = metadataService.GetShokoGroupByID(series.TopLevelGroupID);
+        if (allowGroupPreferred && group.GetPreferredOwnImage(imageType.Value) is { LocalPath: { Length: > 0 } groupImagePath })
+            return groupImagePath;
+
         if (allowPrimarySeriesFallback)
         {
-            var group = metadataService.GetShokoGroupByID(series.TopLevelGroupID);
-            var primarySeries = group?.MainSeries ?? group?.Series?.FirstOrDefault() ?? series;
-            var imageType =
-                suffix is "-logo" or "-clearlogo" ? ImageEntityType.Logo
-                : suffix is "-art" or "-backdrop" or "-background" or "-fanart" ? ImageEntityType.Backdrop
-                : ImageEntityType.Primary;
+            var primarySeries = (group is { AllSeries.Count: > 0 } ? group.MainSeries : null) ?? group?.Series?.FirstOrDefault() ?? series;
 
-            var image = ImageHelper.FilterImagesByLanguage(primarySeries.GetAvailableImages(imageType), Settings.TmdbImageLanguage, false).FirstOrDefault()
+            var image = ImageHelper.FilterImagesByLanguage(primarySeries.GetAvailableImages(imageType.Value), Settings.TmdbImageLanguage, false).FirstOrDefault()
                 ?? ImageHelper
-                    .FilterImagesByLanguage(primarySeries.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault()?.GetAvailableImages(imageType) ?? [], Settings.TmdbImageLanguage, false)
+                    .FilterImagesByLanguage(primarySeries.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault()?.GetAvailableImages(imageType.Value) ?? [], Settings.TmdbImageLanguage, false)
                     .FirstOrDefault();
 
             if (image != null && !string.IsNullOrWhiteSpace(image.LocalPath))

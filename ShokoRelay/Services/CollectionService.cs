@@ -261,7 +261,17 @@ public class CollectionService(
                                         continue;
 
                                     var fallback = defaultFallback && Settings.CollectionImages;
-                                    var imagePath = PlexHelper.GetCollectionImage(series!, collectionName, collectionId, suffix, suffixes, metadataService, fallback, fileSystem);
+                                    var imagePath = PlexHelper.GetCollectionImage(
+                                        series!,
+                                        collectionName,
+                                        collectionId,
+                                        suffix,
+                                        suffixes,
+                                        metadataService,
+                                        fallback,
+                                        fileSystem,
+                                        allowGroupPreferred: defaultFallback
+                                    );
                                     bool plexHasPoster =
                                         prefix != "posters"
                                         || (
