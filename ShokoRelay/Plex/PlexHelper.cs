@@ -229,7 +229,10 @@ public static partial class PlexHelper
             ? null
             : FindCollectionImagePath(
                 series,
-                series.TopLevelGroup?.PreferredTitle?.Value ?? series.TopLevelGroup?.DefaultTitle?.Value ?? string.Empty,
+                (series.TopLevelGroup != null ? TextHelper.ResolveCollectionTitle(series.TopLevelGroup) : null)
+                    ?? series.TopLevelGroup?.PreferredTitle?.Value
+                    ?? series.TopLevelGroup?.DefaultTitle?.Value
+                    ?? string.Empty,
                 groupId,
                 [suffix],
                 metadataService,

@@ -323,6 +323,19 @@ public class RelayConfig
     [LanguageSetting]
     public string DescriptionLanguage { get; set; } = "SHOKO";
 
+    /// <summary>Priority list of languages for collection titles.</summary>
+    /// <remarks>Since Shoko groups only have a single title this uses the primary series title when configured.</remarks>
+    [Display(Name = "Collection Title Language", Description = "Priority, comma separated *uses the primary series title")]
+    [DefaultValue("SHOKO")]
+    [LanguageSetting]
+    public string CollectionTitleLanguage { get; set; } = "SHOKO";
+
+    /// <summary>Priority list of languages for TMDB seasons.</summary>
+    [Display(Name = "TMDB Season Language", Description = "Priority, comma separated")]
+    [DefaultValue("SHOKO")]
+    [LanguageSetting]
+    public string TmdbSeasonLanguage { get; set; } = "SHOKO";
+
     /// <summary>Priority list of languages for TMDB images.</summary>
     [Display(Name = "TMDB Image Language", Description = "Priority, comma separated")]
     [DefaultValue("SHOKO")]

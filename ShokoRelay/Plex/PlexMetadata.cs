@@ -128,7 +128,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
     /// <returns>A dictionary of Plex metadata properties.</returns>
     public Dictionary<string, object?> MapCollection(IShokoGroup group, ISeries primarySeries)
     {
-        string title = !string.IsNullOrWhiteSpace(group.PreferredTitle?.Value) ? group.PreferredTitle.Value : $"Group {group.LocalID}";
+        string title = TextHelper.ResolveCollectionTitle(group, primarySeries) ?? $"Group {group.LocalID}";
         string agentScheme = configProvider.GetEffectiveAgentScheme();
         // csharpier-ignore
         return new()
@@ -151,12 +151,12 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
     /// <remarks>Count how many distinct Primary IDs exist in this group. This ensures that VFS Overrides are respected if they merge the entirety of a Shoko Group into a single series in Plex.</remarks>
     /// <param name="series">The Shoko series metadata.</param>
     /// <param name="context">Optional pre-resolved series context to reuse cached file mappings and titles.</param>
-    /// <returns>The group's preferred title, or null if no collection applies.</returns>
+    /// <returns>The group's resolved title, or null if no collection applies.</returns>
     public string? GetCollectionName(ISeries series, SeriesContext? context = null) =>
         series is IShokoSeries { TopLevelGroupID: > 0 } shokoSeries
         && metadataService.GetShokoGroupByID(shokoSeries.TopLevelGroupID) is { } group
         && group.Series.Select(groupSeries => OverrideHelper.GetPrimary(groupSeries.LocalID, metadataService)).Distinct().Count() > 1
-        && group.PreferredTitle?.Value is { } title
+        && TextHelper.ResolveCollectionTitle(group) is { Length: > 0 } title
             ? title
         // Standalone Multi-Part Movie fallback: If no group collection exists, but it's a multi-part movie across separate entries, group the parts into a collection named after the series display title
         : series is IShokoSeries movieSeries
@@ -350,8 +350,9 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
 
         if (tmdbSeason != null)
         {
-            seasonTitle = tmdbSeason.PreferredTitle?.Value ?? seasonTitle;
-            seasonSummary = TextHelper.SummarySanitizer(tmdbSeason.PreferredOverview?.Value, Settings.SummaryMode);
+            if (TextHelper.GetTitleByLanguage(tmdbSeason, Settings.TmdbSeasonLanguage) is { Length: > 0 } resolvedSeasonTitle)
+                seasonTitle = resolvedSeasonTitle;
+            seasonSummary = TextHelper.SummarySanitizer(TextHelper.GetDescriptionByLanguage(tmdbSeason, Settings.TmdbSeasonLanguage), Settings.SummaryMode);
         }
 
         List<string>? posters =
@@ -442,7 +443,8 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
                 : TextHelper.GetDescriptionByLanguage(actualSeries, Settings.DescriptionLanguage);
 
         ISeason? tmdbSeason = mapped.Season >= 0 && string.IsNullOrEmpty(context.PreferredOrderingId) ? FindTmdbSeason(series, mapped.Season) : null;
-        string parentTitle = tmdbSeason?.PreferredTitle?.Value ?? GetSeasonFolder(mapped.Season);
+        string parentTitle =
+            tmdbSeason != null && TextHelper.GetTitleByLanguage(tmdbSeason, Settings.TmdbSeasonLanguage) is { Length: > 0 } resolvedParentTitle ? resolvedParentTitle : GetSeasonFolder(mapped.Season);
         string? parentThumb = Settings.TmdbSeasonPosters ? tmdbSeason?.GetPreferredImageUrl(ImageEntityType.Primary, Settings.TmdbImageLanguage) : null;
 
         string? thumb = Settings.TmdbThumbnails

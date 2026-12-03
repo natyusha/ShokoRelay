@@ -348,7 +348,7 @@ public class AnimeThemesController(
                         {
                             var (displayTitle, _, _) = TextHelper.ResolveFullSeriesTitles(series);
                             var group = MetadataService.GetShokoGroupByID(series.TopLevelGroupID);
-                            info = (!string.IsNullOrWhiteSpace(group?.PreferredTitle?.Value) ? group.PreferredTitle.Value : displayTitle, displayTitle, series.AnidbAnimeID);
+                            info = (group != null && TextHelper.ResolveCollectionTitle(group) is { Length: > 0 } groupTitle ? groupTitle : displayTitle, displayTitle, series.AnidbAnimeID);
                         }
                         else
                             info = ($"Series {seriesId.Value}", $"Series {seriesId.Value}", 0);

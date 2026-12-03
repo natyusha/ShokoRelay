@@ -247,75 +247,121 @@ public static partial class TextHelper
             if (language.Equals("shoko", StringComparison.OrdinalIgnoreCase))
                 return item.PreferredTitle?.Value ?? "";
 
-            titles ??= [.. item.Titles.Where(title => title.Type != TitleType.Short)];
-
-            if (TextManager != null && language.TryGetTitleLanguage(out var targetLanguage))
-            {
-                if (
-                    targetLanguage != TitleLanguage.Main
-                    && titles.FirstOrDefault(title => title.IsEnabled && title.Preference == TextPreference.Language && title.Language == targetLanguage && !string.IsNullOrEmpty(title.Value))
-                        is { } languagePreference
-                )
-                    return languagePreference.Value;
-
-                baseSelection ??= TextManager.GetTitleSelection(
-                    item switch
-                    {
-                        IEpisode => MetadataEntityType.Episode,
-                        ISeason => MetadataEntityType.Season,
-                        _ => MetadataEntityType.Series,
-                    }
-                );
-
-                var steps = baseSelection
-                    .Steps.GroupBy(step => step.Source)
-                    .Select(group => new TitleSelectionStep
-                    {
-                        Source = group.Key,
-                        Language = targetLanguage,
-                        AllowSynonyms = group.Any(step => step.AllowSynonyms),
-                    })
-                    .ToList();
-
-                if (steps.Count == 0)
-                    steps.Add(
-                        new TitleSelectionStep
-                        {
-                            Source = null,
-                            Language = targetLanguage,
-                            AllowSynonyms = true,
-                        }
-                    );
-
-                var selection = new TitleSelection
-                {
-                    Steps = steps,
-                    RankGenericTitlesLast = baseSelection.RankGenericTitlesLast,
-                    UsePreferences = false,
-                };
-
-                if (TextManager.ChooseTitle(titles, selection) is { Value.Length: > 0 } chosen)
-                    return chosen.Value;
-            }
-            else
-            {
-                var match = titles
-                    .OrderBy(title =>
-                        title.Type switch
-                        {
-                            TitleType.Main => 1,
-                            TitleType.Official => 2,
-                            TitleType.Synonym => 3,
-                            _ => 4,
-                        }
-                    )
-                    .FirstOrDefault(title => title.LanguageCode.Equals(language, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(title.Value));
-                if (match != null)
-                    return match.Value;
-            }
+            if (TryMatchTitleByLanguage(item, language, ref titles, ref baseSelection) is { Length: > 0 } matchedTitle)
+                return matchedTitle;
         }
 
         return item.PreferredTitle?.Value ?? "";
+    }
+
+    /// <summary>Attempts to resolve an item's title for a single language token without falling back to the default preferred title.</summary>
+    /// <param name="item">Object that exposes a Titles collection.</param>
+    /// <param name="language">The single language code to evaluate.</param>
+    /// <param name="titles">Cached filtered title collection for the item.</param>
+    /// <param name="baseSelection">Cached base title selection for the item's entity type.</param>
+    /// <returns>The matched title value, or <c>null</c> if no match was found.</returns>
+    private static string? TryMatchTitleByLanguage(IWithTitles item, string language, ref List<ITitle>? titles, ref TitleSelection? baseSelection)
+    {
+        titles ??= [.. item.Titles.Where(title => title.Type != TitleType.Short)];
+
+        if (TextManager != null && language.TryGetTitleLanguage(out var targetLanguage))
+        {
+            if (
+                targetLanguage != TitleLanguage.Main
+                && titles.FirstOrDefault(title => title.IsEnabled && title.Preference == TextPreference.Language && title.Language == targetLanguage && !string.IsNullOrEmpty(title.Value))
+                    is { } languagePreference
+            )
+                return languagePreference.Value;
+
+            baseSelection ??= TextManager.GetTitleSelection(
+                item switch
+                {
+                    IEpisode => MetadataEntityType.Episode,
+                    ISeason => MetadataEntityType.Season,
+                    _ => MetadataEntityType.Series,
+                }
+            );
+
+            var steps = baseSelection
+                .Steps.GroupBy(step => step.Source)
+                .Select(group => new TitleSelectionStep
+                {
+                    Source = group.Key,
+                    Language = targetLanguage,
+                    AllowSynonyms = group.Any(step => step.AllowSynonyms),
+                })
+                .ToList();
+
+            if (steps.Count == 0)
+                steps.Add(
+                    new TitleSelectionStep
+                    {
+                        Source = null,
+                        Language = targetLanguage,
+                        AllowSynonyms = true,
+                    }
+                );
+
+            var selection = new TitleSelection
+            {
+                Steps = steps,
+                RankGenericTitlesLast = baseSelection.RankGenericTitlesLast,
+                UsePreferences = false,
+            };
+
+            if (TextManager.ChooseTitle(titles, selection) is { Value.Length: > 0 } chosen)
+                return chosen.Value;
+        }
+        else
+        {
+            var match = titles
+                .OrderBy(title =>
+                    title.Type switch
+                    {
+                        TitleType.Main => 1,
+                        TitleType.Official => 2,
+                        TitleType.Synonym => 3,
+                        _ => 4,
+                    }
+                )
+                .FirstOrDefault(title => title.LanguageCode.Equals(language, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(title.Value));
+            if (match != null)
+                return match.Value;
+        }
+
+        return null;
+    }
+
+    /// <summary>Resolves the display title for a Shoko group collection according to <see cref="RelayConfig.CollectionTitleLanguage"/>, using the group's primary series when non-SHOKO languages are configured.</summary>
+    /// <param name="group">The Shoko group.</param>
+    /// <param name="primarySeries">Optional pre-resolved primary series of the group.</param>
+    /// <returns>The resolved collection title, or <c>null</c> if unavailable.</returns>
+    public static string? ResolveCollectionTitle(IShokoGroup group, ISeries? primarySeries = null)
+    {
+        string? groupTitle = !string.IsNullOrWhiteSpace(group.PreferredTitle?.Value) ? group.PreferredTitle.Value : null;
+        string languageSetting = Settings.CollectionTitleLanguage;
+        if (string.IsNullOrWhiteSpace(languageSetting))
+            return groupTitle;
+
+        ISeries? resolvedPrimary = null;
+        List<ITitle>? titles = null;
+        TitleSelection? baseSelection = null;
+
+        foreach (var language in languageSetting.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (language.Equals("shoko", StringComparison.OrdinalIgnoreCase))
+            {
+                if (groupTitle != null)
+                    return groupTitle;
+                continue;
+            }
+
+            resolvedPrimary ??= primarySeries ?? (group.AllSeries.Count > 0 ? group.MainSeries : null) ?? group.Series?.FirstOrDefault();
+            if (resolvedPrimary != null && TryMatchTitleByLanguage(resolvedPrimary, language, ref titles, ref baseSelection) is { Length: > 0 } matchedTitle)
+                return matchedTitle;
+        }
+
+        return groupTitle ?? (resolvedPrimary ?? (group.AllSeries.Count > 0 ? group.MainSeries : null) ?? group.Series?.FirstOrDefault())?.PreferredTitle?.Value;
     }
 
     /// <summary>Return an item's description according to a comma-separated list of preferred language codes, respecting Shoko's source priorities.</summary>
