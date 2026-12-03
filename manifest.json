@@ -16,6 +16,34 @@
   "icon_url": "https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Assets/shoko-relay-icon.png",
   "releases": [
     {
+      "version": "1.0.3",
+      "tag": "v1.0.3",
+      "source_revision": "09e771c85730a05cf9ba6d8aa1be5a55bc8dc425",
+      "released_at": "2026-12-03T21:57:08Z",
+      "channel": "Stable",
+      "release_notes": "Fixed as issue where preferred Shoko group images (configured via Shoko's web UI) were not being used for collections and added some more niche feature requests from discord.\r\n\r\n**Note:** This version tag was mistakenly released early and was subsequently rebuilt.\r\n\r\n**Changes:**\r\n- Add CollectionTitleLanguage provider setting resolving Shoko group titles via the primary series when non-SHOKO languages are configured\r\n- Expanded DescriptionLanguage to prefer the Shoko group overview on SHOKO while using the primary series for other languages\r\n- Add TmdbSeasonTitleLanguage provider setting for customizing the TMDB season title language\r\n- Use preferred Shoko group images before the primary series fallback for collections\r\n\r\n**Full Changelog**: https://github.com/natyusha/ShokoRelay/compare/v1.0.2...v1.0.3",
+      "archives": [
+        {
+          "runtime": "linux-arm64",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.3/ShokoRelay-v1.0.3_linux-arm64.zip",
+          "checksum": "sha256:000ae13d24aa169872f5d3d33f68469b8961607b510aef9afeecef18f8b8e29e"
+        },
+        {
+          "runtime": "linux-x64",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.3/ShokoRelay-v1.0.3_linux-x64.zip",
+          "checksum": "sha256:b72849e0a08636e9218250c4256e3677295a928e171ee63b4fe21fc97ff3c33d"
+        },
+        {
+          "runtime": "win-x64",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.3/ShokoRelay-v1.0.3_win-x64.zip",
+          "checksum": "sha256:e23e29143670d9aa4777c81276a4c8900c21ed43d14d68f5a457213e601f8b15"
+        }
+      ]
+    },
+    {
       "version": "1.0.2",
       "tag": "v1.0.2",
       "source_revision": "f2948b5315dfa69ab4f659ba7bd519dc22d1deed",
