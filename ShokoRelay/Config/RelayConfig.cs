@@ -317,7 +317,7 @@ public class RelayConfig
     [LanguageSetting]
     public string EpisodeTitleLanguage { get; set; } = "SHOKO";
 
-    /// <summary>Priority list of languages for series and episode descriptions.</summary>
+    /// <summary>Priority list of languages for series, season, and episode descriptions.</summary>
     [Display(Name = "Description Language", Description = "Priority, comma separated")]
     [DefaultValue("SHOKO")]
     [LanguageSetting]
@@ -330,11 +330,11 @@ public class RelayConfig
     [LanguageSetting]
     public string CollectionTitleLanguage { get; set; } = "SHOKO";
 
-    /// <summary>Priority list of languages for TMDB seasons.</summary>
-    [Display(Name = "TMDB Season Language", Description = "Priority, comma separated")]
+    /// <summary>Priority list of languages for TMDB season titles.</summary>
+    [Display(Name = "TMDB Season Title Language", Description = "Priority, comma separated")]
     [DefaultValue("SHOKO")]
     [LanguageSetting]
-    public string TmdbSeasonLanguage { get; set; } = "SHOKO";
+    public string TmdbSeasonTitleLanguage { get; set; } = "SHOKO";
 
     /// <summary>Priority list of languages for TMDB images.</summary>
     [Display(Name = "TMDB Image Language", Description = "Priority, comma separated")]

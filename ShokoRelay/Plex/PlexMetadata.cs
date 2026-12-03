@@ -350,9 +350,9 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
 
         if (tmdbSeason != null)
         {
-            if (TextHelper.GetTitleByLanguage(tmdbSeason, Settings.TmdbSeasonLanguage) is { Length: > 0 } resolvedSeasonTitle)
+            if (TextHelper.GetTitleByLanguage(tmdbSeason, Settings.TmdbSeasonTitleLanguage) is { Length: > 0 } resolvedSeasonTitle)
                 seasonTitle = resolvedSeasonTitle;
-            seasonSummary = TextHelper.SummarySanitizer(TextHelper.GetDescriptionByLanguage(tmdbSeason, Settings.TmdbSeasonLanguage), Settings.SummaryMode);
+            seasonSummary = TextHelper.GetSanitizedDescription(tmdbSeason);
         }
 
         List<string>? posters =
@@ -444,7 +444,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
 
         ISeason? tmdbSeason = mapped.Season >= 0 && string.IsNullOrEmpty(context.PreferredOrderingId) ? FindTmdbSeason(series, mapped.Season) : null;
         string parentTitle =
-            tmdbSeason != null && TextHelper.GetTitleByLanguage(tmdbSeason, Settings.TmdbSeasonLanguage) is { Length: > 0 } resolvedParentTitle ? resolvedParentTitle : GetSeasonFolder(mapped.Season);
+            tmdbSeason != null && TextHelper.GetTitleByLanguage(tmdbSeason, Settings.TmdbSeasonTitleLanguage) is { Length: > 0 } resolvedParentTitle ? resolvedParentTitle : GetSeasonFolder(mapped.Season);
         string? parentThumb = Settings.TmdbSeasonPosters ? tmdbSeason?.GetPreferredImageUrl(ImageEntityType.Primary, Settings.TmdbImageLanguage) : null;
 
         string? thumb = Settings.TmdbThumbnails
