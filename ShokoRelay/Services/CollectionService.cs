@@ -126,6 +126,7 @@ public class CollectionService(
             for (int targetIndex = 0; targetIndex < targets.Count; targetIndex++)
             {
                 var target = targets[targetIndex];
+                using var overrideScope = configProvider.BeginAgentOverrideScope(target.Agent);
                 bool isMovieTarget = target.LibraryType == PlexLibraryType.Movie;
 
                 List<PlexMetadataItem> items;
@@ -250,7 +251,7 @@ public class CollectionService(
                                 if (posted.Add((collectionId, "metadata")))
                                 {
                                     var group = metadataService.GetShokoGroupByID(series!.TopLevelGroupID);
-                                    var primarySeries = (group is { AllSeries.Count: > 0 } ? group.MainSeries : null) ?? group?.Series?.FirstOrDefault() ?? series!;
+                                    var primarySeries = TextHelper.ResolvePrimarySeries(group) ?? series!;
                                     var summary = group != null ? TextHelper.ResolveCollectionDescription(group, primarySeries) : TextHelper.GetSanitizedDescription(primarySeries);
                                     await plexCollections.UpdateCollectionMetadataAsync(collectionId, collectionName, summary, target, cancellationToken).ConfigureAwait(false);
                                 }

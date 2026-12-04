@@ -38,8 +38,9 @@ public sealed record ApplyRatingsResult(
 /// <summary>Service for applying critic ratings from Shoko metadata to Plex libraries.</summary>
 /// <param name="plexClient">Plex client.</param>
 /// <param name="metadataService">Shoko metadata service.</param>
+/// <param name="configProvider">Configuration provider.</param>
 /// <param name="logger">Logger instance.</param>
-public class CriticRatingService(PlexClient plexClient, IMetadataService metadataService, ILogger<CriticRatingService> logger)
+public class CriticRatingService(PlexClient plexClient, IMetadataService metadataService, ConfigProvider configProvider, ILogger<CriticRatingService> logger)
 {
     #region Setup
 
@@ -81,9 +82,9 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
             var targetStages = progress.InStages([.. Enumerable.Repeat(1m, Math.Max(1, targets.Count))]);
             targetStages.Report(0);
 
-            for (int targetIndex = 0; targetIndex < targets.Count; targetIndex++)
+            foreach (var target in targets)
             {
-                var target = targets[targetIndex];
+                using var overrideScope = configProvider.BeginAgentOverrideScope(target.Agent);
                 try
                 {
                     if (allowedSet != null)

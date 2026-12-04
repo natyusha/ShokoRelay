@@ -384,9 +384,7 @@ public class MetadataController(
     [HttpGet("collections/{groupId}")]
     public IActionResult GetCollection(int groupId) =>
         SafeRequest(() =>
-            MetadataService.GetShokoGroupByID(groupId) is { } group && (group.MainSeries ?? group.Series?.FirstOrDefault()) is { } primarySeries
-                ? WrapInContainer(mapper.MapCollection(group, primarySeries))
-                : NotFound()
+            MetadataService.GetShokoGroupByID(groupId) is { } group && TextHelper.ResolvePrimarySeries(group) is { } primarySeries ? WrapInContainer(mapper.MapCollection(group, primarySeries)) : NotFound()
         );
 
     /// <summary>Serves the local image for a user-defined, automatically generated, or smart collection by matching its ID or name.</summary>
@@ -408,8 +406,7 @@ public class MetadataController(
             else if (int.TryParse(groupId, out int shokoGroupId))
             {
                 var group = MetadataService.GetShokoGroupByID(shokoGroupId);
-                var primarySeries = group?.MainSeries ?? group?.Series?.FirstOrDefault();
-                if (primarySeries != null)
+                if (TextHelper.ResolvePrimarySeries(group) is { } primarySeries)
                     posterPath = PlexHelper.FindCollectionImagePathByGroup(primarySeries, shokoGroupId, actualSuffix, MetadataService, fileSystem);
 
                 if (string.IsNullOrEmpty(posterPath) || !fileSystem.FileExists(posterPath))

@@ -162,8 +162,9 @@ GET  /metadata/{ratingKey}/extras                              -> GetMetadataExt
   - To add multiple `/options/` providers in Plex, set `CustomName=<name>` inside the overrides (e.g. `.../options/CustomName=english;SeriesTitleLanguage=EN;TmdbImageLanguage=EN`).
     - Non-alphanumeric characters are normalized to `-`.
   - Any setting under `#region Provider Config` in [RelayConfig.cs](https://github.com/natyusha/ShokoRelay/blob/master/ShokoRelay/Config/RelayConfig.cs) can be overridden per-request. Semicolons are used as delimiters.
-  - Settings primarily utilized by background automations or Quick Actions (e.g., `CollectionImages`, `CriticRatingMode`) fall outside the scope of Plex's active metadata requests.
-  - These settings will fallback to the globally configured dashboard values.
+  - Per-agent `/options/{overrides}` strings are cached by agent identifier in `agent_overrides.cache`.
+    - This allows per-library Collection Generation and Critic Rating tasks to honour each library's overrides automatically once Plex has queried the `/options/` provider.
+  - Settings primarily utilized by global tasks (e.g., `Sync`, `VFS`) fall outside the scope of Plex's per-library overrides and fallback to the globally configured dashboard values.
 - TMDB episode-numbering is honoured when enabled (uses `IShokoEpisode.GetLinkedEpisodes(MetadataSource.TMDB)`).
 - Hidden episodes are excluded from all metadata results.
 - Supported `RatingKey` formats:

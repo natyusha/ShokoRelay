@@ -283,7 +283,7 @@ public static partial class PlexHelper
 
         if (allowPrimarySeriesFallback)
         {
-            var primarySeries = (group is { AllSeries.Count: > 0 } ? group.MainSeries : null) ?? group?.Series?.FirstOrDefault() ?? series;
+            var primarySeries = TextHelper.ResolvePrimarySeries(group) ?? series;
 
             var image = ImageHelper.FilterImagesByLanguage(primarySeries.GetAvailableImages(imageType.Value), Settings.TmdbImageLanguage, false).FirstOrDefault()
                 ?? ImageHelper

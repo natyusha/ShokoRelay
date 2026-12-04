@@ -130,7 +130,7 @@ Enable the following options in Shoko to ensure that Plex has at least one sourc
   - You can override Provider Settings on a per-library basis by adding an additional Metadata Provider with `/options/` appended
     - The format is described in [CONTROLLER.md/Metadata Provider](./Docs/CONTROLLER.md#metadata-provider)
     - _When adding multiple `/options/` providers in Plex, include `CustomName=<name>` in the options so each provider gets a unique identifier (defaults to `options`)_
-    - _Overrides only apply to live metadata requests. Background automations (e.g. Collection Generation or Critic Ratings) will always use the global dashboard configuration_
+    - _Overrides apply to live metadata requests as well as per-library Collection Generation and Critic Rating tasks (once Plex has queried the `/options/` provider at least once)_
 - Additionally it is highly recommended to set the following Advanced settings:
   - [x] Use season titles
   - [x] Use local assets

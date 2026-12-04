@@ -190,13 +190,7 @@ public static class ImageHelper
     public static ImageInfo[] GenerateImageArray(IWithImages images, string title, bool addEveryImage, string imageLanguage)
     {
         IEnumerable<ImageInfo> Project(ImageEntityType type, string kind) =>
-            FilterImagesByLanguage(images.GetAvailableImages(type), imageLanguage, addEveryImage)
-                .Select(image => new ImageInfo
-                {
-                    Alt = title,
-                    Type = kind,
-                    Url = GetImageUrl(image, forceRemote: addEveryImage),
-                });
+            FilterImagesByLanguage(images.GetAvailableImages(type), imageLanguage, addEveryImage).Select(image => CreateImageInfo(image, title, kind, forceRemote: addEveryImage));
 
         return [.. Project(ImageEntityType.Backdrop, "background"), .. Project(ImageEntityType.Logo, "clearLogo"), .. Project(ImageEntityType.Primary, "coverPoster")];
     }
@@ -214,40 +208,31 @@ public static class ImageHelper
         {
             var groupImage = group.GetPreferredOwnImage(type);
             if (groupImage != null && !addEveryImage)
-                return
-                [
-                    new ImageInfo
-                    {
-                        Alt = title,
-                        Type = kind,
-                        Url = GetImageUrl(groupImage, forceRemote: false),
-                    },
-                ];
+                return [CreateImageInfo(groupImage, title, kind, forceRemote: false)];
 
             var seriesImages = FilterImagesByLanguage(primarySeries.GetAvailableImages(type), imageLanguage, addEveryImage)
                 .Where(image => groupImage == null || image.ID != groupImage.ID)
-                .Select(image => new ImageInfo
-                {
-                    Alt = title,
-                    Type = kind,
-                    Url = GetImageUrl(image, forceRemote: addEveryImage),
-                });
+                .Select(image => CreateImageInfo(image, title, kind, forceRemote: addEveryImage));
 
-            return groupImage != null
-                ? new[]
-                {
-                    new ImageInfo
-                    {
-                        Alt = title,
-                        Type = kind,
-                        Url = GetImageUrl(groupImage, forceRemote: addEveryImage),
-                    },
-                }.Concat(seriesImages)
-                : seriesImages;
+            return groupImage != null ? seriesImages.Prepend(CreateImageInfo(groupImage, title, kind, forceRemote: addEveryImage)) : seriesImages;
         }
 
         return [.. Project(ImageEntityType.Backdrop, "background"), .. Project(ImageEntityType.Logo, "clearLogo"), .. Project(ImageEntityType.Primary, "coverPoster")];
     }
+
+    /// <summary>Creates an <see cref="ImageInfo"/> entry for the specified image.</summary>
+    /// <param name="image">The Shoko image entity.</param>
+    /// <param name="title">Alt text for the image.</param>
+    /// <param name="kind">The Plex image type key.</param>
+    /// <param name="forceRemote">If true, forces the URL to point to the remote CDN.</param>
+    /// <returns>A populated <see cref="ImageInfo"/> instance.</returns>
+    private static ImageInfo CreateImageInfo(IImage image, string title, string kind, bool forceRemote) =>
+        new()
+        {
+            Alt = title,
+            Type = kind,
+            Url = GetImageUrl(image, forceRemote),
+        };
 
     /// <summary>Build an array of ImageInfo records for a standalone movie, utilizing unique TMDB posters for multi-part movies.</summary>
     /// <param name="seriesImages">The series providing fallback images.</param>

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Shoko.QueueProcessor.Abstractions;
 
 namespace ShokoRelay.Helpers;

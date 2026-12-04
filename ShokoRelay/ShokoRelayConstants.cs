@@ -52,6 +52,9 @@ public static partial class ShokoRelayConstants
     /// <summary>Filename for user preferences.</summary>
     public const string FilePreferences = "preferences.json";
 
+    /// <summary>Filename for cached per-agent /options/ overrides.</summary>
+    public const string FileAgentOverridesCache = "agent_overrides.cache";
+
     /// <summary>Filename for the AnimeThemes cross-reference mapping CSV.</summary>
     public const string FileAtMapping = "anidb_animethemes_xrefs.csv";
 

@@ -332,36 +332,27 @@ public static partial class TextHelper
         return null;
     }
 
+    /// <summary>Resolves the primary series for a Shoko group without throwing if the group contains no series.</summary>
+    /// <param name="group">The Shoko group.</param>
+    /// <returns>The resolved primary <see cref="IShokoSeries"/>, or <c>null</c> if unavailable.</returns>
+    public static IShokoSeries? ResolvePrimarySeries(IShokoGroup? group) => (group is { AllSeries.Count: > 0 } ? group.MainSeries : null) ?? group?.Series?.FirstOrDefault();
+
     /// <summary>Resolves the display title for a Shoko group collection according to <see cref="RelayConfig.CollectionTitleLanguage"/>, using the group's primary series when non-SHOKO languages are configured.</summary>
     /// <param name="group">The Shoko group.</param>
     /// <param name="primarySeries">Optional pre-resolved primary series of the group.</param>
     /// <returns>The resolved collection title, or <c>null</c> if unavailable.</returns>
     public static string? ResolveCollectionTitle(IShokoGroup group, ISeries? primarySeries = null)
     {
-        string? groupTitle = !string.IsNullOrWhiteSpace(group.PreferredTitle?.Value) ? group.PreferredTitle.Value : null;
-        string languageSetting = Settings.CollectionTitleLanguage;
-        if (string.IsNullOrWhiteSpace(languageSetting))
-            return groupTitle;
-
-        ISeries? resolvedPrimary = null;
         List<ITitle>? titles = null;
         TitleSelection? baseSelection = null;
-
-        foreach (var language in languageSetting.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (language.Equals("shoko", StringComparison.OrdinalIgnoreCase))
-            {
-                if (groupTitle != null)
-                    return groupTitle;
-                continue;
-            }
-
-            resolvedPrimary ??= primarySeries ?? (group.AllSeries.Count > 0 ? group.MainSeries : null) ?? group.Series?.FirstOrDefault();
-            if (resolvedPrimary != null && TryMatchTitleByLanguage(resolvedPrimary, language, ref titles, ref baseSelection) is { Length: > 0 } matchedTitle)
-                return matchedTitle;
-        }
-
-        return groupTitle ?? (resolvedPrimary ?? (group.AllSeries.Count > 0 ? group.MainSeries : null) ?? group.Series?.FirstOrDefault())?.PreferredTitle?.Value;
+        return ResolveCollectionText(
+            group,
+            primarySeries,
+            !string.IsNullOrWhiteSpace(group.PreferredTitle?.Value) ? group.PreferredTitle.Value : null,
+            Settings.CollectionTitleLanguage,
+            (series, language) => TryMatchTitleByLanguage(series, language, ref titles, ref baseSelection),
+            series => series.PreferredTitle?.Value
+        );
     }
 
     /// <summary>Return an item's description according to a comma-separated list of preferred language codes, respecting Shoko's source priorities.</summary>
@@ -434,31 +425,57 @@ public static partial class TextHelper
     /// <returns>The sanitized collection summary string.</returns>
     public static string ResolveCollectionDescription(IShokoGroup group, ISeries? primarySeries = null)
     {
-        string? groupOverview = !string.IsNullOrWhiteSpace(group.PreferredOverview?.Value) ? group.PreferredOverview.Value : null;
-        string languageSetting = Settings.DescriptionLanguage;
-        if (string.IsNullOrWhiteSpace(languageSetting))
-            return SummarySanitizer(groupOverview, Settings.SummaryMode);
-
-        ISeries? resolvedPrimary = null;
         IReadOnlyList<IText>? overviews = null;
         OverviewSelection? baseSelection = null;
+        return SummarySanitizer(
+            ResolveCollectionText(
+                group,
+                primarySeries,
+                !string.IsNullOrWhiteSpace(group.PreferredOverview?.Value) ? group.PreferredOverview.Value : null,
+                Settings.DescriptionLanguage,
+                (series, language) => TryMatchDescriptionByLanguage(series, language, ref overviews, ref baseSelection),
+                series => series.PreferredOverview?.Value
+            ),
+            Settings.SummaryMode
+        );
+    }
 
+    /// <summary>Resolves a group-level text value by evaluating configured language priorities against the group's own text on <c>SHOKO</c> and its primary series for other languages.</summary>
+    /// <param name="group">The Shoko group.</param>
+    /// <param name="primarySeries">Optional pre-resolved primary series of the group.</param>
+    /// <param name="groupText">The non-whitespace text configured on the group itself, if any.</param>
+    /// <param name="languageSetting">Comma-separated preferred language codes.</param>
+    /// <param name="tryMatch">Delegate matching a single language token against the primary series.</param>
+    /// <param name="getFallback">Delegate retrieving the default preferred text from the primary series.</param>
+    /// <returns>The resolved text, or <c>null</c> if unavailable.</returns>
+    private static string? ResolveCollectionText(
+        IShokoGroup group,
+        ISeries? primarySeries,
+        string? groupText,
+        string languageSetting,
+        Func<ISeries, string, string?> tryMatch,
+        Func<ISeries, string?> getFallback
+    )
+    {
+        if (string.IsNullOrWhiteSpace(languageSetting))
+            return groupText;
+
+        ISeries? resolvedPrimary = null;
         foreach (var language in languageSetting.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
             if (language.Equals("shoko", StringComparison.OrdinalIgnoreCase))
             {
-                if (groupOverview != null)
-                    return SummarySanitizer(groupOverview, Settings.SummaryMode);
+                if (groupText != null)
+                    return groupText;
                 continue;
             }
 
-            resolvedPrimary ??= primarySeries ?? (group.AllSeries.Count > 0 ? group.MainSeries : null) ?? group.Series?.FirstOrDefault();
-            if (resolvedPrimary != null && TryMatchDescriptionByLanguage(resolvedPrimary, language, ref overviews, ref baseSelection) is { Length: > 0 } matchedOverview)
-                return SummarySanitizer(matchedOverview, Settings.SummaryMode);
+            resolvedPrimary ??= primarySeries ?? ResolvePrimarySeries(group);
+            if (resolvedPrimary != null && tryMatch(resolvedPrimary, language) is { Length: > 0 } matched)
+                return matched;
         }
 
-        string? fallbackOverview = groupOverview ?? (resolvedPrimary ?? (group.AllSeries.Count > 0 ? group.MainSeries : null) ?? group.Series?.FirstOrDefault())?.PreferredOverview?.Value;
-        return SummarySanitizer(fallbackOverview, Settings.SummaryMode);
+        return groupText ?? ((resolvedPrimary ?? primarySeries ?? ResolvePrimarySeries(group)) is { } fallbackSeries ? getFallback(fallbackSeries) : null);
     }
 
     /// <summary>Resolves and sanitizes an item's description using Shoko's configured language priority and the active summary mode.</summary>

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using Shoko.Abstractions.FileSystem;
 using Shoko.Abstractions.Video.Services;
 

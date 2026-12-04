@@ -61,8 +61,23 @@ public partial class ConfigProvider : IDisposable
     /// <summary>File path for the Plex token secrets file.</summary>
     private readonly string _tokenPath;
 
+    /// <summary>File path for cached per-agent <c>/options/</c> override strings.</summary>
+    private readonly string _agentOverridesPath;
+
     /// <summary>Synchronization lock for thread-safe access to cached configuration state.</summary>
     private readonly Lock _settingsLock = new();
+
+    /// <summary>Synchronization lock for persisting per-agent override strings to disk.</summary>
+    private readonly Lock _agentOverridesLock = new();
+
+    /// <summary>Scoped override settings active for background per-library tasks.</summary>
+    private static readonly AsyncLocal<RelayConfig?> s_scopedSettings = new();
+
+    /// <summary>Cached raw <c>/options/{overrides}</c> strings keyed by sanitized Plex agent scheme.</summary>
+    private readonly ConcurrentDictionary<string, string> _agentOverrides = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Cached cloned <see cref="RelayConfig"/> instances keyed by sanitized Plex agent scheme.</summary>
+    private readonly ConcurrentDictionary<string, (RelayConfig BaseConfig, string RawOverrides, RelayConfig EffectiveConfig)> _parsedAgentConfigs = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Cached in-memory instance of the relay configuration.</summary>
     private RelayConfig? _settings;
@@ -139,6 +154,8 @@ public partial class ConfigProvider : IDisposable
 
         _filePath = Path.Combine(ConfigDirectory, ShokoRelayConstants.FilePreferences);
         _tokenPath = Path.Combine(ConfigDirectory, ShokoRelayConstants.FilePlexToken);
+        _agentOverridesPath = Path.Combine(CacheDirectory, ShokoRelayConstants.FileAgentOverridesCache);
+        LoadAgentOverrides();
 
         _settingsWatcher = SetupWatcher(_filePath, () => Environment.TickCount64 > Volatile.Read(ref _suppressSettingsWatcherUntil), InvalidateSettings);
         _tokenWatcher = SetupWatcher(_tokenPath, () => Environment.TickCount64 > Volatile.Read(ref _suppressTokenWatcherUntil), InvalidateTokenInfo);
@@ -290,9 +307,27 @@ public partial class ConfigProvider : IDisposable
         }
     }
 
-    /// <summary>Return the current settings, applying any path or query overrides from the current HTTP request.</summary>
+    /// <summary>Return the current settings, applying any scoped task override or path/query overrides from the current HTTP request.</summary>
     /// <returns>The effective <see cref="RelayConfig"/> instance.</returns>
-    public RelayConfig GetEffectiveSettings() => ResolveEffectiveContext().Settings;
+    public RelayConfig GetEffectiveSettings() => s_scopedSettings.Value ?? ResolveEffectiveContext().Settings;
+
+    /// <summary>Activates a scoped <see cref="RelayConfig"/> with stored <c>/options/</c> overrides for the specified Plex agent scheme until disposed.</summary>
+    /// <param name="agentScheme">The Plex library target's agent identifier.</param>
+    /// <returns>A disposable scope restoring the previous effective settings on disposal.</returns>
+    public IDisposable BeginAgentOverrideScope(string? agentScheme)
+    {
+        var previous = s_scopedSettings.Value;
+        s_scopedSettings.Value = GetSettingsForAgent(agentScheme);
+        return new OverrideScope(previous);
+    }
+
+    /// <summary>Restores the prior <see cref="AsyncLocal{T}"/> settings scope upon disposal.</summary>
+    /// <param name="previous">The prior scoped configuration instance.</param>
+    private sealed class OverrideScope(RelayConfig? previous) : IDisposable
+    {
+        /// <inheritdoc/>
+        public void Dispose() => s_scopedSettings.Value = previous;
+    }
 
     /// <summary>Gets the sanitized custom provider suffix when the active request uses an <c>/options/</c> route; otherwise <c>null</c>.</summary>
     /// <param name="isMovie">Whether the active response targets a movie provider scheme.</param>
@@ -302,10 +337,32 @@ public partial class ConfigProvider : IDisposable
     /// <summary>Resolves the active Plex metadata provider identifier scheme for the current HTTP request.</summary>
     /// <param name="isMovie">Whether the active response targets a movie provider scheme.</param>
     /// <returns>The base agent scheme or custom <c>/options/</c>-suffixed agent scheme.</returns>
-    public string GetEffectiveAgentScheme(bool isMovie = false)
+    public string GetEffectiveAgentScheme(bool isMovie = false) => FormatAgentScheme(isMovie, ResolveEffectiveContext().CustomName);
+
+    /// <summary>Formats a Plex metadata provider identifier scheme with an optional custom <c>/options/</c> suffix.</summary>
+    /// <param name="isMovie">Whether the target route is a movie provider route.</param>
+    /// <param name="rawCustomName">The raw custom suffix, or <c>null</c> for non-options routes.</param>
+    /// <returns>The formatted Plex agent scheme identifier.</returns>
+    private static string FormatAgentScheme(bool isMovie, string? rawCustomName)
     {
         string baseScheme = isMovie ? ShokoRelayConstants.MovieAgentScheme : ShokoRelayConstants.AgentScheme;
-        return GetEffectiveCustomName(isMovie) is { } suffix ? $"{baseScheme}.{suffix}" : baseScheme;
+        return rawCustomName != null ? $"{baseScheme}.{SanitizeCustomName(rawCustomName, isMovie)}" : baseScheme;
+    }
+
+    /// <summary>Determines whether the supplied request path targets a Shoko Relay movie metadata provider route.</summary>
+    /// <param name="path">The HTTP request path string.</param>
+    /// <returns><c>true</c> if the subpath begins with <c>/movie</c>; otherwise, <c>false</c>.</returns>
+    public static bool IsMovieRequestPath(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return false;
+
+        int baseIndex = path.IndexOf(ShokoRelayConstants.BasePath, StringComparison.OrdinalIgnoreCase);
+        if (baseIndex < 0)
+            return false;
+
+        ReadOnlySpan<char> subPath = path.AsSpan(baseIndex + ShokoRelayConstants.BasePath.Length);
+        return subPath.Equals("/movie", StringComparison.OrdinalIgnoreCase) || subPath.StartsWith("/movie/", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Resolves and caches both the effective <see cref="RelayConfig"/> and optional <c>CustomName</c> suffix for the active HTTP request.</summary>
@@ -325,8 +382,10 @@ public partial class ConfigProvider : IDisposable
 
             string? overridePath;
             bool hasRouteOverrides;
+            string? requestPath;
             try
             {
+                requestPath = httpContext.Request.Path.Value;
                 overridePath = httpContext.Request.RouteValues["overrides"]?.ToString();
                 hasRouteOverrides = !string.IsNullOrWhiteSpace(overridePath);
                 if (!hasRouteOverrides && httpContext.Request.Method != HttpMethods.Get)
@@ -341,46 +400,122 @@ public partial class ConfigProvider : IDisposable
                 return (settings, null);
             }
 
-            var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var overrides = ParseOverridePairs(overridePath);
 
-            // Extract from Path Segment (options/{overrides})
+            string? customName = hasRouteOverrides ? (overrides.TryGetValue("CustomName", out var configuredName) ? configuredName : "options") : null;
             if (hasRouteOverrides)
-                foreach (var pair in overridePath!.Split(';', StringSplitOptions.RemoveEmptyEntries))
-                    if (pair.Split('=', 2) is { Length: 2 } pairTokens)
-                        overrides[pairTokens[0].Trim()] = pairTokens[1].Trim();
+                RecordAgentOverrides(FormatAgentScheme(IsMovieRequestPath(requestPath), customName), overridePath!);
 
             // Extract from Query String (fallback for testing)
             foreach (var queryParam in httpContext.Request.Query)
                 overrides[queryParam.Key] = queryParam.Value.ToString();
 
-            string? customName = hasRouteOverrides ? (overrides.TryGetValue("CustomName", out var configuredName) ? configuredName : "options") : null;
-
-            if (overrides.Count == 0 || !s_overridableProps.Any(prop => overrides.ContainsKey(prop.Name)))
-            {
-                var unclonedContext = (settings, customName);
-                httpContext.Items["EffectiveRelayContext"] = unclonedContext;
-                return unclonedContext;
-            }
-
-            var cloned = JsonSerializer.Deserialize<RelayConfig>(JsonSerializer.Serialize(settings, s_options), s_options)!;
-            foreach (var prop in s_overridableProps)
-                if (overrides.TryGetValue(prop.Name, out var rawValue) && !string.IsNullOrWhiteSpace(rawValue))
-                    try
-                    {
-                        if (prop.PropertyType == typeof(string))
-                            prop.SetValue(cloned, rawValue);
-                        else if (prop.PropertyType == typeof(bool))
-                            prop.SetValue(cloned, string.Equals(rawValue, "1") || string.Equals(rawValue, "true", StringComparison.OrdinalIgnoreCase));
-                        else if (prop.PropertyType.IsEnum)
-                            prop.SetValue(cloned, Enum.Parse(prop.PropertyType, rawValue, true));
-                    }
-                    catch
-                    { /* Ignore invalid override values */
-                    }
-
-            var effectiveContext = (cloned, customName);
+            var effectiveContext = (ApplyOverrides(settings, overrides), customName);
             httpContext.Items["EffectiveRelayContext"] = effectiveContext;
             return effectiveContext;
+        }
+    }
+
+    /// <summary>Returns the <see cref="RelayConfig"/> for a specific Plex agent scheme, applying any recorded <c>/options/</c> overrides on top of global settings.</summary>
+    /// <param name="agentScheme">The Plex library target's agent identifier.</param>
+    /// <returns>A <see cref="RelayConfig"/> with any matching overrides applied, or global settings when none exist.</returns>
+    private RelayConfig GetSettingsForAgent(string? agentScheme)
+    {
+        var baseSettings = GetSettings();
+        if (string.IsNullOrWhiteSpace(agentScheme) || !_agentOverrides.TryGetValue(agentScheme, out var rawOverrides))
+            return baseSettings;
+
+        if (_parsedAgentConfigs.TryGetValue(agentScheme, out var cached) && ReferenceEquals(cached.BaseConfig, baseSettings) && string.Equals(cached.RawOverrides, rawOverrides, StringComparison.Ordinal))
+            return cached.EffectiveConfig;
+
+        var effective = ApplyOverrides(baseSettings, ParseOverridePairs(rawOverrides));
+        _parsedAgentConfigs[agentScheme] = (baseSettings, rawOverrides, effective);
+        return effective;
+    }
+
+    /// <summary>Parses semicolon-delimited <c>Key=Value</c> pairs from a route override segment.</summary>
+    /// <param name="overridePath">The raw <c>{overrides}</c> path segment.</param>
+    /// <returns>A case-insensitive dictionary of parsed override values.</returns>
+    private static Dictionary<string, string> ParseOverridePairs(string? overridePath)
+    {
+        var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(overridePath))
+            foreach (var pair in overridePath.Split(';', StringSplitOptions.RemoveEmptyEntries))
+                if (pair.Split('=', 2) is { Length: 2 } pairTokens)
+                    overrides[pairTokens[0].Trim()] = pairTokens[1].Trim();
+        return overrides;
+    }
+
+    /// <summary>Clones <paramref name="baseSettings"/> and applies matching provider overrides, returning <paramref name="baseSettings"/> unchanged when no overrides apply.</summary>
+    /// <param name="baseSettings">The global configuration baseline.</param>
+    /// <param name="overrides">Parsed key-value overrides.</param>
+    /// <returns>The effective <see cref="RelayConfig"/>.</returns>
+    private static RelayConfig ApplyOverrides(RelayConfig baseSettings, IReadOnlyDictionary<string, string> overrides)
+    {
+        if (overrides.Count == 0 || !s_overridableProps.Any(prop => overrides.ContainsKey(prop.Name)))
+            return baseSettings;
+
+        var cloned = JsonSerializer.Deserialize<RelayConfig>(JsonSerializer.Serialize(baseSettings, s_options), s_options)!;
+        foreach (var prop in s_overridableProps)
+            if (overrides.TryGetValue(prop.Name, out var rawValue) && !string.IsNullOrWhiteSpace(rawValue))
+                try
+                {
+                    if (prop.PropertyType == typeof(string))
+                        prop.SetValue(cloned, rawValue);
+                    else if (prop.PropertyType == typeof(bool))
+                        prop.SetValue(cloned, string.Equals(rawValue, "1") || string.Equals(rawValue, "true", StringComparison.OrdinalIgnoreCase));
+                    else if (prop.PropertyType.IsEnum)
+                        prop.SetValue(cloned, Enum.Parse(prop.PropertyType, rawValue, true));
+                }
+                catch
+                { /* Ignore invalid override values */
+                }
+
+        return cloned;
+    }
+
+    /// <summary>Records and persists the raw <c>/options/</c> string for a custom agent scheme when new or changed.</summary>
+    /// <param name="agentScheme">The sanitized Plex agent scheme identifier.</param>
+    /// <param name="rawOverrides">The raw route override segment.</param>
+    private void RecordAgentOverrides(string agentScheme, string rawOverrides)
+    {
+        if (_agentOverrides.TryGetValue(agentScheme, out var existing) && string.Equals(existing, rawOverrides, StringComparison.Ordinal))
+            return;
+
+        lock (_agentOverridesLock)
+        {
+            if (_agentOverrides.TryGetValue(agentScheme, out existing) && string.Equals(existing, rawOverrides, StringComparison.Ordinal))
+                return;
+
+            _agentOverrides[agentScheme] = rawOverrides;
+            _parsedAgentConfigs.TryRemove(agentScheme, out _);
+            try
+            {
+                VfsShared.WriteTextAtomic(_agentOverridesPath, JsonSerializer.Serialize(_agentOverrides, s_options));
+            }
+            catch (Exception exception)
+            {
+                _logger?.LogWarning(exception, "Config: Failed to persist agent overrides cache to {FilePath}", _agentOverridesPath);
+            }
+        }
+    }
+
+    /// <summary>Loads previously recorded per-agent <c>/options/</c> override strings from the cache directory.</summary>
+    private void LoadAgentOverrides()
+    {
+        if (!File.Exists(_agentOverridesPath))
+            return;
+
+        try
+        {
+            if (JsonSerializer.Deserialize<Dictionary<string, string>>(ReadFileWithRetry(_agentOverridesPath), s_options) is { } loaded)
+                foreach (var (agentScheme, rawOverrides) in loaded)
+                    if (!string.IsNullOrWhiteSpace(agentScheme) && !string.IsNullOrWhiteSpace(rawOverrides))
+                        _agentOverrides[agentScheme] = rawOverrides;
+        }
+        catch (Exception exception)
+        {
+            _logger?.LogWarning(exception, "Config: Failed to load agent overrides cache from {FilePath}", _agentOverridesPath);
         }
     }
 

@@ -348,19 +348,7 @@ public abstract class ShokoRelayBaseController(ConfigProvider configProvider, IM
 
     /// <summary>Determines whether the current HTTP request targets the <c>/movie</c> metadata provider route.</summary>
     /// <returns><c>true</c> if the request subpath begins with <c>/movie</c>; otherwise, <c>false</c>.</returns>
-    protected bool IsMovieRoute()
-    {
-        string? path = Request.Path.Value;
-        if (string.IsNullOrEmpty(path))
-            return false;
-
-        int baseIndex = path.IndexOf(ShokoRelayConstants.BasePath, StringComparison.OrdinalIgnoreCase);
-        if (baseIndex < 0)
-            return false;
-
-        ReadOnlySpan<char> subPath = path.AsSpan(baseIndex + ShokoRelayConstants.BasePath.Length);
-        return subPath.Equals("/movie", StringComparison.OrdinalIgnoreCase) || subPath.StartsWith("/movie/", StringComparison.OrdinalIgnoreCase);
-    }
+    protected bool IsMovieRoute() => ConfigProvider.IsMovieRequestPath(Request.Path.Value);
 
     /// <summary>Applies response headers preventing browser and proxy caching of dynamic responses.</summary>
     protected void SetNoCacheHeaders()
