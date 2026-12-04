@@ -55,7 +55,7 @@ GET  /reports/{fileName}                                       -> GetReport
 - `GetPlayerPage` Serves the stand-alone AnimeThemes video player (`player.cshtml`).
 - `GetAssetFile` Serves static assets (JS, CSS, fonts, images) from the `dashboard` folder using MIME type mapping and path traversal boundary checks.
 - `GetConfig` returns the current configuration payload (JSON) used by the dashboard page.
-  - The `ConfigProvider` handles serialization, sorting (Provider settings first in `[RelayConfig.cs](https://github.com/natyusha/ShokoRelay/blob/master/ShokoRelay/Config/RelayConfig.cs)` order), and sanitization. Structure is nested into `Automation`, `Playback`, and `Advanced`.
+  - The `ConfigProvider` handles serialization, sorting (Provider settings first in [RelayConfig.cs](https://github.com/natyusha/ShokoRelay/blob/master/ShokoRelay/Config/RelayConfig.cs) order), and sanitization. Structure is nested into `Automation`, `Playback`, and `Advanced`.
   - This also includes `anidb_vfs_overrides.csv` in the response as a separate entry from the main payload.
 - `SaveConfig` persists automation/provider settings (tokens handled separately).
   - `/config` does not expose the Plex token. Instead the response includes `PlexLibrary.HasToken`.
@@ -161,7 +161,7 @@ GET  /metadata/{ratingKey}/extras                              -> GetMetadataExt
     - The format is as follows: `tv.plex.agents.custom.shoko.{customName}` and `tv.plex.agents.custom.shoko.movie.{customName}`, defaulting to `options` (`tv.plex.agents.custom.shoko.options`).
   - To add multiple `/options/` providers in Plex, set `CustomName=<name>` inside the overrides (e.g. `.../options/CustomName=english;SeriesTitleLanguage=EN;TmdbImageLanguage=EN`).
     - Non-alphanumeric characters are normalized to `-`.
-  - Any setting under `#region Provider Config` in `[RelayConfig.cs](https://github.com/natyusha/ShokoRelay/blob/master/ShokoRelay/Config/RelayConfig.cs)` can be overridden per-request. Semicolons are used as delimiters.
+  - Any setting under `#region Provider Config` in [RelayConfig.cs](https://github.com/natyusha/ShokoRelay/blob/master/ShokoRelay/Config/RelayConfig.cs) can be overridden per-request. Semicolons are used as delimiters.
   - Settings primarily utilized by background automations or Quick Actions (e.g., `CollectionImages`, `CriticRatingMode`) fall outside the scope of Plex's active metadata requests.
   - These settings will fallback to the globally configured dashboard values.
 - TMDB episode-numbering is honoured when enabled (uses `IShokoEpisode.GetLinkedEpisodes(MetadataSource.TMDB)`).
