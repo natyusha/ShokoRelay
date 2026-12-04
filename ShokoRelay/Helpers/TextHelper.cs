@@ -233,25 +233,45 @@ public static partial class TextHelper
     /// <summary>Return an item's title according to preferred language codes, excluding short titles and respecting Shoko's source priorities.</summary>
     /// <param name="item">Object that exposes a Titles collection.</param>
     /// <param name="languageSetting">Comma-separated preferred language codes.</param>
+    /// <param name="getFallbackItem">Optional lazy fallback item (such as a linked TMDB movie) evaluated per language before defaulting to Shoko's preferred title.</param>
     /// <returns>The best matching title string.</returns>
-    public static string GetTitleByLanguage(IWithTitles item, string languageSetting)
+    public static string GetTitleByLanguage(IWithTitles item, string languageSetting, Func<IWithTitles?>? getFallbackItem = null)
     {
+        static string FallbackPreferred(IWithTitles primary, IWithTitles? secondary) => primary.PreferredTitle?.Value is { Length: > 0 } primaryValue ? primaryValue : (secondary?.PreferredTitle?.Value ?? "");
+
+        IWithTitles? resolvedFallback = null;
+        bool fallbackResolved = false;
+        IWithTitles? GetFallback()
+        {
+            if (!fallbackResolved)
+            {
+                resolvedFallback = getFallbackItem?.Invoke();
+                fallbackResolved = true;
+            }
+            return resolvedFallback;
+        }
+
         if (string.IsNullOrWhiteSpace(languageSetting))
-            return item.PreferredTitle?.Value ?? "";
+            return FallbackPreferred(item, GetFallback());
 
         List<ITitle>? titles = null;
         TitleSelection? baseSelection = null;
+        List<ITitle>? fallbackTitles = null;
+        TitleSelection? fallbackSelection = null;
 
         foreach (var language in languageSetting.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
             if (language.Equals("shoko", StringComparison.OrdinalIgnoreCase))
-                return item.PreferredTitle?.Value ?? "";
+                return FallbackPreferred(item, GetFallback());
 
             if (TryMatchTitleByLanguage(item, language, ref titles, ref baseSelection) is { Length: > 0 } matchedTitle)
                 return matchedTitle;
+
+            if (GetFallback() is { } fallback && TryMatchTitleByLanguage(fallback, language, ref fallbackTitles, ref fallbackSelection) is { Length: > 0 } fallbackTitle)
+                return fallbackTitle;
         }
 
-        return item.PreferredTitle?.Value ?? "";
+        return FallbackPreferred(item, GetFallback());
     }
 
     /// <summary>Attempts to resolve an item's title for a single language token without falling back to the default preferred title.</summary>
@@ -278,6 +298,7 @@ public static partial class TextHelper
                 {
                     IEpisode => MetadataEntityType.Episode,
                     ISeason => MetadataEntityType.Season,
+                    IMovie => MetadataEntityType.Movie,
                     _ => MetadataEntityType.Series,
                 }
             );
@@ -291,6 +312,16 @@ public static partial class TextHelper
                     AllowSynonyms = group.Any(step => step.AllowSynonyms),
                 })
                 .ToList();
+
+            if (item is IMetadata metadataEntry && metadataEntry.Source != MetadataSource.Shoko && steps.All(step => step.Source != metadataEntry.Source && step.Source != null))
+                steps.Add(
+                    new TitleSelectionStep
+                    {
+                        Source = metadataEntry.Source,
+                        Language = targetLanguage,
+                        AllowSynonyms = true,
+                    }
+                );
 
             if (steps.Count == 0)
                 steps.Add(
@@ -345,12 +376,20 @@ public static partial class TextHelper
     {
         List<ITitle>? titles = null;
         TitleSelection? baseSelection = null;
+        List<ITitle>? movieTitles = null;
+        TitleSelection? movieSelection = null;
         return ResolveCollectionText(
             group,
             primarySeries,
             !string.IsNullOrWhiteSpace(group.PreferredTitle?.Value) ? group.PreferredTitle.Value : null,
             Settings.CollectionTitleLanguage,
-            (series, language) => TryMatchTitleByLanguage(series, language, ref titles, ref baseSelection),
+            (series, language) =>
+                TryMatchTitleByLanguage(series, language, ref titles, ref baseSelection)
+                ?? (
+                    (series as IShokoSeries)?.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault() is { } linkedMovie
+                        ? TryMatchTitleByLanguage(linkedMovie, language, ref movieTitles, ref movieSelection)
+                        : null
+                ),
             series => series.PreferredTitle?.Value
         );
     }
@@ -400,6 +439,9 @@ public static partial class TextHelper
             baseSelection ??= TextManager.GetOverviewSelection();
 
             var steps = baseSelection.Steps.Select(step => step.Source).Distinct().Select(source => new OverviewSelectionStep { Source = source, Language = targetLanguage }).ToList();
+
+            if (item is IMetadata metadataEntry && metadataEntry.Source != MetadataSource.Shoko && steps.All(step => step.Source != metadataEntry.Source && step.Source != null))
+                steps.Add(new OverviewSelectionStep { Source = metadataEntry.Source, Language = targetLanguage });
 
             if (steps.Count == 0)
                 steps.Add(new OverviewSelectionStep { Source = null, Language = targetLanguage });
@@ -485,17 +527,20 @@ public static partial class TextHelper
 
     /// <summary>Determine display, sortable, and original titles for a series based on preferences and prefix reordering settings.</summary>
     /// <param name="series">The Shoko series metadata.</param>
+    /// <param name="tmdbMovie">Optional linked TMDB movie metadata used as a per-language fallback when the series lacks a requested language title.</param>
     /// <returns>A tuple of (DisplayTitle, SortTitle, OriginalTitle).</returns>
-    public static (string DisplayTitle, string SortTitle, string? OriginalTitle) ResolveFullSeriesTitles(ISeries series)
+    public static (string DisplayTitle, string SortTitle, string? OriginalTitle) ResolveFullSeriesTitles(ISeries series, IMovie? tmdbMovie = null)
     {
+        IMovie? GetLinkedMovieFallback() => tmdbMovie ?? (series as IShokoSeries)?.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault();
+
         // Get Title according to the language preference
-        string raw = GetTitleByLanguage(series, Settings.SeriesTitleLanguage);
+        string raw = GetTitleByLanguage(series, Settings.SeriesTitleLanguage, GetLinkedMovieFallback);
 
         // Move common title prefixes to the end of the title (e.g. OVA, Eiga)
         string display = (Settings.MoveCommonSeriesTitlePrefixes && !string.IsNullOrWhiteSpace(raw)) ? SeriesPrefixRegex().Replace(raw, "$2 — $1") : raw;
 
         // Get Alternate Title according to the language preference
-        string? alternateTitle = GetTitleByLanguage(series, Settings.SeriesAltTitleLanguage);
+        string? alternateTitle = GetTitleByLanguage(series, Settings.SeriesAltTitleLanguage, GetLinkedMovieFallback);
 
         // Duplicate check to avoid redundant metadata
         string? finalAlternate =
@@ -581,9 +626,7 @@ public static partial class TextHelper
     /// <returns>The resolved movie title string.</returns>
     public static string ResolveMovieTitle(IEpisode episode, ISeries series, IMovie? tmdbMovie, bool isStandaloneMovie = false, string? seriesTitle = null, bool? isMultiEpisodeFile = null)
     {
-        string resolvedSeriesTitle = !string.IsNullOrWhiteSpace(seriesTitle) ? seriesTitle : ResolveFullSeriesTitles(series).DisplayTitle;
-        if (string.IsNullOrWhiteSpace(resolvedSeriesTitle) && tmdbMovie != null)
-            resolvedSeriesTitle = GetTitleByLanguage(tmdbMovie, Settings.SeriesTitleLanguage);
+        string resolvedSeriesTitle = !string.IsNullOrWhiteSpace(seriesTitle) ? seriesTitle : ResolveFullSeriesTitles(series, tmdbMovie).DisplayTitle;
         if (string.IsNullOrWhiteSpace(resolvedSeriesTitle))
             resolvedSeriesTitle = "Unknown";
 
@@ -597,6 +640,12 @@ public static partial class TextHelper
             return resolvedSeriesTitle;
 
         string raw = GetTitleByLanguage(episode, Settings.EpisodeTitleLanguage);
+        if (
+            tmdbMovie != null
+            && (string.IsNullOrWhiteSpace(raw) || s_ambiguousTitles.Contains(raw) || DefaultTitleRegex().IsMatch(raw))
+            && GetTitleByLanguage(tmdbMovie, Settings.SeriesTitleLanguage) is { Length: > 0 } tmdbMovieTitle
+        )
+            return tmdbMovieTitle;
 
         // Append non-ambiguous episode title to series/movie title if not already present
         return !string.IsNullOrWhiteSpace(raw) && !s_ambiguousTitles.Contains(raw) && resolvedSeriesTitle != raw && !resolvedSeriesTitle.Contains(raw) ? $"{resolvedSeriesTitle} — {raw}" : resolvedSeriesTitle;

@@ -89,7 +89,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             var shokoOrdering = MapHelper.GetPreferredShokoOrdering(primarySeries);
             var preferredOrderingId = shokoOrdering == null ? MapHelper.GetPreferredTmdbOrderingId(primarySeries) : null;
             var (rating, isAdult) = ContentRatingHelper.GetContentRatingAndAdult(primarySeries, tmdbMovie ?? (tmdbSeries as IWithContentRatings));
-            return new SeriesContext(primarySeries, tmdbSeries, tmdbMovie, TextHelper.ResolveFullSeriesTitles(primarySeries), rating ?? "", isAdult, fileData, preferredOrderingId, shokoOrdering);
+            return new SeriesContext(primarySeries, tmdbSeries, tmdbMovie, TextHelper.ResolveFullSeriesTitles(primarySeries, tmdbMovie), rating ?? "", isAdult, fileData, preferredOrderingId, shokoOrdering);
         }
 
         var globalSettings = configProvider.GetSettings();
@@ -272,7 +272,8 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             : [];
         bool isMultiEpisodeMovie = fileMainEpisodes.Count > 1;
 
-        string title = TextHelper.ResolveMovieTitle(episode, series, tmdbMovie, isStandaloneMovie: true, seriesTitle: context.Titles.DisplayTitle, isMultiEpisodeFile: isMultiEpisodeMovie);
+        var (movieDisplayTitle, _, movieOriginalTitle) = tmdbMovie != null && tmdbMovie.ID != context.TmdbMovie?.ID ? TextHelper.ResolveFullSeriesTitles(series, tmdbMovie) : context.Titles;
+        string title = TextHelper.ResolveMovieTitle(episode, series, tmdbMovie, isStandaloneMovie: true, seriesTitle: movieDisplayTitle, isMultiEpisodeFile: isMultiEpisodeMovie);
         string? originallyAvailableAt = episode.AirDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             ?? tmdbMovie?.ReleaseDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             ?? series.AirDate?.ToDateOnly().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -308,8 +309,8 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             ["thumb"]                 = thumbUrl,
             ["art"]                   = artUrl,
             ["contentRating"]         = rating,
-            ["originalTitle"]         = context.Titles.OriginalTitle,
-            ["titleSort"]             = string.IsNullOrWhiteSpace(context.Titles.OriginalTitle) ? title : $"{title} – {context.Titles.OriginalTitle}",
+            ["originalTitle"]         = movieOriginalTitle,
+            ["titleSort"]             = string.IsNullOrWhiteSpace(movieOriginalTitle) ? title : $"{title} – {movieOriginalTitle}",
             ["year"]                  = episode.AirDate?.Year ?? tmdbMovie?.ReleaseDate?.Year ?? series.AirDate?.Year,
             ["summary"]               = TextHelper.SanitizeSummaryWithFallback(description, tmdbDescription, Settings.SummaryMode),
             ["isAdult"]               = isAdult,
@@ -427,14 +428,10 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
 
         bool isMovieOverride = episode.Type == EpisodeType.Episode && (tmdbMovie != null || actualSeries.Type == AnimeType.Movie);
 
+        string? inheritedTitle = actualSeries.LocalID == series.LocalID && (tmdbMovie == null || tmdbMovie.ID == context.TmdbMovie?.ID) ? context.Titles.DisplayTitle : null;
         string episodeTitle = isMovieOverride
-            ? TextHelper.ResolveMovieTitle(episode, actualSeries, tmdbMovie, seriesTitle: actualSeries.LocalID == series.LocalID ? context.Titles.DisplayTitle : null)
-            : TextHelper.ResolveEpisodeTitle(
-                episode,
-                actualSeries.LocalID == series.LocalID ? context.Titles.DisplayTitle : (actualSeries.GetDisplayTitle() ?? context.Titles.DisplayTitle),
-                resolvedTmdbEpisode,
-                metadataService
-            );
+            ? TextHelper.ResolveMovieTitle(episode, actualSeries, tmdbMovie, seriesTitle: inheritedTitle)
+            : TextHelper.ResolveEpisodeTitle(episode, inheritedTitle ?? actualSeries.GetDisplayTitle() ?? context.Titles.DisplayTitle, resolvedTmdbEpisode, metadataService);
 
         string episodeDescription =
             Settings.TmdbEpGroupNames && tmdbEpisode != null && TextHelper.GetDescriptionByLanguage(tmdbEpisode, Settings.DescriptionLanguage) is { Length: > 0 } groupOverview
