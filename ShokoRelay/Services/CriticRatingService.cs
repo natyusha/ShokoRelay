@@ -323,15 +323,14 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
         }
 
         // Resolve the critic rating for a series based on user configuration
-        double? ResolveSeriesOrMovieRating(MetadataSource source) =>
-            series.GetLinkedSeries(source).FirstOrDefault() is { Rating: > 0 } linkedSeries ? linkedSeries.Rating
-            : series.GetLinkedMovies(source).FirstOrDefault() is { Rating: > 0 } linkedMovie ? linkedMovie.Rating
-            : null;
-
         double? rating = Settings.CriticRatingMode switch
         {
-            CriticRatingMode.TMDB => ResolveSeriesOrMovieRating(MetadataSource.TMDB),
-            CriticRatingMode.AniList => MetadataSource.TryGet("anilist", out var anilistSource) ? ResolveSeriesOrMovieRating(anilistSource) : null,
+            CriticRatingMode.TMDB => series.GetLinkedSeries(MetadataSource.TMDB).FirstOrDefault() is { Rating: > 0 } tmdbSeries ? tmdbSeries.Rating
+            : series.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault() is { Rating: > 0 } tmdbMovie ? tmdbMovie.Rating
+            : null,
+            CriticRatingMode.AniList => MetadataSource.TryGet("anilist", out var anilistSource) && series.GetLinkedSeries(anilistSource).FirstOrDefault() is { Rating: > 0 } anilistSeries
+                ? anilistSeries.Rating
+                : null,
             CriticRatingMode.AniDB => series.Rating > 0 ? series.Rating : null,
             _ => null,
         };
@@ -403,26 +402,33 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
             return;
 
         counters.ProcessedEpisodes++;
-        double? ResolveSourceRating(MetadataSource source) =>
-            (episode.GetLinkedMovies(source).FirstOrDefault() ?? episode.Series?.GetLinkedMovies(source).FirstOrDefault()) is { Rating: > 0 } linkedMovie ? linkedMovie.Rating
-            : episode.GetLinkedEpisodes(source).FirstOrDefault() is { Rating: > 0 } linkedEpisode ? linkedEpisode.Rating
-            : episode.Series?.GetLinkedSeries(source).FirstOrDefault() is { Rating: > 0 } linkedSeries ? linkedSeries.Rating
+        double? ResolveTmdbMovieOrSeriesRating() =>
+            (episode.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault() ?? episode.Series?.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault()) is { Rating: > 0 } linkedMovie ? linkedMovie.Rating
+            : episode.GetLinkedEpisodes(MetadataSource.TMDB).FirstOrDefault() is { Rating: > 0 } linkedEpisode ? linkedEpisode.Rating
+            : episode.Series?.GetLinkedSeries(MetadataSource.TMDB).FirstOrDefault() is { Rating: > 0 } linkedSeries ? linkedSeries.Rating
             : null;
 
+        double? ResolveAniListSeriesRating() =>
+            MetadataSource.TryGet("anilist", out var anilistSource) && episode.Series?.GetLinkedSeries(anilistSource).FirstOrDefault() is { Rating: > 0 } anilistSeries ? anilistSeries.Rating : null;
+
+        bool isMovieOverride =
+            !isMovie
+            && episode.Type == EpisodeType.Episode
+            && (episode.GetLinkedMovies(MetadataSource.TMDB).Count > 0 || episode.Series?.GetLinkedMovies(MetadataSource.TMDB).Count > 0 || episode.Series?.Type == AnimeType.Movie);
         double? rating = isMovie
             ? Settings.CriticRatingMode switch
             {
-                CriticRatingMode.TMDB => ResolveSourceRating(MetadataSource.TMDB),
-                CriticRatingMode.AniList => MetadataSource.TryGet("anilist", out var anilistSource) ? ResolveSourceRating(anilistSource) : null,
+                CriticRatingMode.TMDB => ResolveTmdbMovieOrSeriesRating(),
+                CriticRatingMode.AniList => ResolveAniListSeriesRating(),
                 CriticRatingMode.AniDB => episode.Rating > 0 ? episode.Rating : (episode.Series?.Rating > 0 ? episode.Series.Rating : null),
                 _ => null,
             }
             : Settings.CriticRatingMode switch
             {
-                CriticRatingMode.TMDB => episode.GetLinkedEpisodes(MetadataSource.TMDB)?.FirstOrDefault() is { Rating: > 0 } tmdbEpisode ? tmdbEpisode.Rating : null,
-                CriticRatingMode.AniList => MetadataSource.TryGet("anilist", out var anilistSource) && episode.GetLinkedEpisodes(anilistSource).FirstOrDefault() is { Rating: > 0 } anilistEpisode
-                    ? anilistEpisode.Rating
-                    : null,
+                CriticRatingMode.TMDB => episode.GetLinkedEpisodes(MetadataSource.TMDB)?.FirstOrDefault() is { Rating: > 0 } tmdbEpisode ? tmdbEpisode.Rating
+                : isMovieOverride ? ResolveTmdbMovieOrSeriesRating()
+                : null,
+                CriticRatingMode.AniList => isMovieOverride ? ResolveAniListSeriesRating() : null,
                 CriticRatingMode.AniDB => episode.Rating > 0 ? episode.Rating : null,
                 _ => null,
             };

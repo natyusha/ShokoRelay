@@ -464,7 +464,7 @@ public static class CastHelper
 
         string? code = item.OriginalLanguageCode ?? (item as IShokoSeries)?.AnidbAnime?.OriginalLanguageCode ?? (item as IEpisode)?.Series?.OriginalLanguageCode;
         if (string.IsNullOrWhiteSpace(code) && item is IShokoSeries shokoSeries && MetadataSource.TryGet("anilist", out var anilistSource))
-            code = shokoSeries.GetLinkedSeries(anilistSource).FirstOrDefault()?.OriginalLanguageCode ?? shokoSeries.GetLinkedMovies(anilistSource).FirstOrDefault()?.OriginalLanguageCode;
+            code = shokoSeries.GetLinkedSeries(anilistSource).FirstOrDefault()?.OriginalLanguageCode;
 
         if (string.IsNullOrWhiteSpace(code))
             return null;

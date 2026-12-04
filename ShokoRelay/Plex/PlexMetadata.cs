@@ -200,6 +200,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             : tmdbMovie?.Rating > 0 ? tmdbMovie.Rating
             : null;
         double? anidbRating = series.Rating > 0 ? series.Rating : (series.Episodes.FirstOrDefault() is { Rating: > 0 } episode ? episode.Rating : null);
+        double? anilistRating = ResolveAniListRating(series);
         // csharpier-ignore
         return new()
         {
@@ -235,7 +236,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             ["Studio"]                = studios,
             ["Collection"]            = GetCollectionName(series, context) is string collectionName ? new[] { new { tag = collectionName } } : null,
             ["Network"]               = BuildNetworkArray(tmdbSeries),
-            ["Rating"]                = BuildRatingArray(tmdbRating, anidbRating),
+            ["Rating"]                = BuildRatingArray(tmdbRating, anidbRating, anilistRating),
             //[SeasonType]            = Not relevant
         };
     }
@@ -294,6 +295,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             : tmdbSeries?.Rating > 0 ? tmdbSeries.Rating
             : null;
         double? movieAnidbRating = episode.Rating > 0 ? episode.Rating : series.Rating;
+        double? movieAnilistRating = ResolveAniListRating(series);
         // csharpier-ignore
         return new()
         {
@@ -328,7 +330,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             ["Similar"]               = BuildSimilarArray(series, isMovie: true, movieScheme: movieScheme),
             ["Studio"]                = studios,
             ["Collection"]            = GetCollectionName(series, context) is string collectionName ? new[] { new { tag = collectionName } } : null,
-            ["Rating"]                = BuildRatingArray(movieTmdbRating, movieAnidbRating)
+            ["Rating"]                = BuildRatingArray(movieTmdbRating, movieAnidbRating, movieAnilistRating)
         };
     }
 
@@ -465,6 +467,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             episode.Rating > 0 ? episode.Rating
             : series.Rating > 0 ? series.Rating
             : null;
+        double? episodeAnilistRating = isMovieOverride ? ResolveAniListRating(actualSeries) : null;
         // csharpier-ignore
         return new()
         {
@@ -510,7 +513,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             ["Director"]              = CastHelper.GetDirectors(episode, metadataService),
             ["Producer"]              = CastHelper.GetProducers(episode, metadataService),
             ["Writer"]                = CastHelper.GetWriters(episode, metadataService),
-            ["Rating"]                = BuildRatingArray(episodeTmdbRating, episodeAnidbRating)
+            ["Rating"]                = BuildRatingArray(episodeTmdbRating, episodeAnidbRating, episodeAnilistRating)
         };
     }
 
@@ -728,27 +731,37 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
     /// <returns>An array of objects containing network tags, or null if none found.</returns>
     private object[]? BuildNetworkArray(ISeries? tmdbSeries) => tmdbSeries is { } sourceSeries ? CreateTagArray(sourceSeries.Networks.Select(network => network.Name)) : null;
 
-    /// <summary>Formats numeric ratings into a Plex-compatible audience rating array.</summary>
+    /// <summary>Resolves a positive AniList series rating linked to the specified Shoko series.</summary>
+    /// <param name="series">The Shoko series metadata.</param>
+    /// <returns>The positive AniList rating value, or <c>null</c> if unavailable.</returns>
+    private static double? ResolveAniListRating(IShokoSeries series) =>
+        MetadataSource.TryGet("anilist", out var anilistSource) && series.GetLinkedSeries(anilistSource).FirstOrDefault() is { Rating: > 0 } anilistSeries ? anilistSeries.Rating : null;
+
+    /// <summary>Formats numeric ratings into a Plex-compatible rating array.</summary>
     /// <param name="tmdbRating">The TMDB rating value (0-10).</param>
     /// <param name="anidbRating">The AniDB rating value (0-10).</param>
+    /// <param name="anilistRating">The optional AniList rating value (0-10).</param>
     /// <returns>An array containing Plex rating objects, or null if none are valid.</returns>
-    private static object[]? BuildRatingArray(double? tmdbRating, double? anidbRating)
+    private static object[]? BuildRatingArray(double? tmdbRating, double? anidbRating, double? anilistRating = null)
     {
         var ratings = new List<object>();
-        static object CreateRating(string image, double value) =>
+        static object CreateRating(string image, string type, double value) =>
             new
             {
                 image,
-                type = "audience",
+                type,
                 value = (float)value,
             };
 
         if (Settings.AnidbAsRottenTomatoes && anidbRating > 0)
-            ratings.Add(CreateRating("rottentomatoes://image.rating.upright", anidbRating.Value));
+            ratings.Add(CreateRating("rottentomatoes://image.rating.upright", "audience", anidbRating.Value));
+
+        if (Settings.AniListAsRottenTomatoes && anilistRating > 0)
+            ratings.Add(CreateRating("rottentomatoes://image.rating.ripe", "critic", anilistRating.Value));
 
         double? tmdbValue = tmdbRating > 0 ? tmdbRating : (!Settings.AnidbAsRottenTomatoes ? anidbRating : null);
         if (tmdbValue > 0)
-            ratings.Add(CreateRating("themoviedb://image.rating", tmdbValue.Value));
+            ratings.Add(CreateRating("themoviedb://image.rating", "audience", tmdbValue.Value));
 
         return ratings.Count > 0 ? [.. ratings] : null;
     }

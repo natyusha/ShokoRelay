@@ -232,7 +232,7 @@ public class RelayConfig
 
     /// <summary>Whether to display AniList ratings with the Rotten Tomatoes critic rating icon.</summary>
     [Display(Name = "Spoof AniList Ratings", Description = "Enable to use the Rotten Tomatoes critic rating icon to display AniList ratings")]
-    [DefaultValue(true)]
+    [DefaultValue(false)]
     public bool AniListAsRottenTomatoes { get; set; } = false;
 
     /// <summary>Whether to derive ratings and descriptors from AniDB tags.</summary>

@@ -135,12 +135,8 @@ public static class ContentRatingHelper
         var shokoSeries = series as IShokoSeries;
 
         IReadOnlyList<IContentRating>? GetAniListRatings() =>
-            MetadataSource.TryGet("anilist", out var anilistSource)
-                ? (
-                    shokoSeries?.GetLinkedSeries(anilistSource).FirstOrDefault() is { ContentRatings.Count: > 0 } anilistSeries ? anilistSeries.ContentRatings
-                    : shokoSeries?.GetLinkedMovies(anilistSource).FirstOrDefault() is { ContentRatings.Count: > 0 } anilistMovie ? anilistMovie.ContentRatings
-                    : null
-                )
+            MetadataSource.TryGet("anilist", out var anilistSource) && shokoSeries?.GetLinkedSeries(anilistSource).FirstOrDefault() is { ContentRatings.Count: > 0 } anilistSeries
+                ? anilistSeries.ContentRatings
                 : null;
 
         IReadOnlyList<IContentRating>? ratings =
