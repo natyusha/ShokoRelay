@@ -260,6 +260,16 @@ label > small::before {
 .w46-button.toggle[aria-pressed="true"]:hover {
   background: var(--hover-color);
 }
+.dry-run-toggle {
+  margin: 0;
+}
+.dry-run-toggle:hover .icon-svg {
+  transition: fill 0.3s ease-in-out;
+  fill: var(--hover-color);
+}
+.dry-run-toggle[aria-pressed="true"] {
+  opacity: 0.3;
+}
 /* #endregion */
 
 /* #region MARK: Loading Buttons
@@ -394,7 +404,7 @@ button.loading:hover {
 .plex-auth:disabled,
 .sync-user:disabled,
 .tmdb-ep-num:disabled {
-  opacity: 0.5;
+  opacity: 0.6;
   cursor: not-allowed;
   pointer-events: none;
 }
@@ -409,7 +419,7 @@ button.cancel.sync-user:disabled:hover {
 label.shoko-checkbox input:disabled,
 label.shoko-checkbox input:disabled + .shoko-checkbox-icon,
 label.shoko-checkbox input:disabled ~ .shoko-checkbox-text {
-  opacity: 0.5;
+  opacity: 0.6;
   cursor: not-allowed;
 }
 label.shoko-checkbox:hover input:disabled + .shoko-checkbox-icon {

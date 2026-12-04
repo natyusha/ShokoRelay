@@ -270,7 +270,9 @@
         <section>
           <div class="full">
             <h2>
-              <svg class="icon-svg"><use href="img/icons.svg#auto-fix"></use></svg>
+              <button id="quick-actions-dry-run" class="img-btn dry-run-toggle" title="Dry Run Mode: Off" aria-pressed="false" type="button" aria-label="Toggle Quick Actions Dry Run Mode">
+                <svg class="icon-svg"><use href="img/icons.svg#auto-fix"></use></svg>
+              </button>
               Quick Actions
             </h2>
             <a
@@ -298,6 +300,7 @@
                 title="Generate Plex Collections From Shoko Groups"
                 class="plex-auth"
                 data-relay-endpoint="/plex/collections/build"
+                data-relay-dry-run="true"
                 data-relay-label="Collections"
                 data-relay-persist="true"
               >
@@ -310,6 +313,7 @@
                 title="Apply Legacy Critic Ratings to Plex"
                 class="plex-auth"
                 data-relay-endpoint="/plex/ratings/apply"
+                data-relay-dry-run="true"
                 data-relay-label="Critic Ratings"
                 data-relay-persist="true"
               >
@@ -342,17 +346,18 @@
                 id="{{ TaskShokoPurgeMissing }}"
                 title="Purge Missing Files From Shoko and MyList"
                 data-relay-endpoint="/shoko/purge-missing?dryRun=false"
+                data-relay-dry-run="true"
                 data-relay-method="POST"
                 data-relay-label="Purge Missing"
                 data-relay-persist="true"
                 data-relay-confirm="
-                  Are you sure you want to purge all records for missing files?<br /><br />
-                  <small>
-                    This will permanently remove them from Shoko's database.<br />
-                    The configured <b>AniDB > MyList Options > Delete Action</b> will also be triggered.<br /><br />
-                    If <b>Empty Plex Trash Threshold</b> is configured, Plex's trash will also be emptied safely.
-                  </small>
-                "
+                Are you sure you want to purge all records for missing files?<br /><br />
+                <small>
+                  This will permanently remove them from Shoko's database.<br />
+                  The configured <b>AniDB > MyList Options > Delete Action</b> will also be triggered.<br /><br />
+                  If <b>Empty Plex Trash Threshold</b> is configured, Plex's trash will also be emptied safely.
+                </small>
+              "
                 data-relay-confirm-dry="true"
                 data-relay-confirm-button="Purge Files"
               >

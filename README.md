@@ -213,6 +213,9 @@ The button in the top right of the Automation Controls panel will run all three 
 
 ## Quick Actions
 
+> [!TIP]
+> Clicking the magic wand icon next to **Quick Actions** toggles Dry Run mode (fading out when active) for **Generate Collections**, **Apply Critic Ratings**, and **Purge Missing**.
+
 ### Collection Generation
 
 - While Plex's Provider Framework assigns items to collections, it does not set their summaries or apply custom sort titles/artwork

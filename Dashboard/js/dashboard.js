@@ -156,6 +156,24 @@
     buttonElement.onclick = () => buttonElement.setAttribute("aria-pressed", buttonElement.getAttribute("aria-pressed") === "true" ? "false" : "true");
     return buttonElement;
   }
+
+  /**
+   * Initializes the Quick Actions Dry Run toggle button and synchronizes its tooltip text.
+   * @returns {void}
+   */
+  function initQuickActionsDryRun() {
+    const dryRunButton = initToggle("quick-actions-dry-run", false);
+    if (!dryRunButton) return;
+
+    const baseHandler = dryRunButton.onclick;
+    dryRunButton.onclick = () => {
+      baseHandler?.();
+      const isPressed = dryRunButton.getAttribute("aria-pressed") === "true";
+      const nextTitle = `Dry Run Mode: ${isPressed ? "On" : "Off"}`;
+      if (dryRunButton.dataset.tooltipText !== undefined) dryRunButton.dataset.tooltipText = nextTitle;
+      else dryRunButton.title = nextTitle;
+    };
+  }
   // #endregion
 
   // #region Global Exports
@@ -181,11 +199,13 @@
     const target = event.target.closest("[data-relay-endpoint], [data-relay-action]");
     if (!target) return;
 
+    const isDryRunMode = element("quick-actions-dry-run")?.getAttribute("aria-pressed") === "true" && target.dataset.relayDryRun === "true";
+
     /**
      * Dispatches a configured endpoint request or registered action for a clicked control.
      * @param {HTMLElement} button - The triggered button element.
-     * @param {boolean} [forceDryRun=false] - Whether to rewrite dryRun=false to dryRun=true.
-     * @returns {Promise<void>}
+     * @param {boolean} [forceDryRun=false] - Whether to force dryRun=true on the request endpoint.
+     * @returns {Promise<*>} The returned server status when applicable.
      */
     const action = async (button, forceDryRun = false) => {
       let endpoint = button.dataset.relayEndpoint;
@@ -197,14 +217,17 @@
       const persistIfEmptySelector = button.dataset.relayPersistIfEmpty;
 
       if (endpoint) {
-        if (forceDryRun) endpoint = endpoint.replace(/dryRun=false/i, "dryRun=true");
+        const useDryRun = forceDryRun || isDryRunMode;
+        if (useDryRun && button.dataset.relayDryRun === "true")
+          endpoint = /dryRun=false/i.test(endpoint) ? endpoint.replace(/dryRun=false/i, "dryRun=true") : `${endpoint}${endpoint.includes("?") ? "&" : "?"}dryRun=true`;
+
         let url = base + endpoint;
         if (paramFnName && typeof window._sr[paramFnName] === "function") {
           const paramString = window._sr[paramFnName]().toString();
           if (paramString) url += (url.includes("?") ? "&" : "?") + paramString;
         }
         if (MANAGED_TASK_IDS.includes(button.id)) url += (url.includes("?") ? "&" : "?") + "queue=true";
-        let hideOnSucceed = persistAttr || forceDryRun ? 0 : TOAST_MS;
+        let hideOnSucceed = persistAttr || useDryRun ? 0 : TOAST_MS;
         if (persistIfEmptySelector) {
           const input = document.querySelector(persistIfEmptySelector);
           if (input && !input.value.trim()) hideOnSucceed = 0;
@@ -221,7 +244,7 @@
 
     event.preventDefault();
     const confirmMsg = target.dataset.relayConfirm;
-    if (confirmMsg) {
+    if (confirmMsg && !(isDryRunMode && target.dataset.relayConfirmDry === "true")) {
       const modal = element("confirm-modal");
       const message = element("confirm-message");
       const execBtn = element("confirm-exec");
@@ -239,11 +262,13 @@
         close();
         runAction(target, (button) => action(button, true));
       };
-    } else runAction(target, action);
+    } else runAction(target, (button) => action(button, isDryRunMode));
   });
   // #endregion
 
   // #region Lifecycle Execution
+  initQuickActionsDryRun();
+
   (async () => {
     await window._sr.authReady;
     setInterval(syncActiveTasks, 3000);
