@@ -323,7 +323,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             ["Director"]              = CastHelper.GetDirectors(series, metadataService),
             ["Producer"]              = CastHelper.GetProducers(series, metadataService),
             ["Writer"]                = CastHelper.GetWriters(series, metadataService),
-            ["Similar"]               = BuildSimilarArray(series, agentScheme),
+            ["Similar"]               = BuildSimilarArray(series, isMovie: true, movieScheme: movieScheme),
             ["Studio"]                = studios,
             ["Collection"]            = GetCollectionName(series, context) is string collectionName ? new[] { new { tag = collectionName } } : null,
             ["Rating"]                = BuildRatingArray(movieTmdbRating, movieAnidbRating)
@@ -394,7 +394,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             ["index"]                 = seasonNumber,
 
             // Force addEveryImage to true if TMDB season posters are present, otherwise fallback to the configuration. (Remove this once Shoko's WebUI supports selecting the preferred poster)
-            ["Image"]                 = ImageHelper.BuildCoverPosterArray(series, seasonTitle, posters != null || Settings.AddEveryImage, Settings.TmdbImageLanguage, posters),
+            ["Image"]                 = ImageHelper.BuildCoverPosterArray(series, seasonTitle, posters is { Count: > 0 } || Settings.AddEveryImage, Settings.TmdbImageLanguage, posters),
             ["Guid"]                  = BuildSeasonXrefGuidArray(tmdbSeason),
             //["OriginalImage"]       = Should be able to implement this but might make more sense to leave it to Shoko
         };
@@ -680,9 +680,11 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
     /// <summary>Builds an array of similar anime titles and GUIDs across all linked metadata sources for items that exist in the user's local Shoko collection.</summary>
     /// <remarks>Only include similar anime if they actually exist in the local Shoko collection. This ensures Plex can successfully retrieve metadata and artwork for the linked items.</remarks>
     /// <param name="series">The Shoko series metadata.</param>
-    /// <param name="agentScheme">Optional custom agent scheme override.</param>
+    /// <param name="agentScheme">Optional custom TV agent scheme override.</param>
+    /// <param name="isMovie">When <c>true</c>, emits movie GUIDs targeting the standalone movie library scheme.</param>
+    /// <param name="movieScheme">Optional custom movie agent scheme override.</param>
     /// <returns>An array of objects containing guid and tag (title), or null if no local matches found.</returns>
-    private object[]? BuildSimilarArray(ISeries series, string? agentScheme = null)
+    private object[]? BuildSimilarArray(ISeries series, string? agentScheme = null, bool isMovie = false, string? movieScheme = null)
     {
         if (series is not IShokoSeries { Suggestions: { Count: > 0 } list } shokoSeries)
             return null;
@@ -691,13 +693,29 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
         var resolved = list.Select(suggestion =>
                 suggestion.SuggestedID.Source == MetadataSource.AniDB
                     ? (suggestion.SuggestedID.TryGetNumericID(out int anidbId) ? metadataService.GetShokoSeriesByAnidbID(anidbId) : null)
-                    : (suggestion.Suggested is ISeries suggestedSeries ? suggestedSeries.ShokoSeries.FirstOrDefault() : null)
+                    : (
+                        suggestion.Suggested is ISeries suggestedSeries ? suggestedSeries.ShokoSeries.FirstOrDefault()
+                        : suggestion.Suggested is IMovie suggestedMovie ? suggestedMovie.ShokoSeries.FirstOrDefault()
+                        : null
+                    )
             )
             .OfType<IShokoSeries>()
             .Select(linkedSeries => metadataService.GetShokoSeriesByID(OverrideHelper.GetPrimary(linkedSeries.LocalID, metadataService)) ?? linkedSeries)
             .Where(primarySeries => primarySeries.LocalID != selfPrimaryId)
             .DistinctBy(primarySeries => primarySeries.LocalID)
-            .Select(primarySeries => (object)new { guid = primarySeries.GetPlexGuid(agentScheme), tag = primarySeries.PreferredTitle?.Value ?? primarySeries.DefaultTitle?.Value })
+            .Select(primarySeries =>
+            {
+                string? guid = isMovie
+                    ? (
+                        primarySeries.Episodes.FirstOrDefault(episode => episode.Type == EpisodeType.Episode && !MapHelper.IsHidden(episode))
+                        ?? primarySeries.Episodes.FirstOrDefault(episode => episode.Type == EpisodeType.Episode)
+                    )?.GetPlexMovieGuid(movieScheme)
+                    : primarySeries.GetPlexGuid(agentScheme);
+
+                return guid != null ? (object)new { guid, tag = primarySeries.GetDisplayTitle() ?? primarySeries.PreferredTitle?.Value ?? primarySeries.DefaultTitle?.Value } : null;
+            })
+            .Where(entry => entry != null)
+            .Cast<object>()
             .ToArray();
 
         return resolved.Length > 0 ? resolved : null;

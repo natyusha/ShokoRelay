@@ -471,7 +471,8 @@ public static class CastHelper
 
         string trimmed = code.Trim();
         int dashIndex = trimmed.IndexOf('-');
-        return (dashIndex > 0 ? trimmed[..dashIndex] : trimmed).ToLowerInvariant();
+        string normalized = (dashIndex > 0 ? trimmed[..dashIndex] : trimmed).ToLowerInvariant();
+        return normalized is "unk" or "und" or "none" or "xx" ? null : normalized;
     }
 
     /// <summary>Determines whether a cast role belongs to a non-original-language dub and should be excluded.</summary>

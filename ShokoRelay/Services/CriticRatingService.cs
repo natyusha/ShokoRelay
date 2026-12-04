@@ -323,12 +323,15 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
         }
 
         // Resolve the critic rating for a series based on user configuration
+        double? ResolveSeriesOrMovieRating(MetadataSource source) =>
+            series.GetLinkedSeries(source).FirstOrDefault() is { Rating: > 0 } linkedSeries ? linkedSeries.Rating
+            : series.GetLinkedMovies(source).FirstOrDefault() is { Rating: > 0 } linkedMovie ? linkedMovie.Rating
+            : null;
+
         double? rating = Settings.CriticRatingMode switch
         {
-            CriticRatingMode.TMDB => series.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault() is { Rating: > 0 } tmdbSeries ? tmdbSeries.Rating : null,
-            CriticRatingMode.AniList => MetadataSource.TryGet("anilist", out var anilistSource) && series.GetLinkedSeries(anilistSource).FirstOrDefault() is { Rating: > 0 } anilistSeries
-                ? anilistSeries.Rating
-                : null,
+            CriticRatingMode.TMDB => ResolveSeriesOrMovieRating(MetadataSource.TMDB),
+            CriticRatingMode.AniList => MetadataSource.TryGet("anilist", out var anilistSource) ? ResolveSeriesOrMovieRating(anilistSource) : null,
             CriticRatingMode.AniDB => series.Rating > 0 ? series.Rating : null,
             _ => null,
         };
