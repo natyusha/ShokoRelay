@@ -292,6 +292,14 @@ public class VfsWatcher(
     /// <param name="event">Event parameters containing the series and ordering identifiers.</param>
     private void OnPreferredOrderingChanged(object? sender, PreferredOrderingChangedEventArgs @event)
     {
+        if (@event.SeriesID.Source == MetadataSource.Shoko && metadataService.GetEntry<IShokoSeries>(@event.SeriesID) is { } directShokoSeries)
+        {
+            int primaryId = directShokoSeries.GetPrimaryId(metadataService);
+            logger.LogDebug("VFS: Shoko preferred ordering changed ({SeriesId} -> {OrderingId}) -> Queueing VFS update", @event.SeriesID, @event.OrderingID?.ID ?? "default");
+            EnqueueSeries([primaryId], invalidateMetadata: true);
+            return;
+        }
+
         if (!EnforceTmdbNumbering || @event.SeriesID.Source != MetadataSource.TMDB || metadataService.GetSeries(@event.SeriesID) is not { } tmdbSeries)
             return;
 

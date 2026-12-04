@@ -550,8 +550,14 @@ public class MetadataController(
         if (mapping == null)
             return (episode, partIndex, null);
 
-        // Handle Episode Groups (One Shoko ID mapped to multiple TMDB IDs, bypassed when custom VFS overrides dictate coordinates)
-        if (EnforceTmdbNumbering && mapping.Episodes.Count == 1 && !OverrideHelper.HasCustomCoords(episode, MetadataService) && episode.GetLinkedEpisodes(MetadataSource.TMDB) is { Count: > 1 } tmdbEpisodesList)
+        // Handle Episode Groups (One Shoko ID mapped to multiple TMDB IDs, bypassed when custom VFS overrides or Shoko ordering dictate coordinates)
+        if (
+            EnforceTmdbNumbering
+            && context.ShokoOrdering == null
+            && mapping.Episodes.Count == 1
+            && !OverrideHelper.HasCustomCoords(episode, MetadataService)
+            && episode.GetLinkedEpisodes(MetadataSource.TMDB) is { Count: > 1 } tmdbEpisodesList
+        )
         {
             string? preferredOrderingId = MapHelper.GetPreferredTmdbOrderingId(context.Series);
             var tmdbEpisodes = SelectPreferredTmdbOrdering(tmdbEpisodesList, preferredOrderingId);

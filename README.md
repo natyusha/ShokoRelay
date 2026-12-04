@@ -237,7 +237,7 @@ Applying a hyphenated suffix to the image that matches Plex's naming conventions
 - The Provider Framework fully supports TMDB ratings but there is no support for custom rating sources like AniDB
 - To mitigate this the **Apply Critic Ratings** button in the "Quick Actions" section of the dashboard is available
   - This will add generic ratings to every series/episode (when available) in Plex which are what is used when sorting by "Critic Rating" in the UI
-- The rating source for this can be configured (or disabled) under **Critic Rating Mode** in the Provider Settings
+- The rating source for this can be configured (or disabled) under **Critic Rating Mode** in the Provider Settings (AniDB, TMDB, or AniList)
 - _Requires Plex authentication_
 
 ### Plex Image Sync
@@ -492,9 +492,9 @@ With `TMDB Episode Numbering` enabled in the Advanced Provider Settings the foll
 
 If you don't have any TMDB links in Shoko it is recommended that you start off with a curated list before auto linking. Simply navigate to **Settings > Metadata > Cross-References** in Shoko and import the following file: [**Shoko: AniDB → TMDB Mappings**](https://gist.github.com/natyusha/129848213161c57101c9f39ed3f263ed)
 
-#### Alternate TMDB Episode Ordering
+### Alternate Episode Ordering
 
-If you aren't happy with TMDB's default episode/season structure for a series, you can change it to an alternate.\
+If you aren't happy with the default episode/season structure for a series, you can choose an alternate TMDB ordering or create a custom User ordering in Shoko.\
 [**Additional Info Here**](https://docs.shokoanime.com/shoko-server/tmdb-features#alternate-episode-ordering)
 
 > [!NOTE]

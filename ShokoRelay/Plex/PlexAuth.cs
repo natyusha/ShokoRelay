@@ -578,16 +578,6 @@ public class PlexAuth(HttpClient httpClient, ConfigProvider configProvider, ILog
         return request;
     }
 
-    /// <summary>Extracts a property from a JSON element as a string regardless of whether it is encoded as a string or number.</summary>
-    /// <param name="element">The JSON object element.</param>
-    /// <param name="propertyName">The property name to look up.</param>
-    /// <returns>The property value as a string, or null if absent.</returns>
-    private static string? GetJsonString(JsonElement element, string propertyName) =>
-        !element.TryGetProperty(propertyName, out var prop) ? null
-        : prop.ValueKind == JsonValueKind.String ? prop.GetString()
-        : prop.ValueKind == JsonValueKind.Number ? prop.GetRawText()
-        : null;
-
     /// <summary>Reads and deserializes a JSON HTTP response body into a strongly-typed object with error logging.</summary>
     /// <typeparam name="T">The target type to deserialize the response content into.</typeparam>
     /// <param name="response">The HTTP response message to read from.</param>
@@ -609,6 +599,16 @@ public class PlexAuth(HttpClient httpClient, ConfigProvider configProvider, ILog
             return default;
         }
     }
+
+    /// <summary>Extracts a property from a JSON element as a string regardless of whether it is encoded as a string or number.</summary>
+    /// <param name="element">The JSON object element.</param>
+    /// <param name="propertyName">The property name to look up.</param>
+    /// <returns>The property value as a string, or null if absent.</returns>
+    private static string? GetJsonString(JsonElement element, string propertyName) =>
+        !element.TryGetProperty(propertyName, out var prop) ? null
+        : prop.ValueKind == JsonValueKind.String ? prop.GetString()
+        : prop.ValueKind == JsonValueKind.Number ? prop.GetRawText()
+        : null;
 
     #endregion
 

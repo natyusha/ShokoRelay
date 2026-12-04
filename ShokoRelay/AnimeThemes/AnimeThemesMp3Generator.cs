@@ -160,15 +160,6 @@ public class AnimeThemesMp3Generator(
         }
     }
 
-    /// <summary>Updates a folder entry in the Theme.mp3 cache under the cache lock.</summary>
-    /// <param name="folderPath">Absolute path of the folder to update.</param>
-    /// <param name="value">The serialized slug and upgrade metadata value.</param>
-    private void SetCacheEntry(string folderPath, string value)
-    {
-        lock (_cacheLock)
-            _themeMp3Cache?[folderPath] = value;
-    }
-
     /// <summary>Forces a re-scan of all managed folder roots and rebuilds the dictionary cache.</summary>
     private void RefreshThemeMp3CacheInternal()
     {
@@ -247,6 +238,15 @@ public class AnimeThemesMp3Generator(
             VfsShared.WriteLinesAtomic(ThemeCacheFilePath, _themeMp3Cache.Select(entry => string.IsNullOrEmpty(entry.Value) ? entry.Key : $"{entry.Key}|{entry.Value}"));
         }
         catch { }
+    }
+
+    /// <summary>Updates a folder entry in the Theme.mp3 cache under the cache lock.</summary>
+    /// <param name="folderPath">Absolute path of the folder to update.</param>
+    /// <param name="value">The serialized slug and upgrade metadata value.</param>
+    private void SetCacheEntry(string folderPath, string value)
+    {
+        lock (_cacheLock)
+            _themeMp3Cache?[folderPath] = value;
     }
 
     #endregion
@@ -757,6 +757,23 @@ public class AnimeThemesMp3Generator(
 
     #region Internal Helpers
 
+    /// <summary>Finds the first allowed, non-ignored video file inside the specified folder.</summary>
+    /// <param name="folder">The folder path to search.</param>
+    /// <param name="recursive">Whether to search subdirectories recursively.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The resolved physical video path, or <c>null</c> if none was found.</returns>
+    private string? FindFirstVideoInFolder(string folder, bool recursive, CancellationToken cancellationToken)
+    {
+        var listingOptions = new FileSystemListingOptions
+        {
+            Recursive = recursive,
+            Filter = entry => !VfsShared.IsPathIgnored(entry.Path, videoService, Settings, relativeTo: folder, isDirectory: entry.IsDirectory, fileSystem: fileSystem),
+        };
+        return fileSystem
+            .GetFilePaths(folder, listingOptions, cancellationToken)
+            .FirstOrDefault(file => videoService.IsAllowedVideoExtension(file) && !VfsShared.IsPathIgnored(file, videoService, Settings, fileSystem: fileSystem));
+    }
+
     /// <summary>Schedules a single detached Plex metadata refresh pass after <see cref="AdvancedConfig.PlexScanDelay"/> for newly generated themes.</summary>
     /// <param name="seriesIds">The distinct Shoko series IDs whose Plex metadata should be refreshed.</param>
     private void RefreshGeneratedSeriesInPlex(IReadOnlyCollection<int> seriesIds)
@@ -781,23 +798,6 @@ public class AnimeThemesMp3Generator(
                     logger.LogWarning(exception, "AnimeThemes MP3: Failed to trigger Plex refresh for series [{LocalId}]", seriesId);
                 }
         });
-    }
-
-    /// <summary>Finds the first allowed, non-ignored video file inside the specified folder.</summary>
-    /// <param name="folder">The folder path to search.</param>
-    /// <param name="recursive">Whether to search subdirectories recursively.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>The resolved physical video path, or <c>null</c> if none was found.</returns>
-    private string? FindFirstVideoInFolder(string folder, bool recursive, CancellationToken cancellationToken)
-    {
-        var listingOptions = new FileSystemListingOptions
-        {
-            Recursive = recursive,
-            Filter = entry => !VfsShared.IsPathIgnored(entry.Path, videoService, Settings, relativeTo: folder, isDirectory: entry.IsDirectory, fileSystem: fileSystem),
-        };
-        return fileSystem
-            .GetFilePaths(folder, listingOptions, cancellationToken)
-            .FirstOrDefault(file => videoService.IsAllowedVideoExtension(file) && !VfsShared.IsPathIgnored(file, videoService, Settings, fileSystem: fileSystem));
     }
 
     #endregion

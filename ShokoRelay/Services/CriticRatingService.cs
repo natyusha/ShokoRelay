@@ -22,6 +22,7 @@ public sealed record RatingChange(string Title, string Type, string RatingKey, d
 /// <param name="ErrorsList">List of specific error messages.</param>
 /// <param name="AppliedChanges">List of detailed rating changes.</param>
 /// <param name="TotalElapsed">The total time elapsed during the task.</param>
+/// <param name="DryRun">Whether the run was executed as a dry run without modifying Plex.</param>
 public sealed record ApplyRatingsResult(
     int ProcessedShows,
     int UpdatedShows,
@@ -30,7 +31,8 @@ public sealed record ApplyRatingsResult(
     int Errors,
     List<string> ErrorsList,
     List<RatingChange> AppliedChanges,
-    TimeSpan TotalElapsed
+    TimeSpan TotalElapsed,
+    bool DryRun = false
 );
 
 #endregion
@@ -55,13 +57,15 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
     /// <param name="allowedSeriesIds">Optional collection of series IDs to limit processing to.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <param name="progress">Optional progress reporter (0 to 100).</param>
+    /// <param name="dryRun">If true, previews rating changes without modifying Plex.</param>
     /// <returns>An <see cref="ApplyRatingsResult"/> with counters and error details.</returns>
-    public async Task<ApplyRatingsResult> ApplyRatingsAsync(IEnumerable<int>? allowedSeriesIds = null, CancellationToken cancellationToken = default, IProgress<decimal>? progress = null)
+    public async Task<ApplyRatingsResult> ApplyRatingsAsync(IEnumerable<int>? allowedSeriesIds = null, CancellationToken cancellationToken = default, IProgress<decimal>? progress = null, bool dryRun = false)
     {
         const string TaskName = ShokoRelayConstants.TaskPlexRatingsApply;
         await _applyLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         bool startedTask = TaskHelper.StartTask(TaskName);
-        logger.LogInformation("CriticRatingService: Starting task...");
+        string logPrefix = dryRun ? "[DRYRUN] " : "";
+        logger.LogInformation("CriticRatingService: {Prefix}Starting task...", logPrefix);
         var stopwatch = Stopwatch.StartNew();
         progress?.Report(0);
         try
@@ -72,11 +76,11 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
             var counters = new RatingCounters();
 
             if (!plexClient.IsEnabled)
-                return new ApplyRatingsResult(0, 0, 0, 0, 0, errorsList, appliedChanges, stopwatch.Elapsed);
+                return new ApplyRatingsResult(0, 0, 0, 0, 0, errorsList, appliedChanges, stopwatch.Elapsed, dryRun);
 
             var allowedSet = allowedSeriesIds != null ? new HashSet<int>(allowedSeriesIds.Select(id => OverrideHelper.GetPrimary(id, metadataService))) : null;
             if (allowedSet is { Count: 0 })
-                return new ApplyRatingsResult(0, 0, 0, 0, 0, errorsList, appliedChanges, stopwatch.Elapsed);
+                return new ApplyRatingsResult(0, 0, 0, 0, 0, errorsList, appliedChanges, stopwatch.Elapsed, dryRun);
 
             var targets = plexClient.GetConfiguredTargets();
             var targetStages = progress.InStages([.. Enumerable.Repeat(1m, Math.Max(1, targets.Count))]);
@@ -108,7 +112,18 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                                             .GetMetadataItemsAsync(target, $"/library/metadata/{ratingKey}?X-Plex-Container-Start=0&X-Plex-Container-Size=1", cancellationToken)
                                             .ConfigureAwait(false)
                                     )
-                                        await ProcessEpisodeOrMovieRatingAsync(movieItem, target, isMovie: true, allowedSet, preferredOrderingIdCache, counters, appliedChanges, errorsList, cancellationToken)
+                                        await ProcessEpisodeOrMovieRatingAsync(
+                                                movieItem,
+                                                target,
+                                                isMovie: true,
+                                                allowedSet,
+                                                preferredOrderingIdCache,
+                                                counters,
+                                                appliedChanges,
+                                                errorsList,
+                                                dryRun,
+                                                cancellationToken
+                                            )
                                             .ConfigureAwait(false);
                                 }
                                 finally
@@ -128,14 +143,25 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                                             .GetMetadataItemsAsync(target, $"/library/metadata/{ratingKey}?X-Plex-Container-Start=0&X-Plex-Container-Size=1", cancellationToken)
                                             .ConfigureAwait(false)
                                     )
-                                        await ProcessShowRatingAsync(showItem, target, allowedSet, counters, appliedChanges, errorsList, cancellationToken).ConfigureAwait(false);
+                                        await ProcessShowRatingAsync(showItem, target, allowedSet, counters, appliedChanges, errorsList, dryRun, cancellationToken).ConfigureAwait(false);
 
                                     foreach (
                                         var episodeItem in await plexClient
                                             .GetMetadataItemsAsync(target, $"/library/metadata/{ratingKey}/allLeaves?X-Plex-Container-Start=0&X-Plex-Container-Size=5000", cancellationToken)
                                             .ConfigureAwait(false)
                                     )
-                                        await ProcessEpisodeOrMovieRatingAsync(episodeItem, target, isMovie: false, allowedSet, preferredOrderingIdCache, counters, appliedChanges, errorsList, cancellationToken)
+                                        await ProcessEpisodeOrMovieRatingAsync(
+                                                episodeItem,
+                                                target,
+                                                isMovie: false,
+                                                allowedSet,
+                                                preferredOrderingIdCache,
+                                                counters,
+                                                appliedChanges,
+                                                errorsList,
+                                                dryRun,
+                                                cancellationToken
+                                            )
                                             .ConfigureAwait(false);
                                 }
                                 finally
@@ -156,7 +182,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                         {
                             try
                             {
-                                await ProcessShowRatingAsync(showItem, target, allowedSet, counters, appliedChanges, errorsList, cancellationToken).ConfigureAwait(false);
+                                await ProcessShowRatingAsync(showItem, target, allowedSet, counters, appliedChanges, errorsList, dryRun, cancellationToken).ConfigureAwait(false);
                             }
                             finally
                             {
@@ -168,7 +194,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                         {
                             try
                             {
-                                await ProcessEpisodeOrMovieRatingAsync(episodeItem, target, isMovie: false, allowedSet, preferredOrderingIdCache, counters, appliedChanges, errorsList, cancellationToken)
+                                await ProcessEpisodeOrMovieRatingAsync(episodeItem, target, isMovie: false, allowedSet, preferredOrderingIdCache, counters, appliedChanges, errorsList, dryRun, cancellationToken)
                                     .ConfigureAwait(false);
                             }
                             finally
@@ -187,7 +213,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                         {
                             try
                             {
-                                await ProcessEpisodeOrMovieRatingAsync(movieItem, target, isMovie: true, allowedSet, preferredOrderingIdCache, counters, appliedChanges, errorsList, cancellationToken)
+                                await ProcessEpisodeOrMovieRatingAsync(movieItem, target, isMovie: true, allowedSet, preferredOrderingIdCache, counters, appliedChanges, errorsList, dryRun, cancellationToken)
                                     .ConfigureAwait(false);
                             }
                             finally
@@ -211,12 +237,23 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
             stopwatch.Stop();
             targetStages.Complete();
             logger.LogInformation(
-                "CriticRatingService: Task finished -> Updated {SeriesCount} series and {EpisodeCount} episodes in {Elapsed}ms",
+                "CriticRatingService: {Prefix}Task finished -> Updated {SeriesCount} series and {EpisodeCount} episodes in {Elapsed}ms",
+                logPrefix,
                 counters.UpdatedShows,
                 counters.UpdatedEpisodes,
                 stopwatch.ElapsedMilliseconds
             );
-            return new ApplyRatingsResult(counters.ProcessedShows, counters.UpdatedShows, counters.ProcessedEpisodes, counters.UpdatedEpisodes, counters.Errors, errorsList, appliedChanges, stopwatch.Elapsed);
+            return new ApplyRatingsResult(
+                counters.ProcessedShows,
+                counters.UpdatedShows,
+                counters.ProcessedEpisodes,
+                counters.UpdatedEpisodes,
+                counters.Errors,
+                errorsList,
+                appliedChanges,
+                stopwatch.Elapsed,
+                dryRun
+            );
         }
         finally
         {
@@ -256,6 +293,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
     /// <param name="counters">Shared execution counters.</param>
     /// <param name="appliedChanges">Collection recording applied rating changes.</param>
     /// <param name="errorsList">Collection recording error messages.</param>
+    /// <param name="dryRun">If true, previews rating changes without modifying Plex.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     private async Task ProcessShowRatingAsync(
         PlexMetadataItem item,
@@ -264,6 +302,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
         RatingCounters counters,
         List<RatingChange> appliedChanges,
         List<string> errorsList,
+        bool dryRun,
         CancellationToken cancellationToken
     )
     {
@@ -287,6 +326,9 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
         double? rating = Settings.CriticRatingMode switch
         {
             CriticRatingMode.TMDB => series.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault() is { Rating: > 0 } tmdbSeries ? tmdbSeries.Rating : null,
+            CriticRatingMode.AniList => MetadataSource.TryGet("anilist", out var anilistSource) && series.GetLinkedSeries(anilistSource).FirstOrDefault() is { Rating: > 0 } anilistSeries
+                ? anilistSeries.Rating
+                : null,
             CriticRatingMode.AniDB => series.Rating > 0 ? series.Rating : null,
             _ => null,
         };
@@ -303,11 +345,17 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
             return;
         }
 
-        if (await ApplyRatingAsync(item.RatingKey!, rating, target, cancellationToken).ConfigureAwait(false))
+        if (dryRun || await ApplyRatingAsync(item.RatingKey!, rating, target, cancellationToken).ConfigureAwait(false))
         {
             counters.UpdatedShows++;
             appliedChanges.Add(new RatingChange($"{series.GetDisplayTitle() ?? "Unknown"} [{series.LocalID}]", "Series", item.RatingKey!, item.Rating, rating));
-            logger.LogInformation("CriticRatingService: Updated series -> {Title} [{LocalId}] to {Rating}", series.GetDisplayTitle(), series.LocalID, rating?.ToString("F2") ?? "n/a");
+            logger.LogInformation(
+                "CriticRatingService: {Prefix}Updated series -> {Title} [{LocalId}] to {Rating}",
+                dryRun ? "[DRYRUN] " : "",
+                series.GetDisplayTitle(),
+                series.LocalID,
+                rating?.ToString("F2") ?? "n/a"
+            );
         }
         else
         {
@@ -326,6 +374,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
     /// <param name="appliedChanges">Collection recording applied rating changes.</param>
     /// <param name="errorsList">Collection recording error messages.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="dryRun">If true, previews rating changes without modifying Plex.</param>
     private async Task ProcessEpisodeOrMovieRatingAsync(
         PlexMetadataItem item,
         PlexLibraryTarget target,
@@ -335,6 +384,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
         RatingCounters counters,
         List<RatingChange> appliedChanges,
         List<string> errorsList,
+        bool dryRun,
         CancellationToken cancellationToken
     )
     {
@@ -350,22 +400,26 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
             return;
 
         counters.ProcessedEpisodes++;
+        double? ResolveSourceRating(MetadataSource source) =>
+            (episode.GetLinkedMovies(source).FirstOrDefault() ?? episode.Series?.GetLinkedMovies(source).FirstOrDefault()) is { Rating: > 0 } linkedMovie ? linkedMovie.Rating
+            : episode.GetLinkedEpisodes(source).FirstOrDefault() is { Rating: > 0 } linkedEpisode ? linkedEpisode.Rating
+            : episode.Series?.GetLinkedSeries(source).FirstOrDefault() is { Rating: > 0 } linkedSeries ? linkedSeries.Rating
+            : null;
+
         double? rating = isMovie
             ? Settings.CriticRatingMode switch
             {
-                CriticRatingMode.TMDB => (episode.GetLinkedMovies(MetadataSource.TMDB)?.FirstOrDefault() ?? episode.Series?.GetLinkedMovies(MetadataSource.TMDB)?.FirstOrDefault()) is { Rating: > 0 } tmdbMovie
-                    ? tmdbMovie.Rating
-                    : (
-                        episode.GetLinkedEpisodes(MetadataSource.TMDB)?.FirstOrDefault() is { Rating: > 0 } tmdbEpisode
-                            ? tmdbEpisode.Rating
-                            : (episode.Series?.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault() is { Rating: > 0 } tmdbSeries ? tmdbSeries.Rating : null)
-                    ),
+                CriticRatingMode.TMDB => ResolveSourceRating(MetadataSource.TMDB),
+                CriticRatingMode.AniList => MetadataSource.TryGet("anilist", out var anilistSource) ? ResolveSourceRating(anilistSource) : null,
                 CriticRatingMode.AniDB => episode.Rating > 0 ? episode.Rating : (episode.Series?.Rating > 0 ? episode.Series.Rating : null),
                 _ => null,
             }
             : Settings.CriticRatingMode switch
             {
                 CriticRatingMode.TMDB => episode.GetLinkedEpisodes(MetadataSource.TMDB)?.FirstOrDefault() is { Rating: > 0 } tmdbEpisode ? tmdbEpisode.Rating : null,
+                CriticRatingMode.AniList => MetadataSource.TryGet("anilist", out var anilistSource) && episode.GetLinkedEpisodes(anilistSource).FirstOrDefault() is { Rating: > 0 } anilistEpisode
+                    ? anilistEpisode.Rating
+                    : null,
                 CriticRatingMode.AniDB => episode.Rating > 0 ? episode.Rating : null,
                 _ => null,
             };
@@ -381,13 +435,13 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
             return;
         }
 
-        if (await ApplyRatingAsync(item.RatingKey!, rating, target, cancellationToken).ConfigureAwait(false))
+        if (dryRun || await ApplyRatingAsync(item.RatingKey!, rating, target, cancellationToken).ConfigureAwait(false))
         {
             counters.UpdatedEpisodes++;
             appliedChanges.Add(
                 new RatingChange($"{episode.Series?.GetDisplayTitle()} [{episode.ShokoSeriesID}] - S{coords.Season:D2}E{coords.Episode:D2}", isMovie ? "Movie" : "Episode", item.RatingKey!, item.Rating, rating)
             );
-            logger.LogTrace("CriticRatingService: Updated {Kind} -> {LogName} to {Rating}", kindLabel, episodeLogName, rating?.ToString("F2") ?? "n/a");
+            logger.LogTrace("CriticRatingService: {Prefix}Updated {Kind} -> {LogName} to {Rating}", dryRun ? "[DRYRUN] " : "", kindLabel, episodeLogName, rating?.ToString("F2") ?? "n/a");
         }
         else
         {
@@ -395,6 +449,12 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
             errorsList.Add($"CriticRatingService: Failed update for {kindLabel} -> {episodeLogName}");
         }
     }
+
+    /// <summary>Determines if a rating update is needed by comparing the current Plex value to the target Shoko value.</summary>
+    /// <param name="plex">The current Plex rating.</param>
+    /// <param name="shoko">The target Shoko rating.</param>
+    /// <returns>True if the rating differs significantly.</returns>
+    private static bool NeedsRatingUpdate(double? plex, double? shoko) => shoko.HasValue ? (!plex.HasValue || Math.Abs(plex.Value - shoko.Value) > 0.05) : (plex.HasValue && plex.Value > 0.05);
 
     /// <summary>Pushes a rating value to a specific Plex metadata item.</summary>
     /// <param name="key">The Plex rating key.</param>
@@ -420,12 +480,6 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
             return false;
         }
     }
-
-    /// <summary>Determines if a rating update is needed by comparing the current Plex value to the target Shoko value.</summary>
-    /// <param name="plex">The current Plex rating.</param>
-    /// <param name="shoko">The target Shoko rating.</param>
-    /// <returns>True if the rating differs significantly.</returns>
-    private static bool NeedsRatingUpdate(double? plex, double? shoko) => shoko.HasValue ? (!plex.HasValue || Math.Abs(plex.Value - shoko.Value) > 0.05) : (plex.HasValue && plex.Value > 0.05);
 
     #endregion
 }

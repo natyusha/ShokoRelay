@@ -56,6 +56,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
     /// <param name="IsAdult">Whether the series is flagged as adult content.</param>
     /// <param name="FileData">The mapping data for the series' files.</param>
     /// <param name="PreferredOrderingId">The preferred TMDB alternate ordering identifier, if configured.</param>
+    /// <param name="ShokoOrdering">The active non-default Shoko ordering on the primary series, if configured.</param>
     public record SeriesContext(
         IShokoSeries Series,
         ISeries? TmdbSeries,
@@ -64,7 +65,8 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
         string ContentRating,
         bool IsAdult,
         MapHelper.SeriesFileData FileData,
-        string? PreferredOrderingId
+        string? PreferredOrderingId,
+        IOrdering? ShokoOrdering = null
     );
 
     /// <summary>Resolves a Plex-style ratingKey into a <see cref="SeriesContext"/>.</summary>
@@ -84,9 +86,10 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             var tmdbSeries = primarySeries.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault() ?? primarySeries.AsTmdb();
             var tmdbMovie = primarySeries.GetLinkedMovies(MetadataSource.TMDB)?.FirstOrDefault() ?? primarySeries.Episodes.FirstOrDefault()?.GetLinkedMovies(MetadataSource.TMDB)?.FirstOrDefault();
             var fileData = MapHelper.GetConsolidatedSeriesFileData(primarySeries, metadataService);
-            var preferredOrderingId = MapHelper.GetPreferredTmdbOrderingId(primarySeries);
+            var shokoOrdering = MapHelper.GetPreferredShokoOrdering(primarySeries);
+            var preferredOrderingId = shokoOrdering == null ? MapHelper.GetPreferredTmdbOrderingId(primarySeries) : null;
             var (rating, isAdult) = ContentRatingHelper.GetContentRatingAndAdult(primarySeries, tmdbMovie ?? (tmdbSeries as IWithContentRatings));
-            return new SeriesContext(primarySeries, tmdbSeries, tmdbMovie, TextHelper.ResolveFullSeriesTitles(primarySeries), rating ?? "", isAdult, fileData, preferredOrderingId);
+            return new SeriesContext(primarySeries, tmdbSeries, tmdbMovie, TextHelper.ResolveFullSeriesTitles(primarySeries), rating ?? "", isAdult, fileData, preferredOrderingId, shokoOrdering);
         }
 
         var globalSettings = configProvider.GetSettings();
@@ -343,30 +346,27 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
         var seasonDate = context.FileData.GetForSeason(seasonNumber).SelectMany(mapping => mapping.Episodes).Where(episode => episode.AirDate.HasValue).Min(episode => episode.AirDate);
         string? seasonSummary = null;
 
-        // When using VFS overrides find a Shoko series in the group which contains the TMDB metadata for the requisite season number.
-        bool ignoreTmdb = !string.IsNullOrEmpty(context.PreferredOrderingId);
-        ISeason? tmdbSeason = !ignoreTmdb ? FindTmdbSeason(series, seasonNumber) : null;
+        // Prefer custom Shoko ordering group metadata when active; otherwise look up TMDB season metadata
+        var (activeSeason, tmdbSeason, useSeasonArt) = ResolveActiveSeason(context, seasonNumber);
 
-        if (tmdbSeason != null)
+        if (activeSeason != null)
         {
-            if (TextHelper.GetTitleByLanguage(tmdbSeason, Settings.TmdbSeasonTitleLanguage) is { Length: > 0 } resolvedSeasonTitle)
+            if (TextHelper.GetTitleByLanguage(activeSeason, Settings.TmdbSeasonTitleLanguage) is { Length: > 0 } resolvedSeasonTitle)
                 seasonTitle = resolvedSeasonTitle;
-            seasonSummary = TextHelper.GetSanitizedDescription(tmdbSeason);
+            seasonSummary = TextHelper.GetSanitizedDescription(activeSeason);
         }
 
         List<string>? posters =
-            (Settings.TmdbSeasonPosters && tmdbSeason != null)
+            activeSeason != null && useSeasonArt
                 ?
                 [
                     .. ImageHelper
-                        .FilterImagesByLanguage(tmdbSeason.GetAvailableImages(ImageEntityType.Primary), Settings.TmdbImageLanguage, true)
+                        .FilterImagesByLanguage(activeSeason.GetAvailableImages(ImageEntityType.Primary), Settings.TmdbImageLanguage, true)
                         .Select(image => ImageHelper.GetImageUrl(image, forceRemote: true)),
                 ]
                 : null;
 
-        string? thumb = null;
-        if (Settings.TmdbSeasonPosters && tmdbSeason != null)
-            thumb = tmdbSeason.GetPreferredImageUrl(ImageEntityType.Primary, Settings.TmdbImageLanguage);
+        string? thumb = activeSeason != null && useSeasonArt ? activeSeason.GetPreferredImageUrl(ImageEntityType.Primary, Settings.TmdbImageLanguage) : null;
         // csharpier-ignore
         return new()
         {
@@ -441,10 +441,10 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
                 ? movieOverview
                 : TextHelper.GetDescriptionByLanguage(actualSeries, Settings.DescriptionLanguage);
 
-        ISeason? tmdbSeason = mapped.Season >= 0 && string.IsNullOrEmpty(context.PreferredOrderingId) ? FindTmdbSeason(series, mapped.Season) : null;
+        var (activeSeason, _, useSeasonArt) = ResolveActiveSeason(context, mapped.Season);
         string parentTitle =
-            tmdbSeason != null && TextHelper.GetTitleByLanguage(tmdbSeason, Settings.TmdbSeasonTitleLanguage) is { Length: > 0 } resolvedParentTitle ? resolvedParentTitle : GetSeasonFolder(mapped.Season);
-        string? parentThumb = Settings.TmdbSeasonPosters ? tmdbSeason?.GetPreferredImageUrl(ImageEntityType.Primary, Settings.TmdbImageLanguage) : null;
+            activeSeason != null && TextHelper.GetTitleByLanguage(activeSeason, Settings.TmdbSeasonTitleLanguage) is { Length: > 0 } resolvedParentTitle ? resolvedParentTitle : GetSeasonFolder(mapped.Season);
+        string? parentThumb = activeSeason != null && useSeasonArt ? activeSeason.GetPreferredImageUrl(ImageEntityType.Primary, Settings.TmdbImageLanguage) : null;
 
         string? thumb = Settings.TmdbThumbnails
             ? (episode.GetPreferredImageUrl(ImageEntityType.Backdrop, Settings.TmdbImageLanguage) ?? tmdbMovie?.GetPreferredImageUrl(ImageEntityType.Backdrop, Settings.TmdbImageLanguage))
@@ -535,9 +535,10 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
 
         foreach (var mapping in context.FileData.GetForSeason(seasonNumber))
         {
-            // TMDB Episode Groups: One Shoko episode maps to multiple TMDB entries (bypassed when custom VFS overrides dictate coordinates).
+            // TMDB Episode Groups: One Shoko episode maps to multiple TMDB entries (bypassed when custom VFS overrides or Shoko ordering dictate coordinates).
             if (
                 enforceTmdb
+                && context.ShokoOrdering == null
                 && mapping.Episodes.Count == 1
                 && mapping.PrimaryEpisode is IShokoEpisode shokoEpisode
                 && !OverrideHelper.HasCustomCoords(shokoEpisode, metadataService: metadataService)
@@ -582,18 +583,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
 
     #region Key & Array Builders
 
-    /// <summary>Generates a deduplicated, non-null array of Plex-compatible external cross-reference object GUIDs.</summary>
-    /// <param name="rawIds">A collection of potential raw external resource paths.</param>
-    /// <returns>An array of cross-reference objects containing valid GUIDs.</returns>
-    private static object[] CreateXrefGuids(params string?[] rawIds) => [.. rawIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase).Select(id => (object)new { id })];
-
-    /// <summary>Deduplicates and formats a collection of strings into an array of anonymous tags for Plex.</summary>
-    /// <param name="tags">The source tag names to process.</param>
-    /// <returns>An array of anonymous tag objects, or null if empty.</returns>
-    private static object[]? CreateTagArray(IEnumerable<string>? tags) =>
-        tags?.Where(tag => !string.IsNullOrWhiteSpace(tag)).Distinct(StringComparer.OrdinalIgnoreCase).Select(tag => (object)new { tag }).ToArray() is { Length: > 0 } arrayValue ? arrayValue : null;
-
-    /// <summary>Builds an array of external cross-reference GUIDs (AniDB/TMDB/TVDB/IMDB) for a series or movie.</summary>
+    /// <summary>Builds an array of external cross-reference GUIDs across all sources available in Shoko for a series or movie.</summary>
     /// <param name="series">The Shoko series metadata.</param>
     /// <param name="tmdbSeries">The TMDB series metadata object.</param>
     /// <param name="tmdbMovie">The optional TMDB movie metadata override.</param>
@@ -601,40 +591,67 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
     /// <returns>An array of objects containing external IDs.</returns>
     private object[] BuildXrefGuidArray(IShokoSeries series, ISeries? tmdbSeries = null, IMovie? tmdbMovie = null, IEpisode? movieEpisode = null)
     {
-        string? anidbGuid =
-            movieEpisode is IShokoEpisode { AnidbEpisodeID: > 0 } shokoEpisode ? $"anidb://{shokoEpisode.AnidbEpisodeID}"
-            : movieEpisode is null && series.AnidbAnimeID > 0 ? $"anidb://{series.AnidbAnimeID}"
-            : null;
-        var resolvedMovie = tmdbMovie ?? series.GetLinkedMovies(MetadataSource.TMDB)?.FirstOrDefault();
-        return resolvedMovie != null ? CreateXrefGuids($"tmdb://{resolvedMovie.ID.ID}", resolvedMovie.GetCrossSourceID("imdb", MetadataEntityType.Movie) is { } imdbId ? $"imdb://{imdbId}" : null, anidbGuid)
-            : tmdbSeries != null ? CreateXrefGuids($"tmdb://{tmdbSeries.ID.ID}", tmdbSeries.GetCrossSourceID("tvdb", MetadataEntityType.Series) is { } seriesTvdbId ? $"tvdb://{seriesTvdbId}" : null, anidbGuid)
-            : CreateXrefGuids(anidbGuid);
+        var guids = new List<string?>();
+
+        void AddSeriesAndMalGuids()
+        {
+            foreach (var linkedSeries in series.LinkedSeries)
+                AddLinkedEntityGuids(guids, linkedSeries);
+            foreach (int malId in series.AnidbAnime?.MalIDs ?? [])
+                if (malId > 0)
+                    guids.Add($"mal://{malId}");
+            AddCrossSourceGuids(guids, series);
+        }
+
+        if (movieEpisode is IShokoEpisode shokoMovieEpisode)
+        {
+            var resolvedMovie = tmdbMovie ?? shokoMovieEpisode.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault() ?? series.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault();
+            if (resolvedMovie != null)
+            {
+                guids.Add($"tmdb://{resolvedMovie.ID.ID}");
+                guids.Add(resolvedMovie.GetCrossSourceID("imdb", MetadataEntityType.Movie) is { } imdbId ? $"imdb://{imdbId}" : null);
+                guids.Add(resolvedMovie.GetCrossSourceID("tvdb", MetadataEntityType.Movie) is { } movieTvdbId ? $"tvdb://{movieTvdbId}" : null);
+                AddCrossSourceGuids(guids, resolvedMovie);
+            }
+
+            foreach (var linkedMovie in shokoMovieEpisode.LinkedMovies)
+                AddLinkedEntityGuids(guids, linkedMovie);
+
+            if (shokoMovieEpisode.AnidbEpisodeID > 0)
+                guids.Add($"anidb://{shokoMovieEpisode.AnidbEpisodeID}");
+
+            AddCrossSourceGuids(guids, shokoMovieEpisode);
+
+            // Include series-level linked IDs (e.g. AniList/MAL) when the series represents a single standalone movie
+            if (!series.Episodes.Where(episode => episode.Type == EpisodeType.Episode).Skip(1).Any())
+                AddSeriesAndMalGuids();
+        }
+        else
+        {
+            var resolvedMovie = tmdbMovie ?? series.GetLinkedMovies(MetadataSource.TMDB)?.FirstOrDefault();
+            if (resolvedMovie != null)
+            {
+                guids.Add($"tmdb://{resolvedMovie.ID.ID}");
+                guids.Add(resolvedMovie.GetCrossSourceID("imdb", MetadataEntityType.Movie) is { } imdbId ? $"imdb://{imdbId}" : null);
+                AddCrossSourceGuids(guids, resolvedMovie);
+            }
+            if (tmdbSeries != null)
+            {
+                guids.Add($"tmdb://{tmdbSeries.ID.ID}");
+                guids.Add(tmdbSeries.GetCrossSourceID("tvdb", MetadataEntityType.Series) is { } seriesTvdbId ? $"tvdb://{seriesTvdbId}" : null);
+                AddCrossSourceGuids(guids, tmdbSeries);
+            }
+
+            if (series.AnidbAnimeID > 0)
+                guids.Add($"anidb://{series.AnidbAnimeID}");
+
+            AddSeriesAndMalGuids();
+            foreach (var linkedMovie in series.LinkedMovies)
+                AddLinkedEntityGuids(guids, linkedMovie);
+        }
+
+        return CreateXrefGuids([.. guids]);
     }
-
-    /// <summary>Builds an array of external cross-reference GUIDs (TMDB) for a season.</summary>
-    /// <param name="tmdbSeason">The TMDB season metadata object.</param>
-    /// <returns>An array of objects containing external IDs.</returns>
-    private object[] BuildSeasonXrefGuidArray(ISeason? tmdbSeason) => CreateXrefGuids(tmdbSeason?.ID.ID is { Length: > 0 } id ? $"tmdb://{id}" : null);
-
-    /// <summary>Builds an array of external cross-reference GUIDs (AniDB/TMDB/TVDB) for an episode.</summary>
-    /// <param name="episode">The Shoko episode metadata.</param>
-    /// <param name="tmdbEpisode">The pre-resolved TMDB episode metadata object.</param>
-    /// <param name="tmdbMovie">The optional TMDB movie metadata override.</param>
-    /// <param name="tmdbEpisodes">The pre-resolved collection of TMDB episodes mapped to the Shoko episode.</param>
-    /// <returns>An array of objects containing external IDs.</returns>
-    private object[] BuildEpisodeXrefGuidArray(IEpisode episode, IEpisode? tmdbEpisode, IMovie? tmdbMovie, IReadOnlyList<IEpisode>? tmdbEpisodes) =>
-        CreateXrefGuids([
-            tmdbEpisode != null ? $"tmdb://{tmdbEpisode.ID.ID}" : (tmdbMovie != null ? $"tmdb://{tmdbMovie.ID.ID}" : null),
-            tmdbEpisode?.GetCrossSourceID("tvdb", MetadataEntityType.Episode) is { } episodeTvdbId
-                ? $"tvdb://{episodeTvdbId}"
-                : (tmdbMovie?.GetCrossSourceID("tvdb", MetadataEntityType.Movie) is { } movieTvdbId ? $"tvdb://{movieTvdbId}" : null),
-            .. tmdbEpisodes is { Count: > 0 } list
-                ? list.SelectMany(linkedEpisode =>
-                    linkedEpisode.GetCrossSourceID("tvdb", MetadataEntityType.Episode) is { } tvdbId ? [$"tmdb://{linkedEpisode.ID.ID}", $"tvdb://{tvdbId}"] : new[] { $"tmdb://{linkedEpisode.ID.ID}" }
-                )
-                : [],
-            episode is IShokoEpisode { AnidbEpisodeID: > 0 } shokoEpisode ? $"anidb://{shokoEpisode.AnidbEpisodeID}" : null,
-        ]);
 
     /// <summary>Resolves production country codes to English names for a series or movie.</summary>
     /// <param name="series">The Shoko series metadata.</param>
@@ -660,23 +677,31 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             )
             : null;
 
-    /// <summary>Builds an array of similar anime titles and GUIDs for items that exist in the user's local Shoko collection.</summary>
+    /// <summary>Builds an array of similar anime titles and GUIDs across all linked metadata sources for items that exist in the user's local Shoko collection.</summary>
     /// <remarks>Only include similar anime if they actually exist in the local Shoko collection. This ensures Plex can successfully retrieve metadata and artwork for the linked items.</remarks>
     /// <param name="series">The Shoko series metadata.</param>
     /// <param name="agentScheme">Optional custom agent scheme override.</param>
     /// <returns>An array of objects containing guid and tag (title), or null if no local matches found.</returns>
-    private object[]? BuildSimilarArray(ISeries series, string? agentScheme = null) =>
-        series is IShokoSeries { AnidbAnime.Suggestions: { Count: > 0 } list }
-            ? list.Select(suggestion => suggestion.SuggestedID.TryGetNumericID(out int anidbId) ? metadataService.GetShokoSeriesByAnidbID(anidbId) : null)
-                .OfType<IShokoSeries>()
-                .Select(linkedSeries => metadataService.GetShokoSeriesByID(OverrideHelper.GetPrimary(linkedSeries.LocalID, metadataService)) ?? linkedSeries)
-                .DistinctBy(primarySeries => primarySeries.LocalID)
-                .Select(primarySeries => (object)new { guid = primarySeries.GetPlexGuid(agentScheme), tag = primarySeries.PreferredTitle?.Value ?? primarySeries.DefaultTitle?.Value })
-                .ToArray()
-                is { Length: > 0 } arrayValue
-                ? arrayValue
-                : null
-            : null;
+    private object[]? BuildSimilarArray(ISeries series, string? agentScheme = null)
+    {
+        if (series is not IShokoSeries { Suggestions: { Count: > 0 } list } shokoSeries)
+            return null;
+
+        int selfPrimaryId = OverrideHelper.GetPrimary(shokoSeries.LocalID, metadataService);
+        var resolved = list.Select(suggestion =>
+                suggestion.SuggestedID.Source == MetadataSource.AniDB
+                    ? (suggestion.SuggestedID.TryGetNumericID(out int anidbId) ? metadataService.GetShokoSeriesByAnidbID(anidbId) : null)
+                    : (suggestion.Suggested is ISeries suggestedSeries ? suggestedSeries.ShokoSeries.FirstOrDefault() : null)
+            )
+            .OfType<IShokoSeries>()
+            .Select(linkedSeries => metadataService.GetShokoSeriesByID(OverrideHelper.GetPrimary(linkedSeries.LocalID, metadataService)) ?? linkedSeries)
+            .Where(primarySeries => primarySeries.LocalID != selfPrimaryId)
+            .DistinctBy(primarySeries => primarySeries.LocalID)
+            .Select(primarySeries => (object)new { guid = primarySeries.GetPlexGuid(agentScheme), tag = primarySeries.PreferredTitle?.Value ?? primarySeries.DefaultTitle?.Value })
+            .ToArray();
+
+        return resolved.Length > 0 ? resolved : null;
+    }
 
     /// <summary>Extracts the broadcasting network information for a series.</summary>
     /// <param name="tmdbSeries">The TMDB series metadata object.</param>
@@ -708,6 +733,17 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
         return ratings.Count > 0 ? [.. ratings] : null;
     }
 
+    /// <summary>Resolves the active season metadata (preferring custom Shoko orderings over TMDB seasons) and whether season artwork should be used.</summary>
+    /// <param name="context">The resolved series context.</param>
+    /// <param name="seasonNumber">The target season number.</param>
+    /// <returns>The active season, optional TMDB season, and whether season posters/thumbs apply.</returns>
+    private (ISeason? ActiveSeason, ISeason? TmdbSeason, bool UseSeasonArt) ResolveActiveSeason(SeriesContext context, int seasonNumber)
+    {
+        ISeason? shokoSeason = seasonNumber >= 0 ? context.ShokoOrdering?.Seasons.FirstOrDefault(season => season.SeasonNumber == seasonNumber) : null;
+        ISeason? tmdbSeason = seasonNumber >= 0 && shokoSeason == null && string.IsNullOrEmpty(context.PreferredOrderingId) ? FindTmdbSeason(context.Series, seasonNumber) : null;
+        return (shokoSeason ?? tmdbSeason, tmdbSeason, shokoSeason != null || Settings.TmdbSeasonPosters);
+    }
+
     /// <summary>Finds the first linked TMDB season matching the specified season number across the series' override group.</summary>
     /// <param name="series">The primary Shoko series.</param>
     /// <param name="seasonNumber">The target season number.</param>
@@ -719,6 +755,89 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             .OfType<IShokoSeries>()
             .SelectMany(groupSeries => groupSeries.GetLinkedSeasons(MetadataSource.TMDB) ?? [])
             .FirstOrDefault(tmdbSeason => tmdbSeason.SeasonNumber == seasonNumber);
+
+    /// <summary>Builds an array of external cross-reference GUIDs for a season.</summary>
+    /// <param name="season">The season metadata object.</param>
+    /// <returns>An array of objects containing external IDs.</returns>
+    private object[] BuildSeasonXrefGuidArray(ISeason? season) => CreateXrefGuids(season?.ID.ID is { Length: > 0 } id && season.Source != MetadataSource.Shoko ? $"{season.Source.Value}://{id}" : null);
+
+    /// <summary>Builds an array of external cross-reference GUIDs across all sources available in Shoko for an episode.</summary>
+    /// <param name="episode">The Shoko episode metadata.</param>
+    /// <param name="tmdbEpisode">The pre-resolved TMDB episode metadata object.</param>
+    /// <param name="tmdbMovie">The optional TMDB movie metadata override.</param>
+    /// <param name="tmdbEpisodes">The pre-resolved collection of TMDB episodes mapped to the Shoko episode.</param>
+    /// <returns>An array of objects containing external IDs.</returns>
+    private object[] BuildEpisodeXrefGuidArray(IEpisode episode, IEpisode? tmdbEpisode, IMovie? tmdbMovie, IReadOnlyList<IEpisode>? tmdbEpisodes)
+    {
+        var guids = new List<string?>
+        {
+            tmdbEpisode != null ? $"tmdb://{tmdbEpisode.ID.ID}" : (tmdbMovie != null ? $"tmdb://{tmdbMovie.ID.ID}" : null),
+            tmdbEpisode?.GetCrossSourceID("tvdb", MetadataEntityType.Episode) is { } episodeTvdbId
+                ? $"tvdb://{episodeTvdbId}"
+                : (tmdbMovie?.GetCrossSourceID("tvdb", MetadataEntityType.Movie) is { } movieTvdbId ? $"tvdb://{movieTvdbId}" : null),
+        };
+
+        if (tmdbEpisodes is { Count: > 0 } list)
+            foreach (var linkedEpisode in list)
+            {
+                guids.Add($"tmdb://{linkedEpisode.ID.ID}");
+                if (linkedEpisode.GetCrossSourceID("tvdb", MetadataEntityType.Episode) is { } tvdbId)
+                    guids.Add($"tvdb://{tvdbId}");
+                AddCrossSourceGuids(guids, linkedEpisode);
+            }
+
+        if (episode is IShokoEpisode shokoEpisode)
+        {
+            if (shokoEpisode.AnidbEpisodeID > 0)
+                guids.Add($"anidb://{shokoEpisode.AnidbEpisodeID}");
+
+            foreach (var linkedEpisode in shokoEpisode.LinkedEpisodes)
+                AddLinkedEntityGuids(guids, linkedEpisode);
+
+            foreach (var linkedMovie in shokoEpisode.LinkedMovies)
+                AddLinkedEntityGuids(guids, linkedMovie);
+        }
+
+        AddCrossSourceGuids(guids, episode);
+
+        return CreateXrefGuids([.. guids]);
+    }
+
+    /// <summary>Appends a non-AniDB linked entity's own GUID and any cross-source GUIDs it carries.</summary>
+    /// <param name="guids">Target GUID list.</param>
+    /// <param name="entry">The linked metadata entry.</param>
+    private static void AddLinkedEntityGuids(List<string?> guids, IMetadata? entry)
+    {
+        if (entry == null || entry.Source == MetadataSource.AniDB)
+            return;
+
+        guids.Add($"{entry.Source.Value}://{entry.ID.ID}");
+        AddCrossSourceGuids(guids, entry as IWithCrossSources);
+    }
+
+    /// <summary>Appends non-AniDB cross-source GUIDs from an entry implementing <see cref="IWithCrossSources"/>.</summary>
+    /// <param name="guids">Target GUID list.</param>
+    /// <param name="entry">The metadata entry to inspect.</param>
+    private static void AddCrossSourceGuids(List<string?> guids, IWithCrossSources? entry)
+    {
+        if (entry == null)
+            return;
+
+        foreach (var crossId in entry.CrossSourceIDs)
+            if (crossId.Source != MetadataSource.AniDB)
+                guids.Add($"{crossId.Source.Value}://{crossId.ID}");
+    }
+
+    /// <summary>Generates a deduplicated, non-null array of Plex-compatible external cross-reference object GUIDs.</summary>
+    /// <param name="rawIds">A collection of potential raw external resource paths.</param>
+    /// <returns>An array of cross-reference objects containing valid GUIDs.</returns>
+    private static object[] CreateXrefGuids(params string?[] rawIds) => [.. rawIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase).Select(id => (object)new { id })];
+
+    /// <summary>Deduplicates and formats a collection of strings into an array of anonymous tags for Plex.</summary>
+    /// <param name="tags">The source tag names to process.</param>
+    /// <returns>An array of anonymous tag objects, or null if empty.</returns>
+    private static object[]? CreateTagArray(IEnumerable<string>? tags) =>
+        tags?.Where(tag => !string.IsNullOrWhiteSpace(tag)).Distinct(StringComparer.OrdinalIgnoreCase).Select(tag => (object)new { tag }).ToArray() is { Length: > 0 } arrayValue ? arrayValue : null;
 
     #endregion
 }

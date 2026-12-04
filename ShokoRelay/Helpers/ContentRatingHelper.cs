@@ -121,25 +121,36 @@ public static class ContentRatingHelper
                 return (contentRating, false);
         }
 
-        // Fallback to TMDB content ratings when assumed ratings are disabled or undetermined
-        var (tmdbRating, isTmdbAdult) = GetTmdbContentRating(series, fallbackRatings);
-        return !string.IsNullOrWhiteSpace(tmdbRating) ? (tmdbRating, isTmdbAdult) : (null, false);
+        // Fallback to TMDB (then AniList) content ratings when assumed ratings are disabled or undetermined
+        var (providerRating, isProviderAdult) = GetProviderContentRating(series, fallbackRatings);
+        return !string.IsNullOrWhiteSpace(providerRating) ? (providerRating, isProviderAdult) : (null, false);
     }
 
-    /// <summary>Resolves the best available TMDB content rating, prioritizing US ratings before falling back to the first available entry with a country prefix.</summary>
+    /// <summary>Resolves the best available provider content rating (TMDB first, then AniList), prioritizing US ratings before falling back to the first available entry with a country prefix.</summary>
     /// <param name="series">The primary series entity.</param>
     /// <param name="fallback">The optional fallback content rating container.</param>
     /// <returns>A tuple containing the formatted rating string (or <c>null</c>) and whether it represents adult content.</returns>
-    private static (string? Rating, bool IsAdult) GetTmdbContentRating(ISeries? series, IWithContentRatings? fallback)
+    private static (string? Rating, bool IsAdult) GetProviderContentRating(ISeries? series, IWithContentRatings? fallback)
     {
-        if (
-            (
-                fallback?.ContentRatings is { Count: > 0 } ? fallback.ContentRatings
-                : series is IWithContentRatings { ContentRatings: { Count: > 0 } seriesRatings } ? seriesRatings
-                : (series as IShokoSeries)?.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault()?.ContentRatings
-            )
-            is not { Count: > 0 } ratings
-        )
+        var shokoSeries = series as IShokoSeries;
+
+        IReadOnlyList<IContentRating>? GetAniListRatings() =>
+            MetadataSource.TryGet("anilist", out var anilistSource)
+                ? (
+                    shokoSeries?.GetLinkedSeries(anilistSource).FirstOrDefault() is { ContentRatings.Count: > 0 } anilistSeries ? anilistSeries.ContentRatings
+                    : shokoSeries?.GetLinkedMovies(anilistSource).FirstOrDefault() is { ContentRatings.Count: > 0 } anilistMovie ? anilistMovie.ContentRatings
+                    : null
+                )
+                : null;
+
+        IReadOnlyList<IContentRating>? ratings =
+            fallback?.ContentRatings is { Count: > 0 } ? fallback.ContentRatings
+            : shokoSeries?.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault() is { ContentRatings.Count: > 0 } tmdbSeries ? tmdbSeries.ContentRatings
+            : GetAniListRatings() is { Count: > 0 } anilistRatings ? anilistRatings
+            : series?.ContentRatings is { Count: > 0 } ? series.ContentRatings
+            : null;
+
+        if (ratings is not { Count: > 0 })
             return (null, false);
 
         var selected = ratings.FirstOrDefault(rating => string.Equals(rating.CountryCode, "US", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(rating.Value))

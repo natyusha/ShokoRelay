@@ -198,45 +198,6 @@ public sealed class FfmpegService(string applicationPath, string dataPath, ILogg
 
     #region Process Execution
 
-    /// <summary>Executes an FFmpeg process with robust error handling and cancellation cleanup.</summary>
-    /// <param name="fileName">The path to the FFmpeg/FFprobe binary.</param>
-    /// <param name="args">The list of command line arguments.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <param name="workingDir">Optional working directory for the process.</param>
-    /// <returns>A task representing the asynchronous process execution.</returns>
-    private async Task RunProcessAsync(string fileName, IReadOnlyList<string> args, CancellationToken cancellationToken, string? workingDir = null)
-    {
-        var startInfo = CreateProcessStartInfo(fileName, args, workingDir);
-        using var process = new Process { StartInfo = startInfo, EnableRaisingEvents = false };
-        var stderr = new StringBuilder();
-        process.ErrorDataReceived += (_, eventArgs) =>
-        {
-            if (eventArgs.Data != null)
-                stderr.AppendLine(eventArgs.Data);
-        };
-
-        try
-        {
-            process.Start();
-            process.BeginErrorReadLine();
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-            process.WaitForExit();
-
-            if (process.ExitCode != 0)
-                throw new InvalidOperationException($"{fileName} exited with code {process.ExitCode}: {stderr.ToString().Trim()}");
-        }
-        catch (OperationCanceledException)
-        {
-            try
-            {
-                if (!process.HasExited)
-                    process.Kill(true);
-            }
-            catch { }
-            throw;
-        }
-    }
-
     /// <summary>Executes a process and captures its standard output stream as a string.</summary>
     /// <param name="fileName">The path to the executable.</param>
     /// <param name="args">The list of command line arguments.</param>
@@ -265,6 +226,45 @@ public sealed class FfmpegService(string applicationPath, string dataPath, ILogg
             process.WaitForExit();
 
             return process.ExitCode != 0 ? throw new InvalidOperationException($"{fileName} exited with code {process.ExitCode}: {stderr.ToString().Trim()}") : output;
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                if (!process.HasExited)
+                    process.Kill(true);
+            }
+            catch { }
+            throw;
+        }
+    }
+
+    /// <summary>Executes an FFmpeg process with robust error handling and cancellation cleanup.</summary>
+    /// <param name="fileName">The path to the FFmpeg/FFprobe binary.</param>
+    /// <param name="args">The list of command line arguments.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="workingDir">Optional working directory for the process.</param>
+    /// <returns>A task representing the asynchronous process execution.</returns>
+    private async Task RunProcessAsync(string fileName, IReadOnlyList<string> args, CancellationToken cancellationToken, string? workingDir = null)
+    {
+        var startInfo = CreateProcessStartInfo(fileName, args, workingDir);
+        using var process = new Process { StartInfo = startInfo, EnableRaisingEvents = false };
+        var stderr = new StringBuilder();
+        process.ErrorDataReceived += (_, eventArgs) =>
+        {
+            if (eventArgs.Data != null)
+                stderr.AppendLine(eventArgs.Data);
+        };
+
+        try
+        {
+            process.Start();
+            process.BeginErrorReadLine();
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+            process.WaitForExit();
+
+            if (process.ExitCode != 0)
+                throw new InvalidOperationException($"{fileName} exited with code {process.ExitCode}: {stderr.ToString().Trim()}");
         }
         catch (OperationCanceledException)
         {

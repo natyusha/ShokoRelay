@@ -49,6 +49,9 @@ public enum CriticRatingMode
 
     /// <summary>Do not apply ratings.</summary>
     None = 2,
+
+    /// <summary>Use AniList rating.</summary>
+    AniList = 3,
 }
 
 /// <summary>Preferred source(s) for genre/tag information when populating Plex.</summary>
@@ -68,8 +71,11 @@ public enum TagSources
     /// <summary>Include Shoko custom tags.</summary>
     User = 4,
 
+    /// <summary>Include AniList genres/tags.</summary>
+    AniList = 8,
+
     /// <summary>Combine all sources.</summary>
-    All = AniDB | TMDB | User,
+    All = AniDB | TMDB | User | AniList,
 }
 
 /// <summary>AniDB tag weight thresholds used to filter tags exposed to Plex.</summary>

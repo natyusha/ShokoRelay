@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Text;
 using Newtonsoft.Json;
+using Shoko.Abstractions.Extensions;
 using Shoko.Abstractions.Metadata.Containers;
 
 namespace ShokoRelay.Helpers;
@@ -34,11 +35,8 @@ public static class CastHelper
     /// <summary>Explicit studio and credit name merges mapping variant names to canonical names.</summary>
     private static readonly FrozenDictionary<string, string> s_creditMerges;
 
-    /// <summary>Global cache mapping normalized AniDB credit keys (separated by Person vs. Company) to their preferred display names.</summary>
-    private static readonly ConcurrentDictionary<(bool IsPerson, string NormalizedKey), CacheHelper.GlobalNameEntry> s_anidbCreditNames = new();
-
-    /// <summary>Global cache mapping normalized TMDB-only credit keys (separated by Person vs. Company) to their preferred display names.</summary>
-    private static readonly ConcurrentDictionary<(bool IsPerson, string NormalizedKey), CacheHelper.GlobalNameEntry> s_tmdbCreditNames = new();
+    /// <summary>Global cache mapping normalized credit keys (separated by Person vs. Company) to their preferred display names.</summary>
+    private static readonly ConcurrentDictionary<(bool IsPerson, string NormalizedKey), CacheHelper.GlobalNameEntry> s_creditNames = new();
 
     /// <summary>Tracks Shoko series IDs already recorded into the global credit cache to prevent repeated-request count inflation.</summary>
     private static readonly ConcurrentDictionary<int, byte> s_recordedSeriesIds = new();
@@ -107,8 +105,8 @@ public static class CastHelper
                 s_recordedSeriesIds,
                 (series, local) =>
                 {
-                    local.SeenInSeries.Clear();
-                    EnumerateSeriesCredits(series, null, (rawName, isPerson, isAnidb) =>
+                    local.BestInSeries.Clear();
+                    EnumerateSeriesCredits(series, null, (rawName, isPerson, priority) =>
                     {
                         if (string.IsNullOrWhiteSpace(rawName))
                             return;
@@ -121,20 +119,20 @@ public static class CastHelper
                             resolved = local.ResolveCache[rawName] = (trimmed, normalizedKey, skip);
                         }
 
-                        if (resolved.Skip || !local.SeenInSeries.Add((isPerson, isAnidb, resolved.NormalizedKey)))
-                            return;
-
-                        var key = (isPerson, isAnidb, resolved.NormalizedKey, resolved.Trimmed);
-                        local.Counts[key] = local.Counts.GetValueOrDefault(key, 0) + 1;
+                        if (!resolved.Skip && (!local.BestInSeries.TryGetValue((isPerson, resolved.NormalizedKey), out var existing) || priority < existing.Priority))
+                            local.BestInSeries[(isPerson, resolved.NormalizedKey)] = (priority, resolved.Trimmed);
                     });
+
+                    foreach (var ((isPerson, normalizedKey), (priority, trimmed)) in local.BestInSeries)
+                    {
+                        var key = (isPerson, priority, normalizedKey, trimmed);
+                        local.Counts[key] = local.Counts.GetValueOrDefault(key, 0) + 1;
+                    }
                 },
                 local =>
                 {
-                    foreach (var ((isPerson, isAnidb, normalizedKey, trimmed), count) in local.Counts)
-                    {
-                        var targetCache = isAnidb ? s_anidbCreditNames : s_tmdbCreditNames;
-                        targetCache.GetOrAdd((isPerson, normalizedKey), _ => new CacheHelper.GlobalNameEntry()).ResolveDisplayName(trimmed, isAnidb ? 1 : 2, record: true, count);
-                    }
+                    foreach (var ((isPerson, priority, normalizedKey, trimmed), count) in local.Counts)
+                        s_creditNames.GetOrAdd((isPerson, normalizedKey), _ => new CacheHelper.GlobalNameEntry()).ResolveDisplayName(trimmed, priority, record: true, count);
                 },
                 cancellationToken
             );
@@ -150,7 +148,7 @@ public static class CastHelper
     {
         var seenInSeries = new HashSet<(bool IsPerson, string NormalizedKey, int Priority)>();
 
-        EnumerateSeriesCredits(series, tmdbSeries, (rawName, isPerson, isAnidb) =>
+        EnumerateSeriesCredits(series, tmdbSeries, (rawName, isPerson, priority) =>
         {
             if (string.IsNullOrWhiteSpace(rawName) || IsCreditBlacklisted(rawName))
                 return;
@@ -160,39 +158,37 @@ public static class CastHelper
             if (normalizedKey.Length == 0 || s_creditMerges.ContainsKey(normalizedKey))
                 return;
 
-            int priority = isAnidb ? 1 : 2;
             if (seenInSeries.Add((isPerson, normalizedKey, priority)))
-            {
-                var targetCache = isAnidb ? s_anidbCreditNames : s_tmdbCreditNames;
-                targetCache.GetOrAdd((isPerson, normalizedKey), _ => new CacheHelper.GlobalNameEntry()).ResolveDisplayName(trimmed, priority, record: true);
-            }
+                s_creditNames.GetOrAdd((isPerson, normalizedKey), _ => new CacheHelper.GlobalNameEntry()).ResolveDisplayName(trimmed, priority, record: true);
         });
     }
 
-    /// <summary>Enumerates all valid cast, crew, and studio credits for a series, yielding raw name, person flag, and AniDB ownership.</summary>
+    /// <summary>Enumerates all valid original-language cast, crew, and studio credits for a series, yielding raw name, person flag, and source priority.</summary>
     /// <param name="series">The series metadata to inspect.</param>
     /// <param name="tmdbSeries">Optional pre-resolved TMDB series metadata.</param>
-    /// <param name="onCredit">Callback invoked with (rawName, isPerson, isAnidb) for each credit entry.</param>
-    private static void EnumerateSeriesCredits(ISeries series, ISeries? tmdbSeries, Action<string?, bool, bool> onCredit)
+    /// <param name="onCredit">Callback invoked with (rawName, isPerson, priority) for each credit entry.</param>
+    private static void EnumerateSeriesCredits(ISeries series, ISeries? tmdbSeries, Action<string?, bool, int> onCredit)
     {
+        string? originalLanguageCode = ResolveOriginalLanguageCode(series);
+
         foreach (var cast in series.Cast ?? [])
-            if (cast.CreatorID != null && cast.Creator is { } creator)
-                onCredit(creator.Title, creator.Type == CreatorType.Person, cast.Source != MetadataSource.TMDB);
+            if (cast.CreatorID != null && cast.Creator is { } creator && !IsDubCast(cast, originalLanguageCode))
+                onCredit(creator.Title, creator.Type == CreatorType.Person, GetSourcePriority(cast.Source));
 
         foreach (var crew in series.Crew ?? [])
             if (crew.Creator is { } creator)
-                onCredit(creator.Title, creator.Type == CreatorType.Person, crew.Source != MetadataSource.TMDB);
+                onCredit(creator.Title, creator.Type == CreatorType.Person, GetSourcePriority(crew.Source));
 
         var resolvedTmdb = tmdbSeries ?? (series as IShokoSeries)?.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault();
         var networkNames = resolvedTmdb?.Networks?.Select(network => network.Name).Where(name => !string.IsNullOrWhiteSpace(name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         foreach (var studio in series.Studios ?? [])
             if (!string.IsNullOrWhiteSpace(studio.Name) && (networkNames == null || !networkNames.Contains(studio.Name)))
-                onCredit(studio.Name, false, studio.ID.Source != MetadataSource.TMDB);
+                onCredit(studio.Name, false, GetSourcePriority(studio.ID.Source));
 
         foreach (var studio in resolvedTmdb?.Studios ?? [])
             if (!string.IsNullOrWhiteSpace(studio.Name) && (networkNames == null || !networkNames.Contains(studio.Name)))
-                onCredit(studio.Name, false, false);
+                onCredit(studio.Name, false, 2);
     }
 
     /// <summary>Builds a diagnostic CSV report of all cast, crew, and studio credits across Shoko series after applying default credit overrides.</summary>
@@ -203,6 +199,7 @@ public static class CastHelper
             metadataService.GetAllShokoSeries() ?? [],
             (series, record) =>
             {
+                string? originalLanguageCode = ResolveOriginalLanguageCode(series);
                 var tmdbSeries = series.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault();
                 var networkNames = tmdbSeries?.Networks?.Select(network => network.Name).Where(name => !string.IsNullOrWhiteSpace(name)).ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
 
@@ -211,12 +208,11 @@ public static class CastHelper
                     if (string.IsNullOrWhiteSpace(name))
                         return;
 
-                    bool isTmdb = source == MetadataSource.TMDB;
-                    record(isTmdb ? "TMDB" : "AniDB", isTmdb ? 1 : 0, name, isPerson ? "Person" : "Company");
+                    record(source.Name, GetSourcePriority(source) - 1, name, isPerson ? "Person" : "Company");
                 }
 
                 foreach (var cast in series.Cast ?? [])
-                    if (cast.Creator != null)
+                    if (cast.Creator != null && !IsDubCast(cast, originalLanguageCode))
                         Record(cast.Source, cast.Creator.Title, cast.Creator.Type == CreatorType.Person);
 
                 foreach (var crew in series.Crew ?? [])
@@ -240,10 +236,10 @@ public static class CastHelper
         !string.IsNullOrWhiteSpace(name)
         && (s_creditBlacklist.Contains(NormalizeCreditKey(name)) || (s_creditMerges.TryGetValue(NormalizeCreditKey(name), out var target) && s_creditBlacklist.Contains(NormalizeCreditKey(target))));
 
-    /// <summary>Resolves the preferred global credit or studio display name using explicit merges, AniDB priority, and TMDB frequency.</summary>
+    /// <summary>Resolves the preferred global credit or studio display name using explicit merges, source priority, and frequency.</summary>
     /// <param name="rawName">The raw studio, company, or creator name.</param>
     /// <param name="isPerson">True for Person creators; false for Studios/Companies.</param>
-    /// <param name="priority">The source priority (1 = AniDB, 2 = TMDB).</param>
+    /// <param name="priority">The source priority (1 = AniDB, 2 = TMDB, 3 = other sources).</param>
     /// <returns>The globally preferred display name.</returns>
     private static string ResolvePreferredCreditName(string rawName, bool isPerson, int priority = 2)
     {
@@ -251,9 +247,7 @@ public static class CastHelper
         string normalizedKey = NormalizeCreditKey(trimmed);
         return normalizedKey.Length == 0 ? trimmed
             : s_creditMerges.TryGetValue(normalizedKey, out var mapped) ? mapped
-            : priority == 1 ? trimmed
-            : s_anidbCreditNames.TryGetValue((isPerson, normalizedKey), out var anidbEntry) ? anidbEntry.ResolveDisplayName(trimmed, 1, record: false)
-            : s_tmdbCreditNames.GetOrAdd((isPerson, normalizedKey), _ => new CacheHelper.GlobalNameEntry()).ResolveDisplayName(trimmed, 2, record: false);
+            : s_creditNames.GetOrAdd((isPerson, normalizedKey), _ => new CacheHelper.GlobalNameEntry()).ResolveDisplayName(trimmed, priority, record: false);
     }
 
     /// <summary>Normalizes a studio, company, or creator name for comparison by stripping trailing (JP) tags, diacritics, spaces, and punctuation.</summary>
@@ -301,21 +295,13 @@ public static class CastHelper
 
         int order = 1;
         var finalRoles = new List<object>();
+        string? originalLanguageCode = ResolveOriginalLanguageCode(item as IWithTitles);
 
         void ProcessRoleGroup<T>(IEnumerable<T> roles, Func<T, ICreator?> getCreator, Func<T, MetadataSource> getSource, Func<T, string?> getRole)
             where T : class
         {
-            var allRoles = roles.Where(role => getCreator(role) != null).ToList();
-            if (allRoles.Count == 0)
-                return;
-
-            var tmdbRoles = allRoles.Where(role => getSource(role) == MetadataSource.TMDB).ToList();
-            var anidbRoles = allRoles.Where(role => getSource(role) != MetadataSource.TMDB).ToList();
-            var index = tmdbRoles.Count > 0 ? new TmdbRoleIndex<T>(tmdbRoles, getCreator, role => getCreator(role)?.Title) : null;
-            var matchedTmdb = index != null ? new HashSet<T>() : null;
             var seenRolePairs = new HashSet<(string Key, string Role)>();
-
-            void AddRole(T role, int priority)
+            foreach (var (role, priority, tmdbMatch, otherMatch) in OrderAndDeduplicateRoles(roles, getCreator, getSource))
             {
                 var creator = getCreator(role)!;
                 bool isPerson = creator.Type == CreatorType.Person;
@@ -323,21 +309,13 @@ public static class CastHelper
                 string? roleName = getRole(role);
 
                 if (string.IsNullOrWhiteSpace(rawTag) || IsCreditBlacklisted(rawTag))
-                    return;
+                    continue;
 
                 string tag = ResolvePreferredCreditName(rawTag, isPerson, priority);
                 if (IsCreditBlacklisted(tag) || !seenRolePairs.Add((NormalizeCreditKey(tag), (roleName ?? string.Empty).Trim().ToUpperInvariant())))
-                    return;
+                    continue;
 
-                var thumbImage = creator.PrimaryImage;
-                ICreator? tmdbMatch = null;
-                if (priority == 1 && index?.FindMatch(creator, creator.Title) is { } match)
-                {
-                    matchedTmdb!.Add(match);
-                    tmdbMatch = getCreator(match);
-                }
-
-                string? thumb = ResolveCreditThumbUrl(creator, tmdbMatch, tag, isPerson, priority);
+                string? thumb = ResolveCreditThumbUrl(creator, tmdbMatch, otherMatch, tag, isPerson, priority);
 
                 finalRoles.Add(
                     new
@@ -349,20 +327,10 @@ public static class CastHelper
                     }
                 );
             }
-
-            foreach (var role in anidbRoles)
-                AddRole(role, 1);
-
-            if (matchedTmdb == null)
-                return;
-
-            foreach (var role in tmdbRoles)
-                if (!matchedTmdb.Contains(role))
-                    AddRole(role, 2);
         }
 
         if (item.Cast != null)
-            ProcessRoleGroup(item.Cast, cast => cast.Creator, cast => cast.Source, cast => cast.Character?.Title ?? cast.Name);
+            ProcessRoleGroup(item.Cast.Where(cast => !IsDubCast(cast, originalLanguageCode)), cast => cast.Creator, cast => cast.Source, cast => cast.Character?.Title ?? cast.Name);
 
         if (Settings.CrewListings && item.Crew != null)
             foreach (var group in item.Crew.GroupBy(crew => crew.RoleType))
@@ -387,8 +355,7 @@ public static class CastHelper
             foreach (var studio in allStudios)
             {
                 string rawName = studio.Name.Trim();
-                bool isAniDb = studio.ID.Source == MetadataSource.AniDB;
-                int priority = isAniDb ? 1 : 2;
+                int priority = GetSourcePriority(studio.ID.Source);
                 string preferredName = ResolvePreferredCreditName(rawName, false, priority);
                 bool isAnimation = animationStudioNames.Contains(rawName) || animationStudioNames.Contains(preferredName);
                 string key = NormalizeCreditKey(preferredName);
@@ -463,7 +430,7 @@ public static class CastHelper
         [
             .. studios
                 .Where(studio => !string.IsNullOrWhiteSpace(studio.Name) && !IsCreditBlacklisted(studio.Name))
-                .Select(studio => ResolvePreferredCreditName(studio.Name, false, studio.ID.Source == MetadataSource.AniDB ? 1 : 2))
+                .Select(studio => ResolvePreferredCreditName(studio.Name, false, GetSourcePriority(studio.ID.Source)))
                 .Where(name => !string.IsNullOrWhiteSpace(name))
                 .DistinctBy(NormalizeCreditKey)
                 .Select(name => new TagItem { Tag = name }),
@@ -481,30 +448,145 @@ public static class CastHelper
         public readonly Dictionary<string, (string Trimmed, string NormalizedKey, bool Skip)> ResolveCache = new(StringComparer.Ordinal);
 
         /// <summary>Observed series counts per credit variant tuple.</summary>
-        public readonly Dictionary<(bool IsPerson, bool IsAnidb, string NormalizedKey, string Trimmed), int> Counts = [];
+        public readonly Dictionary<(bool IsPerson, int Priority, string NormalizedKey, string Trimmed), int> Counts = [];
 
-        /// <summary>Deduplication set ensuring each normalized credit is counted once per series.</summary>
-        public readonly HashSet<(bool IsPerson, bool IsAnidb, string NormalizedKey)> SeenInSeries = [];
+        /// <summary>Best-priority variant observed per credit key within the current series.</summary>
+        public readonly Dictionary<(bool IsPerson, string NormalizedKey), (int Priority, string Trimmed)> BestInSeries = [];
     }
 
-    /// <summary>Flips a two-part name (Given Family to Family Given) with zero allocations using memory spans.</summary>
-    /// <param name="name">The raw name string.</param>
-    /// <returns>The flipped name or null if unparseable.</returns>
-    private static string? GetFlippedName(string? name)
+    /// <summary>Resolves the base ISO 639-1 original language code across series, movies, episodes, and linked sources.</summary>
+    /// <param name="item">The title-bearing metadata entity, or <c>null</c>.</param>
+    /// <returns>The lowercase base language code, or <c>null</c> if unknown.</returns>
+    private static string? ResolveOriginalLanguageCode(IWithTitles? item)
     {
-        if (string.IsNullOrWhiteSpace(name))
+        if (item == null)
             return null;
-        int spaceIndex = name.IndexOf(' ');
-        return (spaceIndex <= 0 || spaceIndex != name.LastIndexOf(' ')) ? null : string.Concat(name.AsSpan(spaceIndex + 1), " ", name.AsSpan(0, spaceIndex));
+
+        string? code = item.OriginalLanguageCode ?? (item as IShokoSeries)?.AnidbAnime?.OriginalLanguageCode ?? (item as IEpisode)?.Series?.OriginalLanguageCode;
+        if (string.IsNullOrWhiteSpace(code) && item is IShokoSeries shokoSeries && MetadataSource.TryGet("anilist", out var anilistSource))
+            code = shokoSeries.GetLinkedSeries(anilistSource).FirstOrDefault()?.OriginalLanguageCode ?? shokoSeries.GetLinkedMovies(anilistSource).FirstOrDefault()?.OriginalLanguageCode;
+
+        if (string.IsNullOrWhiteSpace(code))
+            return null;
+
+        string trimmed = code.Trim();
+        int dashIndex = trimmed.IndexOf('-');
+        return (dashIndex > 0 ? trimmed[..dashIndex] : trimmed).ToLowerInvariant();
     }
 
-    /// <summary>Strips department category prefixes from TMDB crew role names.</summary>
+    /// <summary>Determines whether a cast role belongs to a non-original-language dub and should be excluded.</summary>
+    /// <param name="cast">The cast role metadata.</param>
+    /// <param name="originalLanguageCode">The resolved base original language code for the series.</param>
+    /// <returns><c>true</c> if the cast entry is a dub role; otherwise, <c>false</c>.</returns>
+    private static bool IsDubCast(ICast cast, string? originalLanguageCode)
+    {
+        if (cast.Source == MetadataSource.AniDB || cast.Source == MetadataSource.TMDB)
+            return false;
+
+        if (cast.Language is TitleLanguage.None or TitleLanguage.Unknown)
+            return false;
+
+        string castCode = cast.Language.GetSpokenLanguage().GetLanguageAndCountryCode().languageCode;
+        if (string.IsNullOrWhiteSpace(castCode) || castCode.Equals("unk", StringComparison.OrdinalIgnoreCase) || castCode.Equals("none", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        int dashIndex = castCode.IndexOf('-');
+        if (dashIndex > 0)
+            castCode = castCode[..dashIndex];
+
+        string expectedCode = !string.IsNullOrWhiteSpace(originalLanguageCode) ? originalLanguageCode : "ja";
+        return !castCode.Equals(expectedCode, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Returns the deduplication priority for a metadata source (1 = AniDB, 2 = TMDB, 3 = other sources).</summary>
+    /// <param name="source">The metadata source.</param>
+    /// <returns>The source priority value.</returns>
+    private static int GetSourcePriority(MetadataSource source) =>
+        source == MetadataSource.AniDB ? 1
+        : source == MetadataSource.TMDB ? 2
+        : 3;
+
+    /// <summary>Orders and deduplicates cast or crew entries across AniDB, TMDB, and secondary sources while attaching matched secondary creators for portrait resolution.</summary>
+    /// <typeparam name="T">The role metadata type.</typeparam>
+    /// <param name="roles">The raw role entries for a single role group.</param>
+    /// <param name="getCreator">Accessor returning the creator metadata for a role entry.</param>
+    /// <param name="getSource">Accessor returning the metadata source for a role entry.</param>
+    /// <returns>Deduplicated role entries paired with source priority and matched secondary creators.</returns>
+    private static IEnumerable<(T Role, int Priority, ICreator? TmdbMatch, ICreator? OtherMatch)> OrderAndDeduplicateRoles<T>(
+        IEnumerable<T> roles,
+        Func<T, ICreator?> getCreator,
+        Func<T, MetadataSource> getSource
+    )
+        where T : class
+    {
+        var byPriority = roles
+            .Where(role => getCreator(role) != null)
+            .GroupBy(role => GetSourcePriority(getSource(role)))
+            .OrderBy(group => group.Key)
+            .Select(group => (Priority: group.Key, Roles: group.ToList()))
+            .ToList();
+        if (byPriority.Count == 0)
+            yield break;
+
+        var tmdbRoles = byPriority.Where(entry => entry.Priority == 2).SelectMany(entry => entry.Roles).ToList();
+        var otherRoles = byPriority.Where(entry => entry.Priority > 2).SelectMany(entry => entry.Roles).ToList();
+        var tmdbIndex = tmdbRoles.Count > 0 ? new RoleIndex<T>(tmdbRoles, getCreator, role => getCreator(role)?.Title) : null;
+        var otherIndex = otherRoles.Count > 0 ? new RoleIndex<T>(otherRoles, getCreator, role => getCreator(role)?.Title) : null;
+        var matchedSecondary = new HashSet<T>();
+
+        foreach (var (priority, priorityRoles) in byPriority)
+        foreach (var role in priorityRoles)
+        {
+            if (priority > 1 && matchedSecondary.Contains(role))
+                continue;
+
+            var creator = getCreator(role)!;
+            ICreator? tmdbMatch = null;
+            if (priority < 2 && tmdbIndex?.FindMatch(creator, creator.Title) is { } matchedTmdb)
+            {
+                matchedSecondary.Add(matchedTmdb);
+                tmdbMatch = getCreator(matchedTmdb);
+            }
+
+            ICreator? otherMatch = null;
+            if (priority <= 2 && otherIndex?.FindMatch(creator, creator.Title) is { } matchedOther)
+            {
+                matchedSecondary.Add(matchedOther);
+                otherMatch = getCreator(matchedOther);
+            }
+
+            yield return (role, priority, tmdbMatch, otherMatch);
+        }
+    }
+
+    /// <summary>Resolves the preferred portrait or studio logo URL for a cast or crew credit.</summary>
+    /// <param name="creator">Primary creator metadata.</param>
+    /// <param name="tmdbMatch">Optional matched TMDB creator for image preference overrides.</param>
+    /// <param name="otherMatch">Optional matched secondary creator (e.g. AniList) used when primary lacks a portrait.</param>
+    /// <param name="resolvedTag">Resolved credit display name.</param>
+    /// <param name="isPerson">Whether the credit represents an individual person rather than a company.</param>
+    /// <param name="priority">Source priority (1 = AniDB, 2 = TMDB, 3 = other sources).</param>
+    /// <returns>The resolved thumbnail URL, or <c>null</c> if unavailable.</returns>
+    private static string? ResolveCreditThumbUrl(ICreator creator, ICreator? tmdbMatch, ICreator? otherMatch, string resolvedTag, bool isPerson, int priority)
+    {
+        if (priority == 1 && Settings.TmdbCastImages && !isPerson && s_globalStudioThumbs.TryGetValue(NormalizeCreditKey(resolvedTag), out var cachedLogo))
+            return cachedLogo;
+
+        var thumbImage = priority < 2 && Settings.TmdbCastImages && tmdbMatch?.PrimaryImage is { } tmdbImage ? tmdbImage : (creator.PrimaryImage ?? tmdbMatch?.PrimaryImage ?? otherMatch?.PrimaryImage);
+        return thumbImage != null ? ImageHelper.GetImageUrl(thumbImage, forceRemote: true) : null;
+    }
+
+    /// <summary>Strips known TMDB department prefixes (e.g., <c>"Directing: "</c>) from crew role strings.</summary>
     /// <param name="role">The raw crew role string.</param>
     /// <returns>The cleaned role string.</returns>
-    private static string CleanCrewRole(string? role) =>
-        string.IsNullOrWhiteSpace(role) ? ""
-        : role.IndexOf(',') is var commaIndex && commaIndex > 0 && s_tmdbDepartments.Contains(role[..commaIndex].Trim()) ? role[(commaIndex + 1)..].Trim()
-        : role.Trim();
+    private static string CleanCrewRole(string? role)
+    {
+        if (string.IsNullOrWhiteSpace(role))
+            return string.Empty;
+
+        int colonIndex = role.IndexOf(':');
+        return colonIndex > 0 && s_tmdbDepartments.Contains(role[..colonIndex].Trim()) ? role[(colonIndex + 1)..].Trim() : role.Trim();
+    }
 
     /// <summary>Filters the crew by a specific predicate and returns a formatted array of tags with optional creator thumbnails.</summary>
     /// <param name="item">The media item containing cast and crew.</param>
@@ -515,120 +597,54 @@ public static class CastHelper
     {
         EnsureWarmed(metadataService);
 
-        var tmdbCrewIndex =
-            Settings.TmdbCastImages && item.Crew?.Where(crew => crew.Source == MetadataSource.TMDB && crew.Creator != null).ToList() is { Count: > 0 } tmdbCrew
-                ? new TmdbRoleIndex<ICrew>(tmdbCrew, role => role.Creator, role => role.Creator?.Title)
-                : null;
+        return item.Crew == null
+            ? []
+            :
+            [
+                .. item
+                    .Crew.Where(predicate)
+                    .GroupBy(crew => crew.RoleType)
+                    .SelectMany(group => OrderAndDeduplicateRoles(group, crew => crew.Creator, crew => crew.Source))
+                    .Select(entry =>
+                    {
+                        var creator = entry.Role.Creator!;
+                        string? rawName = creator.Title;
+                        if (string.IsNullOrWhiteSpace(rawName) || IsCreditBlacklisted(rawName))
+                            return null;
 
-        return
-        [
-            .. DeduplicateCrew(item.Crew?.Where(predicate))
-                .Select(crew =>
-                {
-                    if (crew.Creator == null)
-                        return null;
-
-                    string? rawName = crew.Creator.Title;
-                    if (string.IsNullOrWhiteSpace(rawName) || IsCreditBlacklisted(rawName))
-                        return null;
-
-                    bool isPerson = crew.Creator.Type == CreatorType.Person;
-                    int priority = crew.Source == MetadataSource.TMDB ? 2 : 1;
-                    string tag = ResolvePreferredCreditName(rawName, isPerson, priority);
-                    if (IsCreditBlacklisted(tag))
-                        return null;
-
-                    string? thumb = ResolveCreditThumbUrl(
-                        crew.Creator,
-                        priority == 1 && Settings.TmdbCastImages ? tmdbCrewIndex?.FindMatch(crew.Creator, crew.Creator.Title)?.Creator : null,
-                        tag,
-                        isPerson,
-                        priority
-                    );
-
-                    return new { Tag = tag, Thumb = thumb };
-                })
-                .Where(entry => entry != null)
-                .DistinctBy(entry => NormalizeCreditKey(entry!.Tag))
-                .Select(entry => (object)new { tag = entry!.Tag, thumb = entry.Thumb }),
-        ];
+                        bool isPerson = creator.Type == CreatorType.Person;
+                        string tag = ResolvePreferredCreditName(rawName, isPerson, entry.Priority);
+                        return IsCreditBlacklisted(tag) ? null : (new { Tag = tag, Thumb = ResolveCreditThumbUrl(creator, entry.TmdbMatch, entry.OtherMatch, tag, isPerson, entry.Priority) });
+                    })
+                    .Where(entry => entry != null)
+                    .DistinctBy(entry => NormalizeCreditKey(entry!.Tag))
+                    .Select(entry => (object)new { tag = entry!.Tag, thumb = entry.Thumb }),
+            ];
     }
 
-    /// <summary>Resolves the preferred portrait or studio logo URL for a cast or crew credit.</summary>
-    /// <param name="creator">Primary creator metadata.</param>
-    /// <param name="tmdbMatch">Optional matched TMDB creator for image preference overrides.</param>
-    /// <param name="resolvedTag">Resolved credit display name.</param>
-    /// <param name="isPerson">Whether the credit represents an individual person rather than a company.</param>
-    /// <param name="priority">Source priority (1 = AniDB, 2 = TMDB).</param>
-    /// <returns>The resolved thumbnail URL, or <c>null</c> if unavailable.</returns>
-    private static string? ResolveCreditThumbUrl(ICreator creator, ICreator? tmdbMatch, string resolvedTag, bool isPerson, int priority)
-    {
-        if (priority == 1 && Settings.TmdbCastImages && !isPerson && s_globalStudioThumbs.TryGetValue(NormalizeCreditKey(resolvedTag), out var cachedLogo))
-            return cachedLogo;
-
-        var thumbImage = priority == 1 && Settings.TmdbCastImages && tmdbMatch?.PrimaryImage is { } tmdbImage ? tmdbImage : creator.PrimaryImage;
-        return thumbImage != null ? ImageHelper.GetImageUrl(thumbImage, forceRemote: true) : null;
-    }
-
-    /// <summary>Deduplicates a collection of crew members per role type, preferring AniDB entries over matching TMDB entries.</summary>
-    /// <param name="crewItems">The raw collection of crew items.</param>
-    /// <returns>A deduplicated collection of crew items.</returns>
-    private static IEnumerable<ICrew> DeduplicateCrew(IEnumerable<ICrew>? crewItems)
-    {
-        if (crewItems == null)
-            yield break;
-
-        foreach (var group in crewItems.GroupBy(crew => crew.RoleType))
-        {
-            var tmdb = group.Where(crew => crew.Source == MetadataSource.TMDB && crew.Creator != null).ToList();
-            var anidb = group.Where(crew => crew.Source != MetadataSource.TMDB && crew.Creator != null);
-
-            if (tmdb.Count == 0)
-            {
-                foreach (var crewMember in anidb)
-                    yield return crewMember;
-                continue;
-            }
-
-            var index = new TmdbRoleIndex<ICrew>(tmdb, role => role.Creator, role => role.Creator?.Title);
-            var matchedTmdbEntries = new HashSet<ICrew>();
-
-            foreach (var crewMember in anidb)
-            {
-                yield return crewMember;
-                if (crewMember.Creator != null && index.FindMatch(crewMember.Creator, crewMember.Creator.Title) is { } match)
-                    matchedTmdbEntries.Add(match);
-            }
-
-            foreach (var crewMember in tmdb)
-                if (!matchedTmdbEntries.Contains(crewMember))
-                    yield return crewMember;
-        }
-    }
-
-    /// <summary>High-performance lookup index for matching AniDB cast and crew against TMDB records.</summary>
-    private sealed class TmdbRoleIndex<T>
+    /// <summary>High-performance lookup index for matching AniDB cast and crew against secondary-source records.</summary>
+    private sealed class RoleIndex<T>
         where T : class
     {
-        /// <summary>Lookup index matching exact TMDB creator original titles without whitespace.</summary>
+        /// <summary>Lookup index matching exact creator original titles without whitespace.</summary>
         private readonly Dictionary<string, T> _exactOriginal = new(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>Lookup index matching TMDB creator alternative titles without whitespace.</summary>
+        /// <summary>Lookup index matching creator alternative titles without whitespace.</summary>
         private readonly Dictionary<string, T> _altOriginal = new(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>Lookup index matching TMDB creator primary and flipped names.</summary>
+        /// <summary>Lookup index matching creator primary and flipped names.</summary>
         private readonly Dictionary<string, T> _names = new(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>Lookup index matching TMDB creator alternative names and their flipped variants.</summary>
+        /// <summary>Lookup index matching creator alternative names and their flipped variants.</summary>
         private readonly Dictionary<string, T> _altNames = new(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>Initializes a new lookup index by indexing all provided TMDB cast or crew entries.</summary>
-        /// <param name="tmdbItems">Collection of TMDB role entries to index.</param>
+        /// <summary>Initializes a new lookup index by indexing all provided role entries.</summary>
+        /// <param name="items">Collection of role entries to index.</param>
         /// <param name="getCreator">Accessor function to retrieve the creator from a role entry.</param>
         /// <param name="getName">Accessor function to retrieve the fallback name from a role entry.</param>
-        public TmdbRoleIndex(IEnumerable<T> tmdbItems, Func<T, ICreator?> getCreator, Func<T, string?> getName)
+        public RoleIndex(IEnumerable<T> items, Func<T, ICreator?> getCreator, Func<T, string?> getName)
         {
-            foreach (var item in tmdbItems)
+            foreach (var item in items)
             {
                 var creator = getCreator(item);
                 string? name = creator?.Title ?? getName(item);
@@ -699,6 +715,12 @@ public static class CastHelper
             return flippedName != null && _altNames.TryGetValue(flippedName, out var altFlippedMatch) ? altFlippedMatch : null;
         }
     }
+
+    /// <summary>Returns a flipped <c>"Last First"</c> / <c>"First Last"</c> variant for two-word creator names to bridge AniDB and TMDB/AniList naming order.</summary>
+    /// <param name="name">The creator name to flip.</param>
+    /// <returns>The flipped name string if the input has exactly two space-separated words; otherwise, <c>null</c>.</returns>
+    private static string? GetFlippedName(string? name) =>
+        !string.IsNullOrWhiteSpace(name) && name.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries) is { Length: 2 } parts ? $"{parts[1]} {parts[0]}" : null;
 
     #endregion
 }

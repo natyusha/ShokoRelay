@@ -40,17 +40,19 @@ public static class PlexMapping
 
     #region Coordinate Calc
 
-    /// <summary>Calculate Plex coordinates for an episode, utilizing an optional pre-indexed TMDB ordering lookup table.</summary>
+    /// <summary>Calculate Plex coordinates for an episode, utilizing optional pre-indexed Shoko or TMDB ordering lookup tables.</summary>
     /// <param name="episode">The episode metadata.</param>
     /// <param name="seriesPreferredOrderingId">Optional TMDB ordering ID.</param>
     /// <param name="tmdbOrderingLookup">Optional pre-indexed lookup mapping TMDB episode IDs to coordinates.</param>
     /// <param name="metadataService">Optional metadata service used to verify manual override primary series presence.</param>
+    /// <param name="shokoOrderingLookup">Optional pre-indexed lookup mapping Shoko episode IDs to custom Shoko ordering coordinates.</param>
     /// <returns>Resolved coordinates.</returns>
     public static PlexCoords GetPlexCoordinates(
         IEpisode episode,
         string? seriesPreferredOrderingId = null,
         Dictionary<MetadataGuid, (int Season, int Episode)>? tmdbOrderingLookup = null,
-        IMetadataService? metadataService = null
+        IMetadataService? metadataService = null,
+        Dictionary<MetadataGuid, (int Season, int Episode)>? shokoOrderingLookup = null
     )
     {
         if (episode == null)
@@ -63,6 +65,12 @@ public static class PlexMapping
             if (custom.HasValue)
                 return new PlexCoords { Season = custom.Value.Season, Episode = custom.Value.Episode };
         }
+
+        if (shokoOrderingLookup != null && shokoOrderingLookup.TryGetValue(episode.ID, out var shokoLookupCoords))
+            return new PlexCoords { Season = shokoLookupCoords.Season, Episode = shokoLookupCoords.Episode };
+
+        if (episode is IShokoEpisode { PreferredOrdering: { IsDefault: false, SeasonNumber: { } shokoSeason } shokoPlace })
+            return new PlexCoords { Season = shokoSeason, Episode = shokoPlace.EpisodeNumber };
 
         if (EnforceTmdbNumbering && episode is IShokoEpisode shokoEpisode && shokoEpisode.GetLinkedEpisodes(MetadataSource.TMDB) is { Count: > 0 } rawTmdbEpisodes)
         {
@@ -122,12 +130,14 @@ public static class PlexMapping
                 EndEpisode = null,
             };
 
-        string? preferredOrderingId = episodeList.OfType<IShokoEpisode>().Select(shokoEpisode => shokoEpisode.Series).FirstOrDefault() is { } series ? MapHelper.GetPreferredTmdbOrderingId(series) : null;
+        bool hasShokoOrdering = episodeList.OfType<IShokoEpisode>().Any(shokoEpisode => shokoEpisode.PreferredOrdering is { IsDefault: false, SeasonNumber: not null });
+        string? preferredOrderingId =
+            !hasShokoOrdering && episodeList.OfType<IShokoEpisode>().Select(shokoEpisode => shokoEpisode.Series).FirstOrDefault() is { } series ? MapHelper.GetPreferredTmdbOrderingId(series) : null;
         bool hasCustomOverride = episodeList.Any(episode =>
             episode is IShokoEpisode { Series: { AnidbAnimeID: > 0 } shokoSeries } && OverrideHelper.GetCustomCoords(shokoSeries.AnidbAnimeID, episode.Type, episode.EpisodeNumber, metadataService).HasValue
         );
 
-        if (!hasCustomOverride && EnforceTmdbNumbering && episodeList.Select(episode => episode.Type).Distinct().Count() == 1)
+        if (!hasCustomOverride && !hasShokoOrdering && EnforceTmdbNumbering && episodeList.Select(episode => episode.Type).Distinct().Count() == 1)
         {
             var rawTmdbEpisodes = episodeList.OfType<IShokoEpisode>().SelectMany(shokoEpisode => shokoEpisode.GetLinkedEpisodes(MetadataSource.TMDB) ?? []).ToList();
             if (ResolveTmdbCoordinates(rawTmdbEpisodes, preferredOrderingId) is { } resolvedTmdbCoords)

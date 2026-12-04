@@ -135,6 +135,7 @@ public static partial class ReportHelper
     {
         var stats = new Dictionary<string, object>
         {
+            ["Mode"] = result.DryRun ? "Dry Run" : "Live",
             ["Elapsed Time"] = $"{result.TotalElapsed.TotalSeconds:F2}s",
             ["Series Processed"] = result.Processed,
             ["Collections Assigned"] = result.Created,
@@ -181,6 +182,7 @@ public static partial class ReportHelper
     {
         var stats = new Dictionary<string, object>
         {
+            ["Mode"] = result.DryRun ? "Dry Run" : "Live",
             ["Elapsed Time"] = $"{result.TotalElapsed.TotalSeconds:F2}s",
             ["Critic Rating Mode"] = Settings.CriticRatingMode,
             ["Series Processed"] = result.ProcessedShows,

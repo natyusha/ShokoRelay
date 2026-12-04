@@ -175,9 +175,18 @@ public static partial class TagHelper
                         if (tag.Kind is TagKind.Genre || (tag.Kind is TagKind.Keyword && !NonEnglishTagRegex().IsMatch(tag.Name)))
                             record("TMDB", 1, tag.Name);
 
+                if (MetadataSource.TryGet("anilist", out var anilistSource))
+                {
+                    var anilistTags = (series.GetLinkedSeries(anilistSource).FirstOrDefault() as IWithTags ?? series.GetLinkedMovies(anilistSource).FirstOrDefault())?.Tags;
+                    if (anilistTags != null)
+                        foreach (var tag in anilistTags)
+                            if (!tag.IsSpoiler && !tag.IsRestricted)
+                                record("AniList", 2, tag.Name);
+                }
+
                 foreach (var tag in series.Tags ?? [])
                     if (tag != null && tag.ID.Source == MetadataSource.User)
-                        record("User", 2, tag.Name);
+                        record("User", 3, tag.Name);
             }
         );
 
@@ -361,8 +370,17 @@ public static partial class TagHelper
                     .Select(tag => (tag.Name, Priority: 2))
             );
 
+        if (sources.HasFlag(TagSources.AniList) && MetadataSource.TryGet("anilist", out var anilistSource))
+        {
+            var anilist = shokoSeries?.GetLinkedSeries(anilistSource).FirstOrDefault()
+                ?? (IWithTags?)shokoSeries?.GetLinkedMovies(anilistSource).FirstOrDefault()
+                ?? (series.ID.Source == anilistSource ? series : null);
+            if (anilist != null)
+                result = result.Concat(anilist.Tags.Where(tag => !string.IsNullOrWhiteSpace(tag.Name) && !tag.IsSpoiler && !tag.IsRestricted).Select(tag => (tag.Name, Priority: 3)));
+        }
+
         if (sources.HasFlag(TagSources.User) && shokoSeries?.Tags is { } shokoTags)
-            result = result.Concat(shokoTags.Where(tag => tag != null && tag.ID.Source == MetadataSource.User && !string.IsNullOrWhiteSpace(tag.Name)).Select(tag => (tag.Name, Priority: 3)));
+            result = result.Concat(shokoTags.Where(tag => tag != null && tag.ID.Source == MetadataSource.User && !string.IsNullOrWhiteSpace(tag.Name)).Select(tag => (tag.Name, Priority: 4)));
 
         return result;
     }

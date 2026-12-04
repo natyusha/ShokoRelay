@@ -78,13 +78,18 @@ public sealed class PlexCollectionsJob(
     [JobKeyMember("clean", 2)]
     public bool Clean { get; set; } = true;
 
+    /// <summary>Whether to preview changes without modifying Plex.</summary>
+    [JobKeyMember("dryRun", 3)]
+    public bool DryRun { get; set; }
+
     /// <inheritdoc/>
     [JsonIgnore]
     public override string TypeName => $"{ShokoRelayConstants.Name}: Build Plex Collections";
 
     /// <inheritdoc/>
     [JsonIgnore]
-    public override string Title => string.IsNullOrWhiteSpace(Filter) ? $"{ShokoRelayConstants.Name}: Build Plex Collections" : $"{ShokoRelayConstants.Name}: Build Plex Collections ({FilterKey})";
+    public override string Title =>
+        (string.IsNullOrWhiteSpace(Filter) ? $"{ShokoRelayConstants.Name}: Build Plex Collections" : $"{ShokoRelayConstants.Name}: Build Plex Collections ({FilterKey})") + (DryRun ? " [Dry Run]" : "");
 
     /// <inheritdoc/>
     public override Task Process()
@@ -95,7 +100,7 @@ public sealed class PlexCollectionsJob(
             ShokoRelayConstants.TaskPlexCollectionsBuild,
             $"{ShokoRelayConstants.TaskPlexCollectionsBuild}.report",
             ReportHelper.BuildCollectionsReport,
-            () => collectionService.BuildCollectionsAsync(seriesList, Assignment, Clean, CancellationToken, Progress),
+            () => collectionService.BuildCollectionsAsync(seriesList, Assignment, Clean, CancellationToken, Progress, DryRun),
             semaphore: SyncHelper.SyncLock
         );
     }
@@ -117,13 +122,18 @@ public sealed class PlexRatingsJob(CriticRatingService criticRatingService, IJob
     [JobKeyMember("filter", 0)]
     public string FilterKey { get; set; } = "all";
 
+    /// <summary>Whether to preview changes without modifying Plex.</summary>
+    [JobKeyMember("dryRun", 1)]
+    public bool DryRun { get; set; }
+
     /// <inheritdoc/>
     [JsonIgnore]
     public override string TypeName => $"{ShokoRelayConstants.Name}: Apply Critic Ratings";
 
     /// <inheritdoc/>
     [JsonIgnore]
-    public override string Title => string.IsNullOrWhiteSpace(Filter) ? $"{ShokoRelayConstants.Name}: Apply Plex Critic Ratings" : $"{ShokoRelayConstants.Name}: Apply Plex Critic Ratings ({FilterKey})";
+    public override string Title =>
+        (string.IsNullOrWhiteSpace(Filter) ? $"{ShokoRelayConstants.Name}: Apply Plex Critic Ratings" : $"{ShokoRelayConstants.Name}: Apply Plex Critic Ratings ({FilterKey})") + (DryRun ? " [Dry Run]" : "");
 
     /// <inheritdoc/>
     public override Task Process()
@@ -133,7 +143,7 @@ public sealed class PlexRatingsJob(CriticRatingService criticRatingService, IJob
             ShokoRelayConstants.TaskPlexRatingsApply,
             $"{ShokoRelayConstants.TaskPlexRatingsApply}.report",
             ReportHelper.BuildRatingsReport,
-            () => criticRatingService.ApplyRatingsAsync(filterIds.Count > 0 ? filterIds : null, CancellationToken, Progress),
+            () => criticRatingService.ApplyRatingsAsync(filterIds.Count > 0 ? filterIds : null, CancellationToken, Progress, DryRun),
             semaphore: SyncHelper.SyncLock
         );
     }

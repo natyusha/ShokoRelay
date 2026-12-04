@@ -234,24 +234,6 @@ public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesAp
         return default;
     }
 
-    /// <summary>Inspects rate limit headers to dynamically update remaining quota and reset timestamps.</summary>
-    /// <param name="response">The HTTP response containing rate limit headers.</param>
-    private void UpdateRateLimits(HttpResponseMessage response)
-    {
-        lock (_quotaLock)
-        {
-            if (response.Headers.TryGetValues("X-RateLimit-Remaining", out var remainingValues) && int.TryParse(remainingValues.FirstOrDefault(), out int remaining))
-                _rateLimitRemaining = remaining;
-
-            if (response.Headers.TryGetValues("X-RateLimit-Reset", out var resetValues) && long.TryParse(resetValues.FirstOrDefault(), out long resetValue))
-                _rateLimitReset =
-                    resetValue > 10_000_000_000L ? DateTimeOffset.FromUnixTimeMilliseconds(resetValue)
-                    : resetValue > 1_000_000_000L ? DateTimeOffset.FromUnixTimeSeconds(resetValue)
-                    : resetValue > 0 ? DateTimeOffset.UtcNow.AddSeconds(resetValue)
-                    : DateTimeOffset.MinValue;
-        }
-    }
-
     /// <summary>Enforces proactive pacing and halts requests if the remaining quota has been exhausted.</summary>
     /// <param name="cancellationToken">The cancellation token.</param>
     private async Task RateLimitAsync(CancellationToken cancellationToken)
@@ -283,6 +265,24 @@ public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesAp
         finally
         {
             _rateLock.Release();
+        }
+    }
+
+    /// <summary>Inspects rate limit headers to dynamically update remaining quota and reset timestamps.</summary>
+    /// <param name="response">The HTTP response containing rate limit headers.</param>
+    private void UpdateRateLimits(HttpResponseMessage response)
+    {
+        lock (_quotaLock)
+        {
+            if (response.Headers.TryGetValues("X-RateLimit-Remaining", out var remainingValues) && int.TryParse(remainingValues.FirstOrDefault(), out int remaining))
+                _rateLimitRemaining = remaining;
+
+            if (response.Headers.TryGetValues("X-RateLimit-Reset", out var resetValues) && long.TryParse(resetValues.FirstOrDefault(), out long resetValue))
+                _rateLimitReset =
+                    resetValue > 10_000_000_000L ? DateTimeOffset.FromUnixTimeMilliseconds(resetValue)
+                    : resetValue > 1_000_000_000L ? DateTimeOffset.FromUnixTimeSeconds(resetValue)
+                    : resetValue > 0 ? DateTimeOffset.UtcNow.AddSeconds(resetValue)
+                    : DateTimeOffset.MinValue;
         }
     }
 

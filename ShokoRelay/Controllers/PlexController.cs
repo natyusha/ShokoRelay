@@ -239,10 +239,17 @@ public class PlexController(
     /// <param name="filter">Optional comma-separated list of Shoko or AniDB IDs.</param>
     /// <param name="assignment">If false, skips assigning series to collections and only applies posters.</param>
     /// <param name="clean">If true, prunes old cached custom posters from Plex's local metadata directory.</param>
+    /// <param name="dryRun">If true, previews collection assignments, image uploads, and empty deletions without modifying Plex.</param>
     /// <param name="queue">When <c>true</c>, enqueues the job in Shoko's queue and returns immediately.</param>
     /// <returns>A collection build report.</returns>
     [HttpGet("plex/collections/build")]
-    public Task<IActionResult> BuildPlexCollections([FromQuery] string? filter = null, [FromQuery] bool assignment = true, [FromQuery] bool clean = true, [FromQuery] bool queue = false)
+    public Task<IActionResult> BuildPlexCollections(
+        [FromQuery] string? filter = null,
+        [FromQuery] bool assignment = true,
+        [FromQuery] bool clean = true,
+        [FromQuery] bool dryRun = false,
+        [FromQuery] bool queue = false
+    )
     {
         if (ValidatePlexFilterRequest(filter, out _, out var filterIds) is { } guard)
             return Task.FromResult(guard);
@@ -255,15 +262,17 @@ public class PlexController(
             job.FilterKey = filterKey;
             job.Assignment = assignment;
             job.Clean = clean;
+            job.DryRun = dryRun;
         });
     }
 
     /// <summary>Updates ratings in Plex based on Shoko metadata.</summary>
     /// <param name="filter">Optional comma-separated list of Shoko or AniDB series IDs to filter the operation.</param>
+    /// <param name="dryRun">If true, previews rating changes without modifying Plex.</param>
     /// <param name="queue">When <c>true</c>, enqueues the job in Shoko's queue and returns immediately.</param>
     /// <returns>A ratings update report.</returns>
     [HttpGet("plex/ratings/apply")]
-    public Task<IActionResult> ApplyAudienceRatings([FromQuery] string? filter = null, [FromQuery] bool queue = false)
+    public Task<IActionResult> ApplyAudienceRatings([FromQuery] string? filter = null, [FromQuery] bool dryRun = false, [FromQuery] bool queue = false)
     {
         if (ValidatePlexFilterRequest(filter, out _, out var filterIds) is { } guard)
             return Task.FromResult(guard);
@@ -274,6 +283,7 @@ public class PlexController(
         {
             job.Filter = normalizedFilter;
             job.FilterKey = filterKey;
+            job.DryRun = dryRun;
         });
     }
 

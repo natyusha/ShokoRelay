@@ -755,28 +755,6 @@ public class ImageSyncService(PlexClient plexClient, IMetadataService metadataSe
 
     #region Internal Helpers
 
-    /// <summary>Uploads an image stream to Shoko under the specified source, links it to the entity, and marks it as preferred.</summary>
-    /// <param name="stream">Readable image content stream.</param>
-    /// <param name="entity">Target Shoko entity.</param>
-    /// <param name="imageType">Target image entity type.</param>
-    /// <param name="source">Owning metadata source.</param>
-    private void UploadAndPreferImage(Stream stream, IWithImages entity, ImageEntityType imageType, MetadataSource source)
-    {
-        var uploadedImage = imageManager.UploadImage(stream, null, source);
-        var addedXref = imageManager.AddImageCrossReference(
-            entity,
-            uploadedImage,
-            new ImageCrossReferenceData
-            {
-                ImageType = imageType,
-                Source = source,
-                IsPreferred = true,
-                IsDesired = true,
-            }
-        );
-        imageManager.SetPreferredImageForEntity(addedXref);
-    }
-
     /// <summary>Purges stale or demoted cross-referenced images for an entity for a specific metadata source.</summary>
     /// <param name="entity">The Shoko metadata entity.</param>
     /// <param name="imageType">The target image entity type.</param>
@@ -840,6 +818,28 @@ public class ImageSyncService(PlexClient plexClient, IMetadataService metadataSe
         {
             logger.LogWarning(exception, "ImageSyncService: Failed to purge stale images for entity of type {Type}", entity.GetType().Name);
         }
+    }
+
+    /// <summary>Uploads an image stream to Shoko under the specified source, links it to the entity, and marks it as preferred.</summary>
+    /// <param name="stream">Readable image content stream.</param>
+    /// <param name="entity">Target Shoko entity.</param>
+    /// <param name="imageType">Target image entity type.</param>
+    /// <param name="source">Owning metadata source.</param>
+    private void UploadAndPreferImage(Stream stream, IWithImages entity, ImageEntityType imageType, MetadataSource source)
+    {
+        var uploadedImage = imageManager.UploadImage(stream, null, source);
+        var addedXref = imageManager.AddImageCrossReference(
+            entity,
+            uploadedImage,
+            new ImageCrossReferenceData
+            {
+                ImageType = imageType,
+                Source = source,
+                IsPreferred = true,
+                IsDesired = true,
+            }
+        );
+        imageManager.SetPreferredImageForEntity(addedXref);
     }
 
     #endregion

@@ -264,14 +264,7 @@ public static class ImageHelper
                 var uniqueImages = tmdbImages.Where(image => GetImageUrl(image) != defaultThumb).ToList();
                 var selectedImages = addEveryImage ? uniqueImages : uniqueImages.Take(1);
 
-                imagesArray.AddRange(
-                    selectedImages.Select(image => new ImageInfo
-                    {
-                        Alt = title,
-                        Type = "coverPoster",
-                        Url = GetImageUrl(image, forceRemote: addEveryImage),
-                    })
-                );
+                imagesArray.AddRange(selectedImages.Select(image => CreateImageInfo(image, title, "coverPoster", forceRemote: addEveryImage)));
             }
         }
 
@@ -315,12 +308,7 @@ public static class ImageHelper
             :
             [
                 .. FilterImagesByLanguage(seriesImages.GetAvailableImages(ImageEntityType.Primary), imageLanguage, addEveryImage)
-                    .Select(image => new ImageInfo
-                    {
-                        Alt = alt,
-                        Type = "coverPoster",
-                        Url = GetImageUrl(image, forceRemote: addEveryImage),
-                    }),
+                    .Select(image => CreateImageInfo(image, alt, "coverPoster", forceRemote: addEveryImage)),
             ];
 
     /// <summary>Create a set of snapshot images specifically for an episode entry.</summary>
@@ -330,15 +318,7 @@ public static class ImageHelper
     /// <param name="imageLanguage">The prioritized language setting string.</param>
     /// <returns>An array of ImageInfo objects.</returns>
     public static ImageInfo[] BuildSnapshotArray(IWithImages images, string alt, bool addEveryImage, string imageLanguage) =>
-        [
-            .. FilterImagesByLanguage(images.GetAvailableImages(ImageEntityType.Backdrop), imageLanguage, addEveryImage)
-                .Select(image => new ImageInfo
-                {
-                    Alt = alt,
-                    Type = "snapshot",
-                    Url = GetImageUrl(image, forceRemote: addEveryImage),
-                }),
-        ];
+        [.. FilterImagesByLanguage(images.GetAvailableImages(ImageEntityType.Backdrop), imageLanguage, addEveryImage).Select(image => CreateImageInfo(image, alt, "snapshot", forceRemote: addEveryImage))];
 
     #endregion
 }

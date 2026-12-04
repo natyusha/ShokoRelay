@@ -433,6 +433,134 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
 
     #region Internal Helpers
 
+    /// <summary>Safely purges the contents and removes a root VFS directory.</summary>
+    /// <param name="path">The absolute path of the root directory to clean.</param>
+    /// <param name="cleanupDetails">The tracking list for cleanups.</param>
+    /// <param name="isMovieRoot">Whether this root is the standalone movies directory.</param>
+    /// <param name="recreate">Whether to recreate the empty directory and .ignore file after cleanup.</param>
+    private void CleanVfsRoot(string path, List<RootCleanupDetails> cleanupDetails, bool isMovieRoot = false, bool recreate = true)
+    {
+        if (Settings.Advanced.DisableVfsGeneration || !fileSystem.DirectoryExists(path))
+            return;
+
+        if (!VfsShared.IsSafeToDelete(path))
+        {
+            logger.LogWarning("VFS: Refusing to delete unsafe path -> {Path}", path);
+            return;
+        }
+
+        // Safety verification: Prevent wiping user media if VfsRootPath was accidentally set to an existing non-VFS media directory
+        string marker = Path.Combine(path, ".ignore");
+        if (!fileSystem.FileExists(marker) && fileSystem.GetFileSystemEntries(path).Any(entry => !entry.IsSymbolicLink))
+        {
+            logger.LogError("VFS: Aborting cleanup! Path '{Path}' contains non-symlink data and lacks a .ignore marker. Verify VFS Root Path settings.", path);
+            return;
+        }
+
+        try
+        {
+            var cleanStopwatch = Stopwatch.StartNew();
+            Parallel.ForEach(fileSystem.GetDirectoryEntries(path), DefaultParallelOptions(), entry =>
+            {
+                try
+                {
+                    if (entry.IsSymbolicLink)
+                        VfsShared.DeleteSymbolicLink(fileSystem, entry.Path);
+                    else
+                        fileSystem.DeleteDirectory(entry.Path, true);
+                }
+                catch { }
+            });
+            fileSystem.DeleteDirectory(path, true);
+            cleanupDetails.Add(new RootCleanupDetails(path, cleanStopwatch.ElapsedMilliseconds));
+            logger.LogInformation("VFS: Cleaned {Type}root folder -> '{Path}' in {Elapsed}ms", isMovieRoot ? "movie " : "", path, cleanStopwatch.ElapsedMilliseconds);
+            if (recreate)
+            {
+                fileSystem.CreateDirectory(path);
+                WriteIgnoreMarker(path);
+            }
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception, "VFS: Failed to clean {Type}root -> {Path}", isMovieRoot ? "movie " : "", path);
+        }
+    }
+
+    /// <summary>Writes an empty <c>.ignore</c> marker inside a VFS root directory.</summary>
+    /// <param name="directoryPath">The VFS root directory path.</param>
+    private void WriteIgnoreMarker(string directoryPath)
+    {
+        try
+        {
+            using var markerStream = fileSystem.OpenFile(Path.Combine(directoryPath, ".ignore"), FileMode.Create, FileAccess.Write, FileShare.None);
+        }
+        catch { }
+    }
+
+    /// <summary>Recursively deletes the virtual directory for a series across all active VFS roots.</summary>
+    /// <param name="rootFolderName">The name of the VFS root folder.</param>
+    /// <param name="folderId">The folder ID representation of the series to prune.</param>
+    /// <param name="onError">Callback to invoke if an exception occurs during pruning.</param>
+    /// <param name="extraMovieEpisodeIds">Optional pre-resolved movie episode IDs (e.g. from the blueprint cache when the series is already deleted).</param>
+    /// <param name="pruneStandard">Whether to remove the standard TV VFS folder for this series.</param>
+    /// <param name="pruneMovies">Whether to remove standalone Movie VFS folders for this series.</param>
+    private void PruneSeries(string rootFolderName, int folderId, Action<string> onError, HashSet<int>? extraMovieEpisodeIds = null, bool pruneStandard = true, bool pruneMovies = true)
+    {
+        if (Settings.Advanced.DisableVfsGeneration)
+            return;
+
+        List<string> roots = [.. VfsShared.GetVfsBasePaths(videoService).Concat(VfsShared.GetManagedFolderPaths(videoService).Select(path => VfsShared.TrimRoot(path)!)).Distinct(VfsShared.PathComparer)];
+        string movieRoot = VfsShared.ResolveMovieRootFolderName();
+        var movieEpisodeIds = new HashSet<int>(extraMovieEpisodeIds ?? []);
+        if (pruneMovies)
+            foreach (int groupSeriesId in OverrideHelper.GetGroup(folderId, metadataService))
+                if (metadataService.GetShokoSeriesByID(groupSeriesId) is { Episodes: { } episodes })
+                    foreach (var episode in episodes.Where(episode => episode.Type == EpisodeType.Episode))
+                        movieEpisodeIds.Add(episode.LocalID);
+
+        foreach (var root in roots)
+        {
+            if (pruneStandard)
+            {
+                string path = Path.Combine(root, rootFolderName, folderId.ToString());
+                try
+                {
+                    if (fileSystem.DirectoryExists(path))
+                    {
+                        fileSystem.DeleteDirectory(path, true);
+                        logger.LogInformation("VFS: Pruned empty/orphaned series folder -> {Path}", path);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    onError($"Prune failed {path}: {exception.Message}");
+                    logger.LogWarning(exception, "VFS: Failed to prune series path -> {Path}", path);
+                }
+            }
+
+            if (!pruneMovies)
+                continue;
+
+            foreach (var episodeId in movieEpisodeIds)
+            {
+                string moviePath = Path.Combine(root, movieRoot, episodeId.ToString());
+                try
+                {
+                    if (fileSystem.DirectoryExists(moviePath))
+                    {
+                        fileSystem.DeleteDirectory(moviePath, true);
+                        logger.LogInformation("VFS: Pruned empty/orphaned movie folder -> {Path}", moviePath);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    onError($"Prune failed {moviePath}: {exception.Message}");
+                    logger.LogWarning(exception, "VFS: Failed to prune movie path -> {Path}", moviePath);
+                }
+            }
+        }
+    }
+
     /// <summary>Resolves the physical source location and target VFS base path for a mapping and validates that it is not ignored by exclusions.</summary>
     /// <param name="state">The active series build state.</param>
     /// <param name="mapping">The file mapping to resolve.</param>
@@ -569,59 +697,6 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
         state.PendingSeriesMetaDirs.Clear();
     }
 
-    /// <summary>Safely purges the contents and removes a root VFS directory.</summary>
-    /// <param name="path">The absolute path of the root directory to clean.</param>
-    /// <param name="cleanupDetails">The tracking list for cleanups.</param>
-    /// <param name="isMovieRoot">Whether this root is the standalone movies directory.</param>
-    /// <param name="recreate">Whether to recreate the empty directory and .ignore file after cleanup.</param>
-    private void CleanVfsRoot(string path, List<RootCleanupDetails> cleanupDetails, bool isMovieRoot = false, bool recreate = true)
-    {
-        if (Settings.Advanced.DisableVfsGeneration || !fileSystem.DirectoryExists(path))
-            return;
-
-        if (!VfsShared.IsSafeToDelete(path))
-        {
-            logger.LogWarning("VFS: Refusing to delete unsafe path -> {Path}", path);
-            return;
-        }
-
-        // Safety verification: Prevent wiping user media if VfsRootPath was accidentally set to an existing non-VFS media directory
-        string marker = Path.Combine(path, ".ignore");
-        if (!fileSystem.FileExists(marker) && fileSystem.GetFileSystemEntries(path).Any(entry => !entry.IsSymbolicLink))
-        {
-            logger.LogError("VFS: Aborting cleanup! Path '{Path}' contains non-symlink data and lacks a .ignore marker. Verify VFS Root Path settings.", path);
-            return;
-        }
-
-        try
-        {
-            var cleanStopwatch = Stopwatch.StartNew();
-            Parallel.ForEach(fileSystem.GetDirectoryEntries(path), DefaultParallelOptions(), entry =>
-            {
-                try
-                {
-                    if (entry.IsSymbolicLink)
-                        VfsShared.DeleteSymbolicLink(fileSystem, entry.Path);
-                    else
-                        fileSystem.DeleteDirectory(entry.Path, true);
-                }
-                catch { }
-            });
-            fileSystem.DeleteDirectory(path, true);
-            cleanupDetails.Add(new RootCleanupDetails(path, cleanStopwatch.ElapsedMilliseconds));
-            logger.LogInformation("VFS: Cleaned {Type}root folder -> '{Path}' in {Elapsed}ms", isMovieRoot ? "movie " : "", path, cleanStopwatch.ElapsedMilliseconds);
-            if (recreate)
-            {
-                fileSystem.CreateDirectory(path);
-                WriteIgnoreMarker(path);
-            }
-        }
-        catch (Exception exception)
-        {
-            logger.LogWarning(exception, "VFS: Failed to clean {Type}root -> {Path}", isMovieRoot ? "movie " : "", path);
-        }
-    }
-
     /// <summary>Safely ensures the existence of a target directory and marks it as ignored by Shoko if it is a VFS root.</summary>
     /// <param name="path">The absolute path of the directory to ensure.</param>
     /// <param name="session">The active build session tracking created directories.</param>
@@ -633,81 +708,6 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
             fileSystem.CreateDirectory(path);
             if (isRoot)
                 WriteIgnoreMarker(path);
-        }
-    }
-
-    /// <summary>Writes an empty <c>.ignore</c> marker inside a VFS root directory.</summary>
-    /// <param name="directoryPath">The VFS root directory path.</param>
-    private void WriteIgnoreMarker(string directoryPath)
-    {
-        try
-        {
-            using var markerStream = fileSystem.OpenFile(Path.Combine(directoryPath, ".ignore"), FileMode.Create, FileAccess.Write, FileShare.None);
-        }
-        catch { }
-    }
-
-    /// <summary>Recursively deletes the virtual directory for a series across all active VFS roots.</summary>
-    /// <param name="rootFolderName">The name of the VFS root folder.</param>
-    /// <param name="folderId">The folder ID representation of the series to prune.</param>
-    /// <param name="onError">Callback to invoke if an exception occurs during pruning.</param>
-    /// <param name="extraMovieEpisodeIds">Optional pre-resolved movie episode IDs (e.g. from the blueprint cache when the series is already deleted).</param>
-    /// <param name="pruneStandard">Whether to remove the standard TV VFS folder for this series.</param>
-    /// <param name="pruneMovies">Whether to remove standalone Movie VFS folders for this series.</param>
-    private void PruneSeries(string rootFolderName, int folderId, Action<string> onError, HashSet<int>? extraMovieEpisodeIds = null, bool pruneStandard = true, bool pruneMovies = true)
-    {
-        if (Settings.Advanced.DisableVfsGeneration)
-            return;
-
-        List<string> roots = [.. VfsShared.GetVfsBasePaths(videoService).Concat(VfsShared.GetManagedFolderPaths(videoService).Select(path => VfsShared.TrimRoot(path)!)).Distinct(VfsShared.PathComparer)];
-        string movieRoot = VfsShared.ResolveMovieRootFolderName();
-        var movieEpisodeIds = new HashSet<int>(extraMovieEpisodeIds ?? []);
-        if (pruneMovies)
-            foreach (int groupSeriesId in OverrideHelper.GetGroup(folderId, metadataService))
-                if (metadataService.GetShokoSeriesByID(groupSeriesId) is { Episodes: { } episodes })
-                    foreach (var episode in episodes.Where(episode => episode.Type == EpisodeType.Episode))
-                        movieEpisodeIds.Add(episode.LocalID);
-
-        foreach (var root in roots)
-        {
-            if (pruneStandard)
-            {
-                string path = Path.Combine(root, rootFolderName, folderId.ToString());
-                try
-                {
-                    if (fileSystem.DirectoryExists(path))
-                    {
-                        fileSystem.DeleteDirectory(path, true);
-                        logger.LogInformation("VFS: Pruned empty/orphaned series folder -> {Path}", path);
-                    }
-                }
-                catch (Exception exception)
-                {
-                    onError($"Prune failed {path}: {exception.Message}");
-                    logger.LogWarning(exception, "VFS: Failed to prune series path -> {Path}", path);
-                }
-            }
-
-            if (!pruneMovies)
-                continue;
-
-            foreach (var episodeId in movieEpisodeIds)
-            {
-                string moviePath = Path.Combine(root, movieRoot, episodeId.ToString());
-                try
-                {
-                    if (fileSystem.DirectoryExists(moviePath))
-                    {
-                        fileSystem.DeleteDirectory(moviePath, true);
-                        logger.LogInformation("VFS: Pruned empty/orphaned movie folder -> {Path}", moviePath);
-                    }
-                }
-                catch (Exception exception)
-                {
-                    onError($"Prune failed {moviePath}: {exception.Message}");
-                    logger.LogWarning(exception, "VFS: Failed to prune movie path -> {Path}", moviePath);
-                }
-            }
         }
     }
 

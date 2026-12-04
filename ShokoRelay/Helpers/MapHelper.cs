@@ -71,11 +71,17 @@ public static class MapHelper
             ? GetSeriesFileDataMerged(group[0], group.Skip(1).Cast<ISeries>(), metadataService)
             : GetSeriesFileData(group.FirstOrDefault() ?? series, metadataService);
 
+    /// <summary>Returns a Shoko series' own non-default <see cref="ISeries.PreferredOrdering"/> (such as a User ordering), if configured.</summary>
+    /// <param name="series">The Shoko series metadata.</param>
+    /// <returns>The active non-default <see cref="IOrdering"/>, or <c>null</c> when using the default ordering.</returns>
+    public static IOrdering? GetPreferredShokoOrdering(ISeries series) =>
+        (series as IShokoSeries ?? series.Episodes.OfType<IShokoEpisode>().FirstOrDefault()?.Series)?.PreferredOrdering is { IsDefault: false } ordering ? ordering : null;
+
     /// <summary>Returns the TMDB ordering ID that should be used for episode numbering.</summary>
     /// <param name="series">The Shoko series metadata.</param>
     /// <returns>Ordering ID or null.</returns>
     public static string? GetPreferredTmdbOrderingId(ISeries series) =>
-        !EnforceTmdbNumbering ? null
+        !EnforceTmdbNumbering || GetPreferredShokoOrdering(series) != null ? null
         : (series as IShokoSeries ?? series.Episodes.OfType<IShokoEpisode>().FirstOrDefault()?.Series)?.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault()
             is { PreferredOrdering: { IsDefault: false } preferred }
         && !string.IsNullOrWhiteSpace(preferred.ID.ID)
@@ -157,11 +163,18 @@ public static class MapHelper
         if (seriesEpisodes.Count == 0)
             return result;
 
-        string? preferredOrderingId = GetPreferredTmdbOrderingId(series);
+        IOrdering? shokoOrdering = GetPreferredShokoOrdering(series);
+        Dictionary<MetadataGuid, (int Season, int Episode)>? shokoOrderingLookup = null;
+        if (shokoOrdering?.Series is { } shokoOrderedView)
+            shokoOrderingLookup = shokoOrderedView
+                .Episodes.DistinctBy(orderedEpisode => orderedEpisode.ID)
+                .ToDictionary(orderedEpisode => orderedEpisode.ID, orderedEpisode => (orderedEpisode.SeasonNumber ?? 1, orderedEpisode.EpisodeNumber));
+
+        string? preferredOrderingId = shokoOrdering == null ? GetPreferredTmdbOrderingId(series) : null;
         Dictionary<MetadataGuid, (int Season, int Episode)>? tmdbOrderingLookup = null;
 
         // If an alternate TMDB ordering is active, pre-index its placed episodes without touching episode.Orderings
-        if (EnforceTmdbNumbering)
+        if (shokoOrdering == null && EnforceTmdbNumbering)
         {
             var tmdbSeries = (series as IShokoSeries)?.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault();
             if (tmdbSeries?.PreferredOrdering is { IsDefault: false } ordering && ordering.Series is { } orderedView)
@@ -175,7 +188,7 @@ public static class MapHelper
 
         foreach (var (episode, videos) in seriesEpisodes)
         {
-            var coords = GetPlexCoordinates(episode, preferredOrderingId, tmdbOrderingLookup, metadataService: metadataService);
+            var coords = GetPlexCoordinates(episode, preferredOrderingId, tmdbOrderingLookup, metadataService, shokoOrderingLookup);
             foreach (var video in videos)
             {
                 if (!videoToEpisodes.TryGetValue(video.LocalID, out var list))
@@ -317,7 +330,7 @@ public static class MapHelper
 
             // TMDB Episode metadata override for multi-part files
             IEpisode? tmdbEpisode = null;
-            if (allowPart && EnforceTmdbNumbering && firstEpisode is IShokoEpisode shokoEpisode && !OverrideHelper.HasCustomCoords(shokoEpisode, metadataService: metadataService))
+            if (shokoOrdering == null && allowPart && EnforceTmdbNumbering && firstEpisode is IShokoEpisode shokoEpisode && !OverrideHelper.HasCustomCoords(shokoEpisode, metadataService: metadataService))
             {
                 if (!tmdbEpisodesCache.TryGetValue(shokoEpisode.LocalID, out var tmdbEpisodes))
                 {

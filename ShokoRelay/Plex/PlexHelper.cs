@@ -300,6 +300,14 @@ public static partial class PlexHelper
 
     #region Internal Helpers
 
+    /// <summary>Sanitizes and normalizes a collection title string for comparison.</summary>
+    /// <param name="value">The raw collection title.</param>
+    /// <returns>The normalized collection key, or null if empty.</returns>
+    private static string? NormalizeCollectionKey(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && TextHelper.CondenseSpaces(new string([.. value.Where(character => !VfsHelper.InvalidFileNameChars.Contains(character))]).Trim()) is var cleaned && cleaned.Length > 0
+            ? cleaned.ToLowerInvariant()
+            : null;
+
     /// <summary>Determine the filesystem import roots for a series.</summary>
     /// <param name="series">The Shoko series metadata.</param>
     /// <param name="metadataService">Metadata service used for root and override resolution.</param>
@@ -338,14 +346,6 @@ public static partial class PlexHelper
     /// <returns>True if the value matches the title and suffix.</returns>
     private static bool IsNameMatch(string baseName, string normalizedTitle, string suffix) =>
         baseName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && NormalizeCollectionKey(suffix != "" ? baseName[..^suffix.Length].Trim() : baseName) == normalizedTitle;
-
-    /// <summary>Sanitizes and normalizes a collection title string for comparison.</summary>
-    /// <param name="value">The raw collection title.</param>
-    /// <returns>The normalized collection key, or null if empty.</returns>
-    private static string? NormalizeCollectionKey(string? value) =>
-        !string.IsNullOrWhiteSpace(value) && TextHelper.CondenseSpaces(new string([.. value.Where(character => !VfsHelper.InvalidFileNameChars.Contains(character))]).Trim()) is var cleaned && cleaned.Length > 0
-            ? cleaned.ToLowerInvariant()
-            : null;
 
     #endregion
 }
