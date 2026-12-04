@@ -195,9 +195,6 @@
 .video-container[data-volume-level="mute"] .v-mute {
   display: inline !important;
 }
-.theme-toggle[aria-pressed="false"] {
-  color: var(--highlight-color);
-}
 .video-container.idle {
   cursor: none;
 }

@@ -85,9 +85,8 @@
     const details = document.createElement("details");
     const summary = document.createElement("summary");
     details.open = isOpen;
-    summary.title = name || "";
-    summary.dataset.tooltipOverflowOnly = "true";
-    const titleSpan = name ? `<span class="vfs-title" data-tooltip-overflow-only="true">${window._sr.esc(name)}</span>` : "";
+    if (name) details.dataset.name = name;
+    const titleSpan = name ? `<span class="vfs-title" title="${window._sr.esc(name)}" data-tooltip-overflow-only="true">${window._sr.esc(name)}</span>` : "";
     summary.innerHTML = `<span class="tree-icon expand"></span><span class="tree-icon collapse"></span>${titleSpan}${extraHtml}`;
     summary.addEventListener("click", (event) => {
       if (event.target.closest(".vfs-link")) event.stopPropagation();

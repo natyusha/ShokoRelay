@@ -460,24 +460,15 @@ label.shoko-checkbox:hover input:disabled + .shoko-checkbox-icon .checked {
   color: var(--text-color);
 }
 button.float-link {
-  display: inline-flex;
-  justify-content: center;
-  align-items: center;
   appearance: none;
   -webkit-appearance: none;
   margin: 0;
   border: none;
   background: transparent;
   padding: 0;
-  width: 40px;
-  height: 40px;
-  color: var(--text-color);
 }
 .float-link:hover {
   color: var(--hover-color);
-}
-.float-link.theme-toggle[aria-pressed="false"] {
-  color: var(--highlight-color);
 }
 /* #endregion */
 

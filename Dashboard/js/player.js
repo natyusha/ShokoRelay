@@ -398,10 +398,9 @@
 
     let currentScope = playerTree;
     getItemPathSegments(currentItem, multiSeriesGroups).forEach((segment) => {
-      const details = [...currentScope.querySelectorAll("details")].find((detailsElement) => {
-        const summary = detailsElement.querySelector("summary");
-        return (summary?.dataset.tooltipText || summary?.getAttribute("title") || "") === segment;
-      });
+      const details = [...currentScope.querySelectorAll("details")].find(
+        (detailsElement) => (detailsElement.dataset.name || detailsElement.querySelector(":scope > summary .vfs-title")?.textContent || "") === segment,
+      );
       if (details) {
         details.open = true;
         if (!details.dataset.rendered) details.dispatchEvent(new Event("toggle"));

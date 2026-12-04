@@ -526,12 +526,7 @@ public static class SyncHelper
         try
         {
             tokenCache.HomeUsers ??= await plexAuth.GetHomeUsersAsync(adminToken, cancellationToken).ConfigureAwait(false);
-            matchedHome = tokenCache.HomeUsers.FirstOrDefault(user =>
-                string.Equals(user.Title?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(user.Username?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(user.Uuid, userName, StringComparison.OrdinalIgnoreCase)
-                || (int.TryParse(userName, out var expectedId) && user.Id == expectedId)
-            );
+            matchedHome = FindHomeUser(tokenCache.HomeUsers, userName);
 
             if (matchedHome != null)
             {
@@ -627,12 +622,7 @@ public static class SyncHelper
                 }
 
                 tokenCache.Friends ??= await plexAuth.GetFriendsAsync(adminToken, cancellationToken).ConfigureAwait(false);
-                var matchedFriend = tokenCache.Friends.FirstOrDefault(friend =>
-                    string.Equals(friend.Title?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(friend.Username?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(friend.Email?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(friend.Id?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-                );
+                var matchedFriend = FindFriendUser(tokenCache.Friends, userName);
 
                 var sharedMatch = sharedUsers.FirstOrDefault(shared =>
                     !string.IsNullOrWhiteSpace(shared.AccessToken)
@@ -802,19 +792,8 @@ public static class SyncHelper
         if (tokenCache.ResolvedAccountIds.TryGetValue(cacheKey, out var cachedId))
             return cachedId;
 
-        var homeUser = tokenCache.HomeUsers?.FirstOrDefault(user =>
-            string.Equals(user.Title?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(user.Username?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(user.Uuid, userName, StringComparison.OrdinalIgnoreCase)
-            || (int.TryParse(userName, out int expectedId) && user.Id == expectedId)
-        );
-
-        var matchedFriend = tokenCache.Friends?.FirstOrDefault(friend =>
-            string.Equals(friend.Title?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(friend.Username?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(friend.Email?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(friend.Id?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
-        );
+        var homeUser = FindHomeUser(tokenCache.HomeUsers, userName);
+        var matchedFriend = FindFriendUser(tokenCache.Friends, userName);
 
         int? resolvedId = null;
         if (!string.IsNullOrWhiteSpace(target.ServerUrl))
@@ -864,6 +843,30 @@ public static class SyncHelper
     #endregion
 
     #region Utils
+
+    /// <summary>Matches a configured Plex user string against a cached list of Plex Home users.</summary>
+    /// <param name="homeUsers">The cached Plex Home users.</param>
+    /// <param name="userName">The configured username, display title, UUID, or numeric ID.</param>
+    /// <returns>The matching <see cref="PlexHomeUser"/>, or <c>null</c> if none matched.</returns>
+    private static PlexHomeUser? FindHomeUser(IEnumerable<PlexHomeUser>? homeUsers, string userName) =>
+        homeUsers?.FirstOrDefault(user =>
+            string.Equals(user.Title?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(user.Username?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(user.Uuid, userName, StringComparison.OrdinalIgnoreCase)
+            || (int.TryParse(userName, out int expectedId) && user.Id == expectedId)
+        );
+
+    /// <summary>Matches a configured Plex user string against a cached list of Plex friends.</summary>
+    /// <param name="friends">The cached Plex friend entries.</param>
+    /// <param name="userName">The configured username, display title, email, or user ID.</param>
+    /// <returns>The matching <see cref="PlexFriendUser"/>, or <c>null</c> if none matched.</returns>
+    private static PlexFriendUser? FindFriendUser(IEnumerable<PlexFriendUser>? friends, string userName) =>
+        friends?.FirstOrDefault(friend =>
+            string.Equals(friend.Title?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(friend.Username?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(friend.Email?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(friend.Id?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
+        );
 
     /// <summary>Determines whether a Shoko episode user-data record is actively watched.</summary>
     /// <remarks>

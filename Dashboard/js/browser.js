@@ -392,7 +392,6 @@
       summary.appendChild(refresh);
       summary.appendChild(theme);
       summary.insertAdjacentHTML("beforeend", titleHtml);
-      summary.title = series.title; // Set exact title override
       listItem.appendChild(details);
       rootUl.appendChild(listItem);
     });

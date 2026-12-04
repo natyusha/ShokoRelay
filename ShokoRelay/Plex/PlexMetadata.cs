@@ -279,7 +279,9 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
         if (string.IsNullOrWhiteSpace(description))
             description = TextHelper.GetDescriptionByLanguage(series, Settings.DescriptionLanguage);
 
-        string? tmdbDescription = tmdbMovie?.PreferredOverview?.Value ?? tmdbSeries?.PreferredOverview?.Value;
+        string? tmdbDescription = (tmdbMovie != null ? TextHelper.GetDescriptionByLanguage(tmdbMovie, Settings.DescriptionLanguage) : null) is { Length: > 0 } movieOverview
+            ? movieOverview
+            : (tmdbSeries != null ? TextHelper.GetDescriptionByLanguage(tmdbSeries, Settings.DescriptionLanguage) : null);
         var (rating, isAdult) =
             episodeTmdbMovie != null && episodeTmdbMovie.ID != context.TmdbMovie?.ID ? ContentRatingHelper.GetContentRatingAndAdult(series, episodeTmdbMovie) : (context.ContentRating, context.IsAdult);
         var studios = CastHelper.GetStudioTags(series, metadataService);

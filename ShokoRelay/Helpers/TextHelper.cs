@@ -550,8 +550,11 @@ public static partial class TextHelper
         )
             return tmdbTitle;
 
+        bool isUserPickedTitle =
+            episode.PreferredTitle is { } preferredTitle && (preferredTitle.Source == MetadataSource.User || (preferredTitle.Preference != default && preferredTitle.Preference != TextPreference.Language));
+
         // Standard enumeration override (e.g. "Episode 1" -> "Actual Title")
-        return (!string.IsNullOrEmpty(tmdbTitle) && DefaultTitleRegex().IsMatch(raw) && !DefaultTitleRegex().IsMatch(tmdbTitle)) ? tmdbTitle : raw;
+        return (!isUserPickedTitle && !string.IsNullOrEmpty(tmdbTitle) && DefaultTitleRegex().IsMatch(raw) && !DefaultTitleRegex().IsMatch(tmdbTitle)) ? tmdbTitle : raw;
     }
 
     /// <summary>Determines if a movie episode shares its physical video file with multiple non-hidden main episodes of the same series.</summary>
