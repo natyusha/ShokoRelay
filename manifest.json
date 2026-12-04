@@ -16,6 +16,34 @@
   "icon_url": "https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Assets/shoko-relay-icon.png",
   "releases": [
     {
+      "version": "1.0.4",
+      "tag": "v1.0.4",
+      "source_revision": "f7b48ea2da008581e79e7e4c0160359c1c6a366a",
+      "released_at": "2026-12-04T19:24:06Z",
+      "channel": "Stable",
+      "release_notes": "The main purpose of this release is to add enhanced AniList support for those who have installed the optional plugin.\r\n\r\n**Changes:**\r\n- Added AniList metadata support across `TagSources`, `CriticRatingMode`, content rating fallbacks, and series ratings.\r\n- Added an option to display AniList ratings using the Rotten Tomatoes critic rating icon.\r\n- Automatically filters out non-original-language dub voice actors when AniList cast is enabled.\r\n- Emit all Shoko-linked external identifiers (`tmdb://`, `imdb://`, `tvdb://`, `anidb://`, `anilist://`, `mal://`, etc.) in metadata responses.\r\n- Populated `Similar` metadata arrays using Shoko's cross-source series suggestions, restricted to locally collected anime.\r\n- Added support for non-default Shoko episode orderings (including User-defined orderings) across VFS generation, metadata mapping, and file watching (currently unavailable in Shoko's WebUI).\r\n- Automatically apply `/options/` overrides (e.g. `CollectionTitleLanguage`, `DescriptionLanguage`, `CriticRatingMode`) to background Collection Generation and Critic Rating tasks per library.\r\n- Added dry-run support to Collection Generation and Critic Rating tasks, along with a toggle button (magic wand icon) in the dashboard Quick Actions header.\r\n- Protected user-picked episode titles from default generic regex replacements, ensured collection summaries respect `DescriptionLanguage`, and corrected movie library GUID formatting in `Similar` arrays.\r\n- Fixed truncated folder and group tooltips in the AnimeThemes video player tree, streamlined dashboard CSS transitions, and standardized enum option ordering across provider settings.\r\n\r\n**Full Changelog**: https://github.com/natyusha/ShokoRelay/compare/v1.0.3...v1.0.4",
+      "archives": [
+        {
+          "runtime": "linux-arm64",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.4/ShokoRelay-v1.0.4_linux-arm64.zip",
+          "checksum": "sha256:ecc3ed4e0166614a87e046c214fb1a7652457b0a27b4995e8e2f146f20844c78"
+        },
+        {
+          "runtime": "linux-x64",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.4/ShokoRelay-v1.0.4_linux-x64.zip",
+          "checksum": "sha256:15338249511b45be36a609baf257c1b7786688cc2b496e9ef6dc4ea75f91d1e0"
+        },
+        {
+          "runtime": "win-x64",
+          "abstraction": "6.0.0",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.4/ShokoRelay-v1.0.4_win-x64.zip",
+          "checksum": "sha256:a4b6388c80e83bb72a78c761188ba98db902a9691ba13a77245a4cfb5164d4ad"
+        }
+      ]
+    },
+    {
       "version": "1.0.3",
       "tag": "v1.0.3",
       "source_revision": "09e771c85730a05cf9ba6d8aa1be5a55bc8dc425",
