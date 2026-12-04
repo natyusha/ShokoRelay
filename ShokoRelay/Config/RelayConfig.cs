@@ -44,14 +44,14 @@ public enum CriticRatingMode
     /// <summary>Use AniDB rating.</summary>
     AniDB = 0,
 
+    /// <summary>Use AniList rating.</summary>
+    AniList = 3,
+
     /// <summary>Use TMDB rating.</summary>
     TMDB = 1,
 
     /// <summary>Do not apply ratings.</summary>
     None = 2,
-
-    /// <summary>Use AniList rating.</summary>
-    AniList = 3,
 }
 
 /// <summary>Preferred source(s) for genre/tag information when populating Plex.</summary>
@@ -65,17 +65,17 @@ public enum TagSources
     /// <summary>Include AniDB tags.</summary>
     AniDB = 1,
 
+    /// <summary>Include AniList genres/tags.</summary>
+    AniList = 8,
+
     /// <summary>Include TMDB genres/keywords.</summary>
     TMDB = 2,
 
     /// <summary>Include Shoko custom tags.</summary>
     User = 4,
 
-    /// <summary>Include AniList genres/tags.</summary>
-    AniList = 8,
-
     /// <summary>Combine all sources.</summary>
-    All = AniDB | TMDB | User | AniList,
+    All = AniDB | AniList | TMDB | User,
 }
 
 /// <summary>AniDB tag weight thresholds used to filter tags exposed to Plex.</summary>
@@ -232,8 +232,8 @@ public class RelayConfig
 
     /// <summary>Whether to display AniList ratings with the Rotten Tomatoes critic rating icon.</summary>
     [Display(Name = "Spoof AniList Ratings", Description = "Enable to use the Rotten Tomatoes critic rating icon to display AniList ratings")]
-    [DefaultValue(false)]
-    public bool AniListAsRottenTomatoes { get; set; } = false;
+    [DefaultValue(true)]
+    public bool AniListAsRottenTomatoes { get; set; } = true;
 
     /// <summary>Whether to derive ratings and descriptors from AniDB tags.</summary>
     [Display(Name = "Assumed Content Ratings", Description = "Enable to use content ratings and descriptors that are derived from AniDB tags")]

@@ -546,13 +546,13 @@ public class DashboardController(
             if (propType.IsEnum)
             {
                 bool isFlags = propType.IsDefined(typeof(FlagsAttribute), false);
-                var values = Enum.GetValues(propType)
-                    .Cast<object>()
-                    .Select(value =>
+                var values = propType
+                    .GetFields(BindingFlags.Public | BindingFlags.Static)
+                    .OrderBy(field => field.MetadataToken)
+                    .Select(field =>
                     {
-                        int enumValue = Convert.ToInt32(value);
-                        string memberName = Enum.GetName(propType, value) ?? enumValue.ToString();
-                        return new { name = propType.GetField(memberName)?.GetCustomAttribute<DisplayAttribute>()?.Name ?? memberName, value = enumValue };
+                        int enumValue = Convert.ToInt32(field.GetValue(null));
+                        return new { name = field.GetCustomAttribute<DisplayAttribute>()?.Name ?? field.Name, value = enumValue };
                     })
                     .Where(enumItem => !isFlags || (enumItem.value > 0 && (enumItem.value & (enumItem.value - 1)) == 0))
                     .ToArray();
