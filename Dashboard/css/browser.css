@@ -38,7 +38,7 @@
 */
 .refresh-btn,
 .theme-btn {
-  transition: all 0.3s ease-in-out;
+  transition: color 0.3s ease-in-out;
   cursor: pointer;
   color: var(--highlight-color);
   font-weight: 700;

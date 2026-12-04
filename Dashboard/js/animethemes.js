@@ -39,158 +39,6 @@
   };
   // #endregion
 
-  // #region Actions Registry
-  /**
-   * Plays the first available Theme.mp3 from a completed batch MP3 result when the miniplayer is enabled.
-   * @param {Object} payload - The batch response envelope or inner data object.
-   * @returns {void}
-   */
-  window._sr.playBatchMp3Result = (payload) => {
-    const data = payload?.Data ?? payload?.data ?? payload;
-    const items = data?.Items || data?.items || [];
-    const playItem =
-      items.find((item) => (item.Status || item.status) === "ok") ||
-      (items.length === 1 && (items[0].Status || items[0].status) === "skipped" && (items[0].Message || items[0].message) === "Theme.mp3 already exists." ? items[0] : null);
-    const playPath = playItem?.Folder || playItem?.folder;
-    if (playPath) playThemeMp3(playPath);
-  };
-
-  Object.assign(window._sr.actions, {
-    /**
-     * Action for generating series Theme.mp3 files and triggering playback.
-     * @param {HTMLElement} [button] - The button element that triggered the action.
-     * @returns {Promise<string|void>} Returns "queued" when enqueued as a batch job; otherwise undefined.
-     */
-    atMp3Build: async (button) => {
-      const queryParams = window._sr.getAtParams();
-      const isBatch = queryParams.get("batch") === "true";
-      const label = "AnimeThemes MP3";
-      const toastKey = button?.id || label;
-
-      if (isBatch) queryParams.set("queue", "true");
-      else showToast(`${label}: Generating...`, "info", TOAST_MS, toastKey);
-
-      const response = await fetchJson(`${base}/animethemes/mp3?${queryParams}`);
-      const responseData = getData(response);
-      const responseStatus = (response.data?.status || response.data?.Status || "").toLowerCase();
-      if (responseStatus === "queued") {
-        toastOperation(response, label, { key: toastKey });
-        return "queued";
-      }
-
-      const status = responseData?.Status || responseData?.status;
-      const message = responseData?.Message || responseData?.message;
-      const folder = responseData?.Folder || responseData?.folder || queryParams.get("path");
-
-      let summary = summarizeResult(response).text;
-      let isNoTheme = false;
-
-      // Handle specific skip scenarios for user-friendly feedback
-      if (status === "skipped") {
-        if (message === "Theme.mp3 already exists.") {
-          summary = `Skipped: "${folder}" already contains a Theme.mp3`;
-        } else if (message === "Entry not found." || (message && message.includes("No entry"))) {
-          summary = "Skipped: No theme found for this series";
-          isNoTheme = true;
-        } else {
-          summary = message || "Skipped";
-        }
-      } else if (status === "error") {
-        summary = message || "Unknown error";
-      }
-
-      if (response.isOk || status === "skipped") {
-        toastOperation(response, label, {
-          summary: summary || status || "Complete",
-          hideOnSucceed: isBatch ? 0 : TOAST_MS,
-          type: isNoTheme ? "warning" : undefined,
-          key: toastKey,
-        });
-
-        // Trigger playback side effect if a theme exists locally (or play first downloaded theme from a batch)
-        if (!isBatch && (status === "ok" || (status === "skipped" && message === "Theme.mp3 already exists."))) {
-          const playPath = responseData?.Folder || responseData?.folder || queryParams.get("path");
-          if (playPath) playThemeMp3(playPath);
-        } else if (isBatch) {
-          window._sr.playBatchMp3Result(responseData);
-        }
-      } else {
-        toastOperation(response, label, { summary, hideOnSucceed: 0, key: toastKey });
-      }
-    },
-  });
-  // #endregion
-
-  // #region WebM - Downloader
-  /**
-   * Initializes the AnimeThemes Downloader modal controls and section download handlers.
-   * @returns {void}
-   */
-  function initWebmDownloaderModal() {
-    const triggerButton = element(window._sr.tasks.atWebmDownload);
-    const modal = element("webm-download-modal");
-    if (!triggerButton || !modal) return;
-
-    const seasonButton = element("at-dl-season-btn");
-    const nameInput = element("at-dl-name");
-    const nameButton = element("at-dl-name-btn");
-    const recentButton = element("at-dl-recent-btn");
-    const cancelButton = element("at-dl-cancel");
-
-    /**
-     * Synchronizes the enabled state for the name filter download button based on active input value.
-     * @returns {void}
-     */
-    const updateButtonStates = () => {
-      if (nameButton) nameButton.disabled = !nameInput?.value.trim();
-    };
-
-    if (nameInput) nameInput.oninput = updateButtonStates;
-
-    let closeModal = () => {};
-
-    /**
-     * Closes the downloader modal and executes a WebM download task under the shared dashboard task runner.
-     * @param {URLSearchParams} queryParams - The query parameters for the download request.
-     * @returns {void}
-     */
-    const startDownload = (queryParams) => {
-      closeModal();
-      window._sr.runAction(triggerButton, async () => {
-        queryParams.set("queue", "true");
-        const response = await fetchJson(`${base}/animethemes/webm/download?${queryParams}`, { method: "POST" });
-        toastOperation(response, "WebM Download", { key: triggerButton.id });
-        return response.data?.status;
-      });
-    };
-
-    if (seasonButton) {
-      seasonButton.onclick = () => {
-        const currentYear = new Date().getFullYear();
-        const currentSeason = ["Winter", "Spring", "Summer", "Fall"][Math.floor(new Date().getMonth() / 3)];
-        startDownload(new URLSearchParams({ year: String(currentYear), season: currentSeason }));
-      };
-    }
-
-    if (nameButton) {
-      nameButton.onclick = () => {
-        const animeName = nameInput?.value.trim();
-        if (animeName) startDownload(new URLSearchParams({ name: animeName }));
-      };
-    }
-
-    if (recentButton) {
-      recentButton.onclick = () => startDownload(new URLSearchParams({ recent: "10" }));
-    }
-
-    triggerButton.onclick = () => {
-      updateButtonStates();
-      closeModal = window._sr.openModal(modal);
-      if (cancelButton) cancelButton.onclick = closeModal;
-    };
-  }
-  // #endregion
-
   // #region MP3 - State and UI
   /** @type {HTMLAudioElement|null} Reference to the active HTML5 Audio element. */
   let atAudio = null;
@@ -201,28 +49,6 @@
 
   const atTrack = element("at-progress-track");
   const atFill = element("at-progress-fill");
-
-  /**
-   * Initializes real-time input sanitization event listeners for the Slug, Offset, and Filter fields.
-   * @returns {void}
-   */
-  function initAtSanitizers() {
-    const slugInput = element("at-slug");
-    if (slugInput) {
-      slugInput.oninput = () => {
-        slugInput.value = slugInput.value.replace(/[^a-zA-Z0-9-]/g, "").toUpperCase();
-      };
-    }
-
-    const offsetInput = element("at-offset");
-    if (offsetInput) {
-      offsetInput.oninput = () => {
-        offsetInput.value = offsetInput.value.replace(/[^0-9]/g, "");
-      };
-    }
-
-    window._sr.bindSeriesFilterSanitizer("at-filter-map");
-  }
 
   /**
    * Dismiss the currently active 'Now Playing' toast notification if it exists.
@@ -405,7 +231,181 @@
   };
   // #endregion
 
+  // #region Actions Registry
+  /**
+   * Plays the first available Theme.mp3 from a completed batch MP3 result when the miniplayer is enabled.
+   * @param {Object} payload - The batch response envelope or inner data object.
+   * @returns {void}
+   */
+  window._sr.playBatchMp3Result = (payload) => {
+    const data = payload?.Data ?? payload?.data ?? payload;
+    const items = data?.Items || data?.items || [];
+    const playItem =
+      items.find((item) => (item.Status || item.status) === "ok") ||
+      (items.length === 1 && (items[0].Status || items[0].status) === "skipped" && (items[0].Message || items[0].message) === "Theme.mp3 already exists." ? items[0] : null);
+    const playPath = playItem?.Folder || playItem?.folder;
+    if (playPath) playThemeMp3(playPath);
+  };
+
+  Object.assign(window._sr.actions, {
+    /**
+     * Action for generating series Theme.mp3 files and triggering playback.
+     * @param {HTMLElement} [button] - The button element that triggered the action.
+     * @returns {Promise<string|void>} Returns "queued" when enqueued as a batch job; otherwise undefined.
+     */
+    atMp3Build: async (button) => {
+      const queryParams = window._sr.getAtParams();
+      const isBatch = queryParams.get("batch") === "true";
+      const label = "AnimeThemes MP3";
+      const toastKey = button?.id || label;
+
+      if (isBatch) queryParams.set("queue", "true");
+      else showToast(`${label}: Generating...`, "info", TOAST_MS, toastKey);
+
+      const response = await fetchJson(`${base}/animethemes/mp3?${queryParams}`);
+      const responseData = getData(response);
+      const responseStatus = (response.data?.status || response.data?.Status || "").toLowerCase();
+      if (responseStatus === "queued") {
+        toastOperation(response, label, { key: toastKey });
+        return "queued";
+      }
+
+      const status = responseData?.Status || responseData?.status;
+      const message = responseData?.Message || responseData?.message;
+      const folder = responseData?.Folder || responseData?.folder || queryParams.get("path");
+
+      let summary = summarizeResult(response).text;
+      let isNoTheme = false;
+
+      // Handle specific skip scenarios for user-friendly feedback
+      if (status === "skipped") {
+        if (message === "Theme.mp3 already exists.") {
+          summary = `Skipped: "${folder}" already contains a Theme.mp3`;
+        } else if (message === "Entry not found." || (message && message.includes("No entry"))) {
+          summary = "Skipped: No theme found for this series";
+          isNoTheme = true;
+        } else {
+          summary = message || "Skipped";
+        }
+      } else if (status === "error") {
+        summary = message || "Unknown error";
+      }
+
+      if (response.isOk || status === "skipped") {
+        toastOperation(response, label, {
+          summary: summary || status || "Complete",
+          hideOnSucceed: isBatch ? 0 : TOAST_MS,
+          type: isNoTheme ? "warning" : undefined,
+          key: toastKey,
+        });
+
+        // Trigger playback side effect if a theme exists locally (or play first downloaded theme from a batch)
+        if (!isBatch && (status === "ok" || (status === "skipped" && message === "Theme.mp3 already exists."))) {
+          const playPath = responseData?.Folder || responseData?.folder || queryParams.get("path");
+          if (playPath) playThemeMp3(playPath);
+        } else if (isBatch) {
+          window._sr.playBatchMp3Result(responseData);
+        }
+      } else {
+        toastOperation(response, label, { summary, hideOnSucceed: 0, key: toastKey });
+      }
+    },
+  });
+  // #endregion
+
+  // #region WebM - Downloader
+  /**
+   * Initializes the AnimeThemes Downloader modal controls and section download handlers.
+   * @returns {void}
+   */
+  function initWebmDownloaderModal() {
+    const triggerButton = element(window._sr.tasks.atWebmDownload);
+    const modal = element("webm-download-modal");
+    if (!triggerButton || !modal) return;
+
+    const seasonButton = element("at-dl-season-btn");
+    const nameInput = element("at-dl-name");
+    const nameButton = element("at-dl-name-btn");
+    const recentButton = element("at-dl-recent-btn");
+    const cancelButton = element("at-dl-cancel");
+
+    /**
+     * Synchronizes the enabled state for the name filter download button based on active input value.
+     * @returns {void}
+     */
+    const updateButtonStates = () => {
+      if (nameButton) nameButton.disabled = !nameInput?.value.trim();
+    };
+
+    if (nameInput) nameInput.oninput = updateButtonStates;
+
+    let closeModal = () => {};
+
+    /**
+     * Closes the downloader modal and executes a WebM download task under the shared dashboard task runner.
+     * @param {URLSearchParams} queryParams - The query parameters for the download request.
+     * @returns {void}
+     */
+    const startDownload = (queryParams) => {
+      closeModal();
+      window._sr.runAction(triggerButton, async () => {
+        queryParams.set("queue", "true");
+        const response = await fetchJson(`${base}/animethemes/webm/download?${queryParams}`, { method: "POST" });
+        toastOperation(response, "WebM Download", { key: triggerButton.id });
+        return response.data?.status;
+      });
+    };
+
+    if (seasonButton) {
+      seasonButton.onclick = () => {
+        const currentYear = new Date().getFullYear();
+        const currentSeason = ["Winter", "Spring", "Summer", "Fall"][Math.floor(new Date().getMonth() / 3)];
+        startDownload(new URLSearchParams({ year: String(currentYear), season: currentSeason }));
+      };
+    }
+
+    if (nameButton) {
+      nameButton.onclick = () => {
+        const animeName = nameInput?.value.trim();
+        if (animeName) startDownload(new URLSearchParams({ name: animeName }));
+      };
+    }
+
+    if (recentButton) {
+      recentButton.onclick = () => startDownload(new URLSearchParams({ recent: "10" }));
+    }
+
+    triggerButton.onclick = () => {
+      updateButtonStates();
+      closeModal = window._sr.openModal(modal);
+      if (cancelButton) cancelButton.onclick = closeModal;
+    };
+  }
+  // #endregion
+
   // #region Initialization
+  /**
+   * Initializes real-time input sanitization event listeners for the Slug, Offset, and Filter fields.
+   * @returns {void}
+   */
+  function initAtSanitizers() {
+    const slugInput = element("at-slug");
+    if (slugInput) {
+      slugInput.oninput = () => {
+        slugInput.value = slugInput.value.replace(/[^a-zA-Z0-9-]/g, "").toUpperCase();
+      };
+    }
+
+    const offsetInput = element("at-offset");
+    if (offsetInput) {
+      offsetInput.oninput = () => {
+        offsetInput.value = offsetInput.value.replace(/[^0-9]/g, "");
+      };
+    }
+
+    window._sr.bindSeriesFilterSanitizer("at-filter-map");
+  }
+
   initToggle("at-mp3-seasonal", false);
   initToggle("at-mp3-force", false);
   initToggle("at-mp3-batch", true);

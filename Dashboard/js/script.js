@@ -54,29 +54,6 @@
   }
 
   /**
-   * Binds the floating dashboard logout button to clear the server session cookie and prompt for re-authentication.
-   * @returns {void}
-   */
-  function initLogoutButton() {
-    const logoutButton = element("auth-logout");
-    if (!logoutButton) return;
-    logoutButton.onclick = async () => {
-      try {
-        await fetch(`${base}/auth/logout`, { method: "POST" });
-      } catch {}
-      window._sr.authState = { ...(window._sr.authState || {}), authenticated: false };
-      updateLogoutButton();
-      setAuthLocked(true);
-      const isOk = await ensureAuth({ dismissable: false });
-      if (isOk) {
-        window._sr.authState = { ...(window._sr.authState || {}), authenticated: true };
-        setAuthLocked(false);
-        updateLogoutButton();
-      }
-    };
-  }
-
-  /**
    * Enables or disables interactive dashboard controls while waiting for authentication.
    * @param {boolean} locked - True to grey out and disable dashboard controls; false to restore them.
    * @returns {void}
@@ -247,6 +224,29 @@
     } catch {}
     if (!isPlayer) setAuthLocked(false);
     return true;
+  }
+
+  /**
+   * Binds the floating dashboard logout button to clear the server session cookie and prompt for re-authentication.
+   * @returns {void}
+   */
+  function initLogoutButton() {
+    const logoutButton = element("auth-logout");
+    if (!logoutButton) return;
+    logoutButton.onclick = async () => {
+      try {
+        await fetch(`${base}/auth/logout`, { method: "POST" });
+      } catch {}
+      window._sr.authState = { ...(window._sr.authState || {}), authenticated: false };
+      updateLogoutButton();
+      setAuthLocked(true);
+      const isOk = await ensureAuth({ dismissable: false });
+      if (isOk) {
+        window._sr.authState = { ...(window._sr.authState || {}), authenticated: true };
+        setAuthLocked(false);
+        updateLogoutButton();
+      }
+    };
   }
   // #endregion
 

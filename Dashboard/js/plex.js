@@ -78,6 +78,15 @@
   }
 
   /**
+   * Unlink the Plex account and refresh dashboard state.
+   * @returns {Promise<void>}
+   */
+  async function unlinkPlex() {
+    await fetchJson(base + "/plex/auth/unlink", { method: "POST" });
+    refreshPlexState();
+  }
+
+  /**
    * Refresh the full Plex authentication and settings state from the server.
    * @returns {Promise<void>}
    */
@@ -129,15 +138,6 @@
       webLink.onclick = () => plexWebUrl && window.open(plexWebUrl, "_blank", "noopener,noreferrer");
       webLink.title = plexWebUrl ? `Open Plex Web @ ${plexWebUrl}` : "Open Plex Web App";
     }
-  }
-
-  /**
-   * Unlink the Plex account and refresh dashboard state.
-   * @returns {Promise<void>}
-   */
-  async function unlinkPlex() {
-    await fetchJson(base + "/plex/auth/unlink", { method: "POST" });
-    refreshPlexState();
   }
   // #endregion
 

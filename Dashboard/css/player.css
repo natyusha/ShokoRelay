@@ -55,7 +55,7 @@
 }
 #anime,
 #anidb {
-  transition: all 0.3s ease-in-out;
+  transition: color 0.3s ease-in-out;
   margin-top: 0.15em;
   pointer-events: none;
   color: color-mix(in srgb, var(--highlight-color) 80%, transparent);
@@ -136,7 +136,9 @@
 #volume-text,
 #volume-icon {
   opacity: 0;
-  transition: all 0.3s ease-in-out;
+  transition:
+    opacity 0.3s ease-in-out,
+    color 0.3s ease-in-out;
 }
 .video-container:hover::after,
 .video-container:hover .ui-top-row,
@@ -212,7 +214,9 @@
 .fav-icon,
 .loc-icon {
   flex-shrink: 0;
-  transition: all 0.3s ease-in-out;
+  transition:
+    opacity 0.3s ease-in-out,
+    color 0.3s ease-in-out;
   cursor: pointer;
   width: 1.1em;
   user-select: none;

@@ -86,7 +86,10 @@ button,
   display: inline-flex;
   justify-content: center;
   align-items: center;
-  transition: all 0.3s ease-in-out;
+  transition:
+    opacity 0.3s ease-in-out,
+    background-color 0.3s ease-in-out,
+    color 0.3s ease-in-out;
   cursor: pointer;
   box-sizing: border-box;
   border: 2px solid var(--bg-color);
@@ -127,7 +130,10 @@ select {
 input:not([type="checkbox"]),
 select,
 textarea {
-  transition: all 0.3s ease-in-out;
+  transition:
+    opacity 0.3s ease-in-out,
+    box-shadow 0.3s ease-in-out,
+    border-color 0.3s ease-in-out;
   box-sizing: border-box;
   margin: 2px 0 6px;
   outline: none;
@@ -175,7 +181,9 @@ small {
   color: color-mix(in srgb, currentColor 60%, transparent);
 }
 a {
-  transition: all 0.3s ease-in-out;
+  transition:
+    opacity 0.3s ease-in-out,
+    color 0.3s ease-in-out;
   color: var(--highlight-color);
   text-decoration-style: dotted;
 }
@@ -245,7 +253,9 @@ label.shoko-checkbox input[type="checkbox"] {
   display: inline-flex;
   justify-content: center;
   align-items: center;
-  transition: all 0.3s ease-in-out;
+  transition:
+    opacity 0.3s ease-in-out,
+    fill 0.3s ease-in-out;
   fill: var(--highlight-color);
 }
 .shoko-checkbox-icon svg {
@@ -428,7 +438,9 @@ label.shoko-checkbox input[type="checkbox"]:checked + .shoko-checkbox-icon .chec
 */
 .img-btn {
   all: unset;
-  transition: all 0.3s ease-in-out;
+  transition:
+    opacity 0.3s ease-in-out,
+    fill 0.3s ease-in-out;
   cursor: pointer;
   fill: var(--highlight-color);
   margin: 0 3px 5px 0;

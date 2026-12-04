@@ -83,7 +83,7 @@ body {
   width: 260px;
 }
 .filter-icon {
-  transition: all 0.3s ease-in-out;
+  transition: fill 0.3s ease-in-out;
   fill: color-mix(in srgb, var(--text-color) 60%, transparent);
   width: 24px;
   height: 24px;
@@ -103,7 +103,9 @@ body {
   right: 0.2em;
   bottom: 1.1em;
   left: 2.2em;
-  transition: all 0.2s ease-in-out;
+  transition:
+    visibility 0.2s ease-in-out,
+    opacity 0.2s ease-in-out;
   overflow: hidden;
   pointer-events: none;
   color: color-mix(in srgb, var(--text-color) 40%, transparent);

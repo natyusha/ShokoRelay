@@ -29,6 +29,44 @@
     } else if (!isLoading) button.querySelector(".button-spinner")?.remove();
   }
 
+  /**
+   * Fetches the list of generated task reports from the server and renders them as clickable links.
+   * @returns {Promise<void>}
+   */
+  async function loadReports() {
+    const reportsList = element("reports-list");
+    if (!reportsList) return;
+
+    const response = await fetchJson(base + "/reports/list");
+    if (response.isOk) {
+      const files = getData(response) || [];
+      if (files.length > 0) {
+        reportsList.innerHTML = "";
+        files.forEach((file) => {
+          const listItem = document.createElement("li");
+          listItem.className = "report-item";
+
+          const link = document.createElement("a");
+          link.href = `${base}/reports/${file.name}`;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = file.friendlyName;
+          link.className = "report-link";
+
+          const small = document.createElement("small");
+          small.textContent = ` (${file.name})`;
+
+          listItem.append(link, small);
+          reportsList.appendChild(listItem);
+        });
+      } else {
+        reportsList.innerHTML = '<li class="placeholder">No reports generated yet. Click any "Generate" or automation button on the dashboard to start a task.</li>';
+      }
+    } else {
+      reportsList.innerHTML = '<li class="placeholder">Failed to load task reports list from server.</li>';
+    }
+  }
+
   let isTaskSyncing = false;
 
   /**
@@ -79,44 +117,6 @@
       }
     } finally {
       isTaskSyncing = false;
-    }
-  }
-
-  /**
-   * Fetches the list of generated task reports from the server and renders them as clickable links.
-   * @returns {Promise<void>}
-   */
-  async function loadReports() {
-    const reportsList = element("reports-list");
-    if (!reportsList) return;
-
-    const response = await fetchJson(base + "/reports/list");
-    if (response.isOk) {
-      const files = getData(response) || [];
-      if (files.length > 0) {
-        reportsList.innerHTML = "";
-        files.forEach((file) => {
-          const listItem = document.createElement("li");
-          listItem.className = "report-item";
-
-          const link = document.createElement("a");
-          link.href = `${base}/reports/${file.name}`;
-          link.target = "_blank";
-          link.rel = "noopener noreferrer";
-          link.textContent = file.friendlyName;
-          link.className = "report-link";
-
-          const small = document.createElement("small");
-          small.textContent = ` (${file.name})`;
-
-          listItem.append(link, small);
-          reportsList.appendChild(listItem);
-        });
-      } else {
-        reportsList.innerHTML = '<li class="placeholder">No reports generated yet. Click any "Generate" or automation button on the dashboard to start a task.</li>';
-      }
-    } else {
-      reportsList.innerHTML = '<li class="placeholder">Failed to load task reports list from server.</li>';
     }
   }
 

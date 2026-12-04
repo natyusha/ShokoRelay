@@ -33,61 +33,11 @@
 
   // #region Helpers
   /**
-   * Refreshes the VFS for a specific series and displays the result toast.
-   * @param {number} seriesId - The Shoko Series ID to rebuild.
-   * @returns {Promise<void>}
+   * Renders a loading spinner inside the tree container to indicate active processing.
+   * @returns {void}
    */
-  async function refreshSeries(seriesId) {
-    const label = `VFS [${seriesId}]`;
-    const taskName = window._sr.tasks.vfsBuild;
-
-    showToast(`${label}: Refreshing...`, "info", TOAST_MS, label);
-    const response = await fetchJson(`${base}/vfs?run=true&clean=false&filter=${seriesId}`);
-
-    // Immediately clear the task result on the server. This prevents syncActiveTasks in script.js from showing a redundant fallback toast for this operation.
-    if (taskName) await fetchJson(`${base}/tasks/clear/${taskName}`, { method: "POST" }, false);
-
-    toastOperation(response, label, { hideOnSucceed: TOAST_MS, key: label });
-
-    if (response.isOk) await loadVfsTree(false); // Reload the tree data in-place without showing the full loading spinner
-  }
-
-  /**
-   * Filters the series within the current active root based on user input. Raw integers will match Shoko Series IDs and titles. Supports prefix-based searching:
-   * - "a{id}" (e.g., a1234) to restrict results to AniDB IDs starting with the query.
-   * - "m{id}" (e.g., m1234) to restrict results to Shoko Series IDs starting with the query.
-   * - Appending a trailing space (e.g., "a1234 ") forces an exact ID match.
-   * @returns {Object[]} A filtered array of series objects.
-   */
-  function getFilteredItems() {
-    const root = displayRoots.find((rootItem) => rootItem.name === activeTabName);
-    if (!root) return [];
-    const rawFilter = (uiFilter?.value || "").toLowerCase();
-    const filterText = rawFilter.trim();
-    if (!filterText) return root.series;
-
-    const isExact = rawFilter.endsWith(" ");
-    if (/^a\d+\s*$/.test(rawFilter.trimStart())) {
-      const anidbId = filterText.substring(1);
-      return root.series.filter((series) => (isExact ? String(series.anidbId) === anidbId : String(series.anidbId).startsWith(anidbId)));
-    }
-    if (/^m\d+\s*$/.test(rawFilter.trimStart())) {
-      const seriesId = filterText.substring(1);
-      return root.series.filter((series) => (isExact ? String(series.id) === seriesId : String(series.id).startsWith(seriesId)));
-    }
-    return root.series.filter((series) => series.title.toLowerCase().includes(filterText) || String(series.id).includes(filterText));
-  }
-
-  /**
-   * Resolves the physical series folder path for a file, stepping out of immediate Season or Specials subfolders.
-   * @param {string} sourcePath - The full physical path to a media or metadata file.
-   * @returns {string} The resolved series directory path.
-   */
-  function getSeriesPhysicalDir(sourcePath) {
-    const parts = sourcePath.replace(/\\/g, "/").split("/");
-    parts.pop();
-    if (parts.length > 1 && /^(?:season\s*\d+|specials|s\d+)$/i.test(parts[parts.length - 1])) parts.pop();
-    return parts.join("/");
+  function showLoadingSpinner() {
+    if (vfsTree) vfsTree.innerHTML = '<div class="placeholder"><svg class="loading-spinner"><use href="img/icons.svg#loading"></use></svg><div>Loading VFS tree...</div></div>';
   }
 
   /**
@@ -135,149 +85,45 @@
   }
 
   /**
-   * Renders a loading spinner inside the tree container to indicate active processing.
-   * @returns {void}
+   * Filters the series within the current active root based on user input. Raw integers will match Shoko Series IDs and titles. Supports prefix-based searching:
+   * - "a{id}" (e.g., a1234) to restrict results to AniDB IDs starting with the query.
+   * - "m{id}" (e.g., m1234) to restrict results to Shoko Series IDs starting with the query.
+   * - Appending a trailing space (e.g., "a1234 ") forces an exact ID match.
+   * @returns {Object[]} A filtered array of series objects.
    */
-  function showLoadingSpinner() {
-    if (vfsTree) vfsTree.innerHTML = '<div class="placeholder"><svg class="loading-spinner"><use href="img/icons.svg#loading"></use></svg><div>Loading VFS tree...</div></div>';
+  function getFilteredItems() {
+    const root = displayRoots.find((rootItem) => rootItem.name === activeTabName);
+    if (!root) return [];
+    const rawFilter = (uiFilter?.value || "").toLowerCase();
+    const filterText = rawFilter.trim();
+    if (!filterText) return root.series;
+
+    const isExact = rawFilter.endsWith(" ");
+    if (/^a\d+\s*$/.test(rawFilter.trimStart())) {
+      const anidbId = filterText.substring(1);
+      return root.series.filter((series) => (isExact ? String(series.anidbId) === anidbId : String(series.anidbId).startsWith(anidbId)));
+    }
+    if (/^m\d+\s*$/.test(rawFilter.trimStart())) {
+      const seriesId = filterText.substring(1);
+      return root.series.filter((series) => (isExact ? String(series.id) === seriesId : String(series.id).startsWith(seriesId)));
+    }
+    return root.series.filter((series) => series.title.toLowerCase().includes(filterText) || String(series.id).includes(filterText));
   }
 
   /**
-   * Renders the root selection tabs and attaches click handlers.
-   * @returns {void}
+   * Resolves the physical series folder path for a file, stepping out of immediate Season or Specials subfolders.
+   * @param {string} sourcePath - The full physical path to a media or metadata file.
+   * @returns {string} The resolved series directory path.
    */
-  function renderTabs() {
-    if (!rootTabs) return;
-
-    // Validate that the activeTabName actually exists in displayRoots, fallback to the first tab (usually "All") if not
-    if (displayRoots.length > 0 && !displayRoots.some((root) => root.name === activeTabName)) {
-      activeTabName = displayRoots[0].name;
-      localStorage.setItem(TABS_KEY, activeTabName);
-    }
-
-    const existing = rootTabs.querySelectorAll(".tab-btn");
-    const matchesRoots = existing.length === displayRoots.length && [...existing].every((btn, index) => btn.textContent === displayRoots[index].name);
-    if (matchesRoots && existing.length > 0) {
-      existing.forEach((btn) => btn.classList.toggle("active", btn.textContent === activeTabName));
-      return;
-    }
-    rootTabs.innerHTML = "";
-
-    displayRoots.forEach((root) => {
-      const button = document.createElement("button");
-      button.className = `tab-btn ${root.name === activeTabName ? "active" : ""}`;
-      button.textContent = root.name;
-      button.onclick = () => {
-        activeTabName = root.name;
-        localStorage.setItem(TABS_KEY, root.name);
-        renderTabs();
-        showLoadingSpinner();
-        setTimeout(renderActiveRoot, 300);
-      };
-      rootTabs.appendChild(button);
-    });
-  }
-
-  /**
-   * Fetches the latest VFS blueprint and MP3 cache from the server and renders the tabs and tree view.
-   * @param {boolean} [showLoading=true] - If true, displays the loading spinner before fetching.
-   * @param {boolean} [refresh=false] - If true, asks the server to re-resolve series titles from current settings before returning the tree.
-   * @returns {Promise<void>}
-   */
-  async function loadVfsTree(showLoading = true, refresh = false) {
-    if (showLoading) showLoadingSpinner();
-
-    const treeEndpoint = refresh ? `${base}/vfs/tree?refresh=true` : `${base}/vfs/tree`;
-    const [treeResponse, mp3Response] = await Promise.all([fetchJson(treeEndpoint), fetchJson(`${base}/animethemes/mp3/cache`)]);
-
-    window._sr.mp3Cache = {};
-    if (mp3Response.isOk) {
-      const data = getData(mp3Response) || {};
-      for (const [key, value] of Object.entries(data)) {
-        const parts = (value || "").split("|");
-        window._sr.mp3Cache[key.replace(/\\/g, "/").toLowerCase()] = {
-          slug: parts[0] || "",
-          upgrade: parts[1] || "",
-        };
-      }
-    }
-
-    if (treeResponse.isOk) {
-      const roots = getData(treeResponse)?.roots || [];
-      if (roots.length > 1) {
-        const allRoot = buildAllTab(roots);
-        displayRoots = [allRoot, ...roots];
-      } else if (roots.length === 1) {
-        displayRoots = roots;
-      } else {
-        displayRoots = [];
-        if (vfsTree) vfsTree.innerHTML = '<div class="placeholder">No VFS directories found. Click the "Generate" button under the "Shoko: VFS" section on the dashboard to build your virtual folders.</div>';
-      }
-      renderTabs();
-      renderActiveRoot();
-      if (pendingJumpSeriesId || pendingJumpAnidbId) {
-        const targetSeriesId = pendingJumpSeriesId;
-        const targetAnidbId = pendingJumpAnidbId;
-        pendingJumpSeriesId = null;
-        pendingJumpAnidbId = null;
-        locateSeriesInTree(targetSeriesId, targetAnidbId);
-      }
-    } else if (vfsTree) {
-      vfsTree.innerHTML = '<div class="placeholder">Failed to load VFS blueprint.</div>';
-    }
+  function getSeriesPhysicalDir(sourcePath) {
+    const parts = sourcePath.replace(/\\/g, "/").split("/");
+    parts.pop();
+    if (parts.length > 1 && /^(?:season\s*\d+|specials|s\d+)$/i.test(parts[parts.length - 1])) parts.pop();
+    return parts.join("/");
   }
   // #endregion
 
   // #region Tree & Navigation
-  /**
-   * Switches tabs if needed, clears blocking filters, expands the target series node, and scrolls it smoothly into view.
-   * @param {number|null} targetSeriesId - The Shoko Series ID to locate.
-   * @param {number|null} targetAnidbId - The fallback AniDB ID to locate.
-   * @returns {void}
-   */
-  function locateSeriesInTree(targetSeriesId, targetAnidbId) {
-    if (!vfsTree || (!targetSeriesId && !targetAnidbId)) return;
-
-    /**
-     * Checks whether a series matches the requested target Shoko Series ID or AniDB ID.
-     * @param {Object} series - The blueprint series entry to test.
-     * @returns {boolean} True if the series matches either target identifier.
-     */
-    const matchesTarget = (series) => (targetSeriesId && series.id === targetSeriesId) || (targetAnidbId && series.anidbId === targetAnidbId);
-    const activeRoot = displayRoots.find((rootItem) => rootItem.name === activeTabName);
-    if (!activeRoot || !activeRoot.series.some(matchesTarget)) {
-      const targetRoot = displayRoots.find((rootItem) => rootItem.series.some(matchesTarget));
-      if (!targetRoot) {
-        showToast("VFS Browser: Series not found in current VFS blueprint.", "warning", TOAST_MS);
-        return;
-      }
-      activeTabName = targetRoot.name;
-      localStorage.setItem(TABS_KEY, activeTabName);
-      renderTabs();
-      renderActiveRoot();
-    }
-
-    if (uiFilter && uiFilter.value) {
-      uiFilter.value = "";
-      if (uiFilterClear) uiFilterClear.hidden = true;
-      renderActiveRoot();
-    }
-
-    const selector = targetSeriesId ? `details[data-series-id="${targetSeriesId}"]` : `details[data-anidb-id="${targetAnidbId}"]`;
-    const details = vfsTree.querySelector(selector);
-    if (!details) {
-      showToast("VFS Browser: Series not found in current VFS blueprint.", "warning", TOAST_MS);
-      return;
-    }
-
-    vfsTree.querySelectorAll("details").forEach((other) => {
-      if (other !== details) other.open = false;
-    });
-    details.open = true;
-    if (!details.dataset.rendered) details.dispatchEvent(new Event("toggle"));
-    details.querySelector("summary")?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }
-
   /**
    * Helper to construct a file leaf node with source path tooltip.
    * @param {Object} file - The file metadata object.
@@ -395,6 +241,26 @@
 
     // Regular TV Seasons Third
     regularSeasons.forEach(renderSeason);
+  }
+
+  /**
+   * Refreshes the VFS for a specific series and displays the result toast.
+   * @param {number} seriesId - The Shoko Series ID to rebuild.
+   * @returns {Promise<void>}
+   */
+  async function refreshSeries(seriesId) {
+    const label = `VFS [${seriesId}]`;
+    const taskName = window._sr.tasks.vfsBuild;
+
+    showToast(`${label}: Refreshing...`, "info", TOAST_MS, label);
+    const response = await fetchJson(`${base}/vfs?run=true&clean=false&filter=${seriesId}`);
+
+    // Immediately clear the task result on the server. This prevents syncActiveTasks in script.js from showing a redundant fallback toast for this operation.
+    if (taskName) await fetchJson(`${base}/tasks/clear/${taskName}`, { method: "POST" }, false);
+
+    toastOperation(response, label, { hideOnSucceed: TOAST_MS, key: label });
+
+    if (response.isOk) await loadVfsTree(false); // Reload the tree data in-place without showing the full loading spinner
   }
 
   /**
@@ -533,6 +399,140 @@
 
     vfsTree.appendChild(rootUl);
     if (vfsCount) vfsCount.textContent = `${items.length} Series`;
+  }
+
+  /**
+   * Renders the root selection tabs and attaches click handlers.
+   * @returns {void}
+   */
+  function renderTabs() {
+    if (!rootTabs) return;
+
+    // Validate that the activeTabName actually exists in displayRoots, fallback to the first tab (usually "All") if not
+    if (displayRoots.length > 0 && !displayRoots.some((root) => root.name === activeTabName)) {
+      activeTabName = displayRoots[0].name;
+      localStorage.setItem(TABS_KEY, activeTabName);
+    }
+
+    const existing = rootTabs.querySelectorAll(".tab-btn");
+    const matchesRoots = existing.length === displayRoots.length && [...existing].every((btn, index) => btn.textContent === displayRoots[index].name);
+    if (matchesRoots && existing.length > 0) {
+      existing.forEach((btn) => btn.classList.toggle("active", btn.textContent === activeTabName));
+      return;
+    }
+    rootTabs.innerHTML = "";
+
+    displayRoots.forEach((root) => {
+      const button = document.createElement("button");
+      button.className = `tab-btn ${root.name === activeTabName ? "active" : ""}`;
+      button.textContent = root.name;
+      button.onclick = () => {
+        activeTabName = root.name;
+        localStorage.setItem(TABS_KEY, root.name);
+        renderTabs();
+        showLoadingSpinner();
+        setTimeout(renderActiveRoot, 300);
+      };
+      rootTabs.appendChild(button);
+    });
+  }
+
+  /**
+   * Switches tabs if needed, clears blocking filters, expands the target series node, and scrolls it smoothly into view.
+   * @param {number|null} targetSeriesId - The Shoko Series ID to locate.
+   * @param {number|null} targetAnidbId - The fallback AniDB ID to locate.
+   * @returns {void}
+   */
+  function locateSeriesInTree(targetSeriesId, targetAnidbId) {
+    if (!vfsTree || (!targetSeriesId && !targetAnidbId)) return;
+
+    /**
+     * Checks whether a series matches the requested target Shoko Series ID or AniDB ID.
+     * @param {Object} series - The blueprint series entry to test.
+     * @returns {boolean} True if the series matches either target identifier.
+     */
+    const matchesTarget = (series) => (targetSeriesId && series.id === targetSeriesId) || (targetAnidbId && series.anidbId === targetAnidbId);
+    const activeRoot = displayRoots.find((rootItem) => rootItem.name === activeTabName);
+    if (!activeRoot || !activeRoot.series.some(matchesTarget)) {
+      const targetRoot = displayRoots.find((rootItem) => rootItem.series.some(matchesTarget));
+      if (!targetRoot) {
+        showToast("VFS Browser: Series not found in current VFS blueprint.", "warning", TOAST_MS);
+        return;
+      }
+      activeTabName = targetRoot.name;
+      localStorage.setItem(TABS_KEY, activeTabName);
+      renderTabs();
+      renderActiveRoot();
+    }
+
+    if (uiFilter && uiFilter.value) {
+      uiFilter.value = "";
+      if (uiFilterClear) uiFilterClear.hidden = true;
+      renderActiveRoot();
+    }
+
+    const selector = targetSeriesId ? `details[data-series-id="${targetSeriesId}"]` : `details[data-anidb-id="${targetAnidbId}"]`;
+    const details = vfsTree.querySelector(selector);
+    if (!details) {
+      showToast("VFS Browser: Series not found in current VFS blueprint.", "warning", TOAST_MS);
+      return;
+    }
+
+    vfsTree.querySelectorAll("details").forEach((other) => {
+      if (other !== details) other.open = false;
+    });
+    details.open = true;
+    if (!details.dataset.rendered) details.dispatchEvent(new Event("toggle"));
+    details.querySelector("summary")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  /**
+   * Fetches the latest VFS blueprint and MP3 cache from the server and renders the tabs and tree view.
+   * @param {boolean} [showLoading=true] - If true, displays the loading spinner before fetching.
+   * @param {boolean} [refresh=false] - If true, asks the server to re-resolve series titles from current settings before returning the tree.
+   * @returns {Promise<void>}
+   */
+  async function loadVfsTree(showLoading = true, refresh = false) {
+    if (showLoading) showLoadingSpinner();
+
+    const treeEndpoint = refresh ? `${base}/vfs/tree?refresh=true` : `${base}/vfs/tree`;
+    const [treeResponse, mp3Response] = await Promise.all([fetchJson(treeEndpoint), fetchJson(`${base}/animethemes/mp3/cache`)]);
+
+    window._sr.mp3Cache = {};
+    if (mp3Response.isOk) {
+      const data = getData(mp3Response) || {};
+      for (const [key, value] of Object.entries(data)) {
+        const parts = (value || "").split("|");
+        window._sr.mp3Cache[key.replace(/\\/g, "/").toLowerCase()] = {
+          slug: parts[0] || "",
+          upgrade: parts[1] || "",
+        };
+      }
+    }
+
+    if (treeResponse.isOk) {
+      const roots = getData(treeResponse)?.roots || [];
+      if (roots.length > 1) {
+        const allRoot = buildAllTab(roots);
+        displayRoots = [allRoot, ...roots];
+      } else if (roots.length === 1) {
+        displayRoots = roots;
+      } else {
+        displayRoots = [];
+        if (vfsTree) vfsTree.innerHTML = '<div class="placeholder">No VFS directories found. Click the "Generate" button under the "Shoko: VFS" section on the dashboard to build your virtual folders.</div>';
+      }
+      renderTabs();
+      renderActiveRoot();
+      if (pendingJumpSeriesId || pendingJumpAnidbId) {
+        const targetSeriesId = pendingJumpSeriesId;
+        const targetAnidbId = pendingJumpAnidbId;
+        pendingJumpSeriesId = null;
+        pendingJumpAnidbId = null;
+        locateSeriesInTree(targetSeriesId, targetAnidbId);
+      }
+    } else if (vfsTree) {
+      vfsTree.innerHTML = '<div class="placeholder">Failed to load VFS blueprint.</div>';
+    }
   }
   // #endregion
 
