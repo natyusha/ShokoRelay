@@ -47,7 +47,7 @@ public class VfsWatcher(
     private const long SeriesDebounceMs = 5000;
 
     /// <summary>Maximum time (ms) a continuously active series burst is deferred before building accumulated files.</summary>
-    private const long MaxSeriesCoalesceMs = 30000;
+    private const long MaxSeriesCoalesceMs = 60000;
 
     /// <summary>Tracks series IDs pending VFS rebuild alongside their first-queued and next-ready monotonic timestamps.</summary>
     private readonly ConcurrentDictionary<int, (long FirstQueuedMs, long ReadyAtMs)> _pending = new();
