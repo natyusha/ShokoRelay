@@ -346,8 +346,15 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
             return (0, 0, [], emptyErrors, 0);
         }
 
-        // Collect the base names of all source video files to prevent them from being linked as series-level metadata
-        var videoBaseNames = fileData.Mappings.Select(mapping => Path.GetFileNameWithoutExtension(mapping.FileName)).Distinct().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // Collect the base names of all source video files (including excluded Credits) to prevent them from being linked as series-level metadata
+        var videoBaseNames = fileData.Mappings.Select(mapping => Path.GetFileNameWithoutExtension(mapping.FileName)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!Settings.Advanced.IncludeStandardCredits)
+            foreach (int groupSeriesId in OverrideHelper.GetGroup(folderId, metadataService))
+                if (metadataService.GetShokoSeriesByID(groupSeriesId) is { Episodes: { } groupEpisodes })
+                    foreach (var creditEpisode in groupEpisodes.Where(episode => episode.Type == EpisodeType.Credits && !MapHelper.IsHidden(episode)))
+                    foreach (var creditVideo in creditEpisode.Videos.Where(video => !video.IsIgnored))
+                        if (creditVideo.Files?.FirstOrDefault()?.Path is { Length: > 0 } creditPath)
+                            videoBaseNames.Add(Path.GetFileNameWithoutExtension(creditPath));
         var coordCounts = fileData.Mappings.GroupBy(mapping => (mapping.Coords.Season, mapping.Coords.Episode, mapping.IsVariation)).ToDictionary(group => group.Key, group => group.Count());
         int episodePad = Math.Max(
             2,

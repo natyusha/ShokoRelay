@@ -300,6 +300,7 @@ GET  /vfs/tree?refresh={true|false}                            -> GetVfsTree
 - When importing local metadata images, files named `Specials.<ext>` are renamed to `Season-Specials-Poster.<ext>` in the VFS.
 - Any folder name listed in the `Folder Exclusions` setting (plus system folders like `!AnimeThemes`) is ignored during VFS generation.
   - If `PlexLocalExtras` is enabled, all folders and files matching Plex local extra formatting will be ignored as well.
+  - If `IncludeStandardCredits` is disabled, standard AniDB `Credits` (OP/ED) episodes from your library are omitted from `Shorts/` unless remapped by an override or ordering.
 - Overrides allow grouping multiple AniDB IDs under a single primary Shoko Series ID for Plex.
   - Secondary IDs must specify a `;S##E##` coordinate suffix (e.g. `2369,4515;S00E101`) when they do not share the same TMDB link as the primary.
 - `VfsWatcher` automatically triggers batch VFS builds when file events are detected.

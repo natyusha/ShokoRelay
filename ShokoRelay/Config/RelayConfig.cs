@@ -552,6 +552,12 @@ public class AdvancedConfig
     [VfsRebuild]
     public bool PlexLocalExtras { get; set; } = true;
 
+    /// <summary>Whether to include standard AniDB Credits (OP/ED) episodes in the VFS.</summary>
+    [Display(Name = "Include Standard OP/ED", Description = "Enable to include standard opening and ending files from your library in the VFS")]
+    [DefaultValue(true)]
+    [VfsRebuild]
+    public bool IncludeStandardCredits { get; set; } = true;
+
     /// <summary>Whether to append metadata tags to AnimeThemes filenames.</summary>
     [Display(Name = "Append AnimeThemes Tags", Description = "Enable to append attributes like [SPOIL, SUBS] to AnimeThemes VFS filenames")]
     [DefaultValue(true)]

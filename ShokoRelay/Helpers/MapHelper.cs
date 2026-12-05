@@ -189,6 +189,8 @@ public static class MapHelper
         foreach (var (episode, videos) in seriesEpisodes)
         {
             var coords = GetPlexCoordinates(episode, preferredOrderingId, tmdbOrderingLookup, metadataService, shokoOrderingLookup);
+            if (!Settings.Advanced.IncludeStandardCredits && coords.Season == PlexConstants.SeasonCredits)
+                continue;
             foreach (var video in videos)
             {
                 if (!videoToEpisodes.TryGetValue(video.LocalID, out var list))

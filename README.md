@@ -298,7 +298,8 @@ The plugin will look for '.webm' theme files in a folder called `!AnimeThemes` w
    - The themes will be placed in the "Shorts" folder of their respective series
 
 > [!TIP]
-> By default, the plugin appends metadata attributes to the filename, such as `[SPOIL, SUBS]`. If you prefer a cleaner look, you can disable this by unchecking `Provider Settings > Advanced > Append AnimeThemes Tags` in the dashboard's Provider Settings. Note that a fresh "Generate" run is required to rename existing links after changing this setting.
+> By default, the plugin appends metadata attributes to the filename, such as `[SPOIL, SUBS]`. If you prefer a cleaner look, you can disable this by unchecking **Provider Settings > Advanced > Append AnimeThemes Tags** in the dashboard's Provider Settings. Note that a fresh "Generate" run is required to rename existing links after changing this setting.
+> If you only want themes from AnimeThemes and want to exclude standard OP/ED (`Credits`) files already in your Shoko library, you can also uncheck **Provider Settings > Advanced > Include Standard OP/ED**.
 
 ### Themes as Series BGM
 
@@ -349,7 +350,7 @@ Shoko Relay has full support for all of Plex's features which involve local meta
   - If enabled, anything inside a folder matching Plex extras naming conventions or with the inline filename suffixes will be ignored by Shoko
   - Season level extras are applied by adding a special suffix to the standard folder names (` S#`) which is not part of Plex's spec
     - e.g. `Scenes S2` would place the extras in `###/Season 2/Scenes`
-  - If you don't use and/or want this feature you can disable it under `Provider Settings > Advanced > Plex Local Extras`
+  - If you don't use and/or want this feature you can disable it under **Provider Settings > Advanced > Plex Local Extras**
   - _Requires the `Plex Local Media` provider to be added to the Shoko Relay Agent in Plex_
 - [NFO Metadata Files](https://support.plex.tv/articles/using-nfo-metadata-files-with-plex/).
   - Allows overriding most metadata fields for series and episodes to whatever you want
@@ -442,7 +443,7 @@ In cases where AniDB uses ambiguous episode titles the series title will be used
 
 ### Separate Movie Libraries
 
-If you prefer separate movie libraries (which is not recommended), Shoko Relay provides an opt-in feature to allow this. By enabling `Movie Generation Mode` under `Provider Settings > Advanced`, the plugin will generate a dedicated VFS root for movies (`!ShokoRelayMovieVFS`) alongside the standard unified VFS.
+If you prefer separate movie libraries (which is not recommended), Shoko Relay provides an opt-in feature to allow this. By enabling **Movie Generation Mode** under **Provider Settings > Advanced**, the plugin will generate a dedicated VFS root for movies (`!ShokoRelayMovieVFS`) alongside the standard unified VFS.
 
 #### Caveats
 
@@ -549,7 +550,7 @@ It is highly recommended to use this feature for series like "Akahori Gedou Hour
 An example `anidb_vfs_overrides.csv` is available [here](https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Data/anidb_vfs_overrides.csv).
 
 > [!TIP]
-> If you want all Shoko series which share a TMDB series link to be merged automatically this can be achieved by enabling `Provider Settings > Advanced > Auto Merge TMDB Series`. This will automatically disable AniDB numbering for the affected series regardless of the configured `TMDB Episode Numbering` setting.
+> If you want all Shoko series which share a TMDB series link to be merged automatically this can be achieved by enabling **Provider Settings > Advanced > Auto Merge TMDB Series**. This will automatically disable AniDB numbering for the affected series regardless of the configured `TMDB Episode Numbering` setting.
 
 ### Combining Episodes
 
