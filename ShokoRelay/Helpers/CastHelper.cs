@@ -208,7 +208,12 @@ public static class CastHelper
                     if (string.IsNullOrWhiteSpace(name))
                         return;
 
-                    record(source.Name, GetSourcePriority(source) - 1, name, isPerson ? "Person" : "Company");
+                    int sourceOrder =
+                        source == MetadataSource.AniDB ? 0
+                        : MetadataSource.TryGet("anilist", out var anilistSource) && source == anilistSource ? 1
+                        : source == MetadataSource.TMDB ? 2
+                        : 3;
+                    record(source.Name, sourceOrder, name, isPerson ? "Person" : "Company");
                 }
 
                 foreach (var cast in series.Cast ?? [])

@@ -216,7 +216,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             ["originalTitle"]         = context.Titles.OriginalTitle,
             ["titleSort"]             = context.Titles.SortTitle,
             ["year"]                  = series.AirDate?.Year ?? tmdbMovie?.ReleaseDate?.Year,
-            ["summary"]               = TextHelper.GetSanitizedDescription(series),
+            ["summary"]               = TextHelper.GetSanitizedDescription(series, tmdbMovie, tmdbSeries),
             ["isAdult"]               = context.IsAdult,
             ["duration"]              = duration,
             //["tagline"]             = TMDB has this but it is not exposed
@@ -277,13 +277,6 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
         string? originallyAvailableAt = episode.AirDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             ?? tmdbMovie?.ReleaseDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             ?? series.AirDate?.ToDateOnly().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        string description = isMultiEpisodeMovie ? string.Empty : TextHelper.GetDescriptionByLanguage(episode, Settings.DescriptionLanguage);
-        if (string.IsNullOrWhiteSpace(description))
-            description = TextHelper.GetDescriptionByLanguage(series, Settings.DescriptionLanguage);
-
-        string? tmdbDescription = (tmdbMovie != null ? TextHelper.GetDescriptionByLanguage(tmdbMovie, Settings.DescriptionLanguage) : null) is { Length: > 0 } movieOverview
-            ? movieOverview
-            : (tmdbSeries != null ? TextHelper.GetDescriptionByLanguage(tmdbSeries, Settings.DescriptionLanguage) : null);
         var (rating, isAdult) =
             episodeTmdbMovie != null && episodeTmdbMovie.ID != context.TmdbMovie?.ID ? ContentRatingHelper.GetContentRatingAndAdult(series, episodeTmdbMovie) : (context.ContentRating, context.IsAdult);
         var studios = CastHelper.GetStudioTags(series, metadataService);
@@ -312,7 +305,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             ["originalTitle"]         = movieOriginalTitle,
             ["titleSort"]             = string.IsNullOrWhiteSpace(movieOriginalTitle) ? title : $"{title} – {movieOriginalTitle}",
             ["year"]                  = episode.AirDate?.Year ?? tmdbMovie?.ReleaseDate?.Year ?? series.AirDate?.Year,
-            ["summary"]               = TextHelper.SanitizeSummaryWithFallback(description, tmdbDescription, Settings.SummaryMode),
+            ["summary"]               = isMultiEpisodeMovie ? TextHelper.GetSanitizedDescription(series, tmdbMovie, tmdbSeries) : TextHelper.GetSanitizedDescription(episode, series, tmdbMovie, tmdbSeries),
             ["isAdult"]               = isAdult,
             ["duration"]              = isMultiEpisodeMovie ? (int)Math.Min(int.MaxValue, fileMainEpisodes.Sum(mainEpisode => mainEpisode.Runtime.TotalMilliseconds)) : (int)Math.Min(int.MaxValue, episode.Runtime.TotalMilliseconds),
             //["tagline"]             = TMDB has this but it is not exposed
@@ -433,14 +426,14 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             ? TextHelper.ResolveMovieTitle(episode, actualSeries, tmdbMovie, seriesTitle: inheritedTitle)
             : TextHelper.ResolveEpisodeTitle(episode, inheritedTitle ?? actualSeries.GetDisplayTitle() ?? context.Titles.DisplayTitle, resolvedTmdbEpisode, metadataService);
 
-        string episodeDescription =
-            Settings.TmdbEpGroupNames && tmdbEpisode != null && TextHelper.GetDescriptionByLanguage(tmdbEpisode, Settings.DescriptionLanguage) is { Length: > 0 } groupOverview
-                ? groupOverview
-                : TextHelper.GetDescriptionByLanguage(episode, Settings.DescriptionLanguage);
-        if (isMovieOverride && string.IsNullOrWhiteSpace(episodeDescription))
-            episodeDescription = (tmdbMovie != null ? TextHelper.GetDescriptionByLanguage(tmdbMovie, Settings.DescriptionLanguage) : null) is { Length: > 0 } movieOverview
-                ? movieOverview
-                : TextHelper.GetDescriptionByLanguage(actualSeries, Settings.DescriptionLanguage);
+        string episodeSummary =
+            Settings.TmdbEpGroupNames && tmdbEpisode != null
+                ? (
+                    isMovieOverride
+                        ? TextHelper.GetSanitizedDescription(tmdbEpisode, episode, tmdbMovie, actualSeries, resolvedTmdbEpisode)
+                        : TextHelper.GetSanitizedDescription(tmdbEpisode, episode, resolvedTmdbEpisode)
+                )
+                : (isMovieOverride ? TextHelper.GetSanitizedDescription(episode, tmdbMovie, actualSeries, resolvedTmdbEpisode) : TextHelper.GetSanitizedDescription(episode, resolvedTmdbEpisode));
 
         var (activeSeason, _, useSeasonArt) = ResolveActiveSeason(context, mapped.Season);
         string parentTitle =
@@ -481,7 +474,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             //["originalTitle"]       = No source for original episode titles
             ["titleSort"]             = episodeTitle,
             ["year"]                  = episode.AirDate?.Year,
-            ["summary"]               = TextHelper.SanitizeSummaryWithFallback(episodeDescription, resolvedTmdbEpisode != null ? TextHelper.GetDescriptionByLanguage(resolvedTmdbEpisode, Settings.DescriptionLanguage) : null, Settings.SummaryMode),
+            ["summary"]               = episodeSummary,
             ["isAdult"]               = isAdult,
             ["duration"]              = (int)Math.Min(int.MaxValue, episode.Runtime.TotalMilliseconds),
 

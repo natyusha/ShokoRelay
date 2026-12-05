@@ -441,7 +441,7 @@
       modal.addEventListener("click", onOverlay);
       document.addEventListener("keydown", onKey);
     }
-    const firstInput = modal.querySelector("button:not([hidden]), textarea, input:not([type='hidden'])");
+    const firstInput = modal.querySelector("[data-autofocus]") || modal.querySelector("button:not([hidden]), textarea, input:not([type='hidden'])");
     setTimeout(() => firstInput?.focus(), 10);
     return close;
   }

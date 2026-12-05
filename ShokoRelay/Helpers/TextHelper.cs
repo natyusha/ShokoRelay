@@ -469,13 +469,21 @@ public static partial class TextHelper
     {
         IReadOnlyList<IText>? overviews = null;
         OverviewSelection? baseSelection = null;
+        IReadOnlyList<IText>? movieOverviews = null;
+        OverviewSelection? movieSelection = null;
         return SummarySanitizer(
             ResolveCollectionText(
                 group,
                 primarySeries,
                 !string.IsNullOrWhiteSpace(group.PreferredOverview?.Value) ? group.PreferredOverview.Value : null,
                 Settings.DescriptionLanguage,
-                (series, language) => TryMatchDescriptionByLanguage(series, language, ref overviews, ref baseSelection),
+                (series, language) =>
+                    TryMatchDescriptionByLanguage(series, language, ref overviews, ref baseSelection)
+                    ?? (
+                        (series as IShokoSeries)?.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault() is { } linkedMovie
+                            ? TryMatchDescriptionByLanguage(linkedMovie, language, ref movieOverviews, ref movieSelection)
+                            : null
+                    ),
                 series => series.PreferredOverview?.Value
             ),
             Settings.SummaryMode
@@ -520,10 +528,52 @@ public static partial class TextHelper
         return groupText ?? ((resolvedPrimary ?? primarySeries ?? ResolvePrimarySeries(group)) is { } fallbackSeries ? getFallback(fallbackSeries) : null);
     }
 
-    /// <summary>Resolves and sanitizes an item's description using Shoko's configured language priority and the active summary mode.</summary>
-    /// <param name="item">Object that exposes an Overviews collection.</param>
-    /// <returns>The sanitized summary string.</returns>
-    public static string GetSanitizedDescription(IWithOverviews item) => SummarySanitizer(GetDescriptionByLanguage(item, Settings.DescriptionLanguage), Settings.SummaryMode);
+    /// <summary>Resolves and sanitizes an item's description across optional fallback entities using Shoko's configured language priority and the active summary mode.</summary>
+    /// <param name="item">Primary object that exposes an Overviews collection.</param>
+    /// <param name="fallbacks">Optional fallback entities (such as parent series or linked TMDB entries) evaluated per language before defaulting to preferred overviews.</param>
+    /// <returns>The cleanest available sanitized summary string.</returns>
+    public static string GetSanitizedDescription(IWithOverviews? item, params IWithOverviews?[] fallbacks)
+    {
+        var candidates = new List<IWithOverviews>(1 + fallbacks.Length);
+        if (item != null)
+            candidates.Add(item);
+        foreach (var fallback in fallbacks)
+            if (fallback != null)
+                candidates.Add(fallback);
+
+        if (candidates.Count == 0)
+            return "";
+
+        string FirstSanitizedPreferred()
+        {
+            foreach (var candidate in candidates)
+                if (SummarySanitizer(candidate.PreferredOverview?.Value, Settings.SummaryMode) is { Length: > 0 } sanitized)
+                    return sanitized;
+            return "";
+        }
+
+        string languageSetting = Settings.DescriptionLanguage;
+        if (string.IsNullOrWhiteSpace(languageSetting))
+            return FirstSanitizedPreferred();
+
+        var overviews = new IReadOnlyList<IText>?[candidates.Count];
+        var baseSelections = new OverviewSelection?[candidates.Count];
+
+        foreach (var language in languageSetting.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (language.Equals("shoko", StringComparison.OrdinalIgnoreCase))
+                return FirstSanitizedPreferred();
+
+            for (int candidateIndex = 0; candidateIndex < candidates.Count; candidateIndex++)
+                if (
+                    TryMatchDescriptionByLanguage(candidates[candidateIndex], language, ref overviews[candidateIndex], ref baseSelections[candidateIndex]) is { Length: > 0 } matchedOverview
+                    && SummarySanitizer(matchedOverview, Settings.SummaryMode) is { Length: > 0 } sanitized
+                )
+                    return sanitized;
+        }
+
+        return FirstSanitizedPreferred();
+    }
 
     /// <summary>Determine display, sortable, and original titles for a series based on preferences and prefix reordering settings.</summary>
     /// <param name="series">The Shoko series metadata.</param>
@@ -650,14 +700,6 @@ public static partial class TextHelper
         // Append non-ambiguous episode title to series/movie title if not already present
         return !string.IsNullOrWhiteSpace(raw) && !s_ambiguousTitles.Contains(raw) && resolvedSeriesTitle != raw && !resolvedSeriesTitle.Contains(raw) ? $"{resolvedSeriesTitle} — {raw}" : resolvedSeriesTitle;
     }
-
-    /// <summary>Sanitize AniDB summary and, if the result is empty, fall back to TMDB.</summary>
-    /// <param name="summary">Primary summary.</param>
-    /// <param name="tmdbSummary">Fallback summary.</param>
-    /// <param name="mode">Sanitization level.</param>
-    /// <returns>The cleanest available summary string.</returns>
-    public static string SanitizeSummaryWithFallback(string? summary, string? tmdbSummary, SummaryMode mode) =>
-        SummarySanitizer(summary, mode) is var result && !string.IsNullOrWhiteSpace(result) ? result : SummarySanitizer(tmdbSummary, mode);
 
     /// <summary>Clean up a summary string according to the configured sanitization mode (stripping notes, indicators, etc).</summary>
     /// <param name="result">The string to sanitize.</param>

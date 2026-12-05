@@ -124,9 +124,18 @@
 .modal.sync {
   width: 475px;
 }
-.copy-link {
+.modal .copy-link {
   cursor: pointer;
+  caret-color: transparent;
   font-family: monospace;
+}
+.modal .copy-link:hover {
+  box-shadow: 0 0 4px 2px var(--glow);
+  border-color: var(--highlight-color);
+}
+#provider-link-import-btn {
+  margin: 2px 0 6px;
+  height: 36px;
 }
 #sync-direction-arrow {
   display: inline-flex;

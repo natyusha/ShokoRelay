@@ -215,8 +215,8 @@
       if (!linkInput) return;
       linkInput.onclick = async () => {
         if (!linkInput.value) return;
-        linkInput.select();
         const copied = await copyToClipboard(linkInput.value);
+        linkInput.blur();
         showToast(copied ? "Copied provider link to clipboard" : "Failed to copy provider link", copied ? "success" : "error", 2500, "provider-link-copy");
       };
     });
