@@ -16,6 +16,34 @@
   "icon_url": "https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Assets/shoko-relay-icon.png",
   "releases": [
     {
+      "version": "1.0.5",
+      "tag": "v1.0.5",
+      "source_revision": "ed87db247157d98f8941c1f80d3f29ae1ee6f94c",
+      "released_at": "2026-12-05T21:32:53Z",
+      "channel": "Stable",
+      "release_notes": "This release updates the Shoko.Abstractions version for the newest Shoko stable build. Other than that, it adds a handy \"Provider Links\" modal and some better docs for users migrating from legacy agents.\r\n\r\n**Changes:**\r\n- Added a **Provider Links** modal to **Provider Settings** with click-to-copy base, movie, and `/options/` URLs, plus a paste-to-import field (with schema enum keys and `\\uXXXX` escaping for multiline/delimited settings like `TagOverrides`)\r\n- Improved per-language metadata overrides for movies, episodes, and collections by falling back across linked TMDB movies/series/episodes per language before defaulting to Shoko's preferred text (`ResolveFullSeriesTitles`, `ResolveMovieTitle`, `GetSanitizedDescription`, and `ResolveCollectionDescription`)\r\n- Added **Include Standard OP/ED** (`IncludeStandardCredits`) under **Provider Settings > Advanced** so standard library `Credits` (OP/ED) files can be excluded from the VFS when using AnimeThemes exclusively\r\n- Added per-series batch debouncing to `VfsWatcher` (5s quiet window, 1m max coalesce) to reduce repeated VFS rebuilds during multi-episode imports without delaying settled series\r\n- Ordered `/reports/credits` CSV rows by `AniDB`, `AniList`, `TMDB`, then other sources via `MetadataSource.TryGet(\"anilist\", ...)`\r\n- Updated README, API docs, and bumped `Shoko.Abstractions` to v6.0.1\r\n\r\n**Full Changelog**: https://github.com/natyusha/ShokoRelay/compare/v1.0.4...v1.0.5",
+      "archives": [
+        {
+          "runtime": "linux-arm64",
+          "abstraction": "6.0.1",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.5/ShokoRelay-v1.0.5_linux-arm64.zip",
+          "checksum": "sha256:d2cb82f938be978826624cf1fb23a512ccbf5a9f81b6858ad9c1db3c3c9f798e"
+        },
+        {
+          "runtime": "linux-x64",
+          "abstraction": "6.0.1",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.5/ShokoRelay-v1.0.5_linux-x64.zip",
+          "checksum": "sha256:8aa93afc229f48d956a3d33a5e08337815fb8eca9929349dbecdec302bbdeb15"
+        },
+        {
+          "runtime": "win-x64",
+          "abstraction": "6.0.1",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.5/ShokoRelay-v1.0.5_win-x64.zip",
+          "checksum": "sha256:11f00685fbfca1f6f43b142cbd9d6857e9dd52e3f820001612371602337eb748"
+        }
+      ]
+    },
+    {
       "version": "1.0.4",
       "tag": "v1.0.4",
       "source_revision": "f7b48ea2da008581e79e7e4c0160359c1c6a366a",
