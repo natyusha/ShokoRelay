@@ -6,6 +6,257 @@
   const { configUrl, element, esc, fetchJson, showToast, getValueByPath, setValueByPath, openModal, bindConfig, unwrapConfig, saveSettings } = window._sr;
 
   // #region Config Helpers
+  /** @type {Object[]} Cached property schema array retrieved from /config/schema. */
+  let cachedSchema = [];
+  /** @type {Object|null} Active configuration object synchronized with the settings form. */
+  let cachedConfig = null;
+
+  /**
+   * Copies text to the system clipboard, falling back to a temporary textarea when navigator.clipboard is unavailable over HTTP.
+   * @param {string} text - The text string to copy.
+   * @returns {Promise<boolean>} True if copying succeeded; otherwise false.
+   */
+  async function copyToClipboard(text) {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {}
+    }
+
+    const tempArea = document.createElement("textarea");
+    tempArea.value = text;
+    tempArea.style.position = "fixed";
+    tempArea.style.opacity = "0";
+    document.body.appendChild(tempArea);
+    tempArea.select();
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch {}
+    tempArea.remove();
+    return copied;
+  }
+
+  /**
+   * Escapes route-delimiter and multiline characters into \uXXXX tokens safe for single-segment /options/ URLs.
+   * @param {string} rawValue - The raw string setting value.
+   * @returns {string} The escaped string value.
+   */
+  function escapeOverrideValue(rawValue) {
+    return rawValue.replace(/\\/g, "\\u005C").replace(/\r?\n/g, "\\u000A").replace(/;/g, "\\u003B").replace(/=/g, "\\u003D").replace(/\//g, "\\u002F");
+  }
+
+  /**
+   * Decodes \uXXXX escape sequences back into literal Unicode characters.
+   * @param {string} rawValue - The escaped string value.
+   * @returns {string} The decoded string value.
+   */
+  function unescapeOverrideValue(rawValue) {
+    return rawValue.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  }
+
+  /**
+   * Serializes current non-advanced provider settings into a semicolon-delimited /options/ segment and builds all four provider URLs.
+   * @param {Object} config - The active configuration object.
+   * @param {Object[]} schema - The property schema list from /config/schema.
+   * @returns {{baseUrl: string, movieUrl: string, optionsUrl: string, movieOptionsUrl: string}} The four constructed provider URLs.
+   */
+  function buildProviderLinks(config, schema) {
+    const serverBase = (config?.Advanced?.ShokoServerUrl || "").trim().replace(/\/+$/, "") || window._sr.shokoBase;
+    const providerBase = `${serverBase}/api/plugin/ShokoRelay`;
+    const parts = ["CustomName=Options"];
+
+    (schema || [])
+      .filter((prop) => !prop.Advanced)
+      .forEach((prop) => {
+        const value = getValueByPath(config, prop.Path);
+        if (prop.Type === "bool") {
+          parts.push(`${prop.Path}=${value ? "true" : "false"}`);
+        } else if (prop.Type === "enum") {
+          const enumValues = prop.EnumValues || [];
+          const match = enumValues.find((enumEntry) => String(enumEntry.value) === String(value) || enumEntry.key?.toLowerCase() === String(value).toLowerCase());
+          parts.push(`${prop.Path}=${encodeURIComponent(match?.key || String(value ?? ""))}`);
+        } else if (prop.Type === "flags") {
+          const enumValues = prop.EnumValues || [];
+          const mask = parseFlagsValue(value, enumValues);
+          const allMask = enumValues.reduce((acc, enumEntry) => acc | enumEntry.value, 0);
+          let flagText = "None";
+          if (mask !== 0) {
+            flagText =
+              allMask > 0 && (mask & allMask) === allMask
+                ? "All"
+                : enumValues
+                    .filter((enumEntry) => (mask & enumEntry.value) === enumEntry.value)
+                    .map((enumEntry) => enumEntry.key || enumEntry.name)
+                    .join(",");
+          }
+          parts.push(`${prop.Path}=${encodeURIComponent(flagText)}`);
+        } else {
+          const stringValue = (value ?? "").toString().trim();
+          if (stringValue) parts.push(`${prop.Path}=${encodeURIComponent(escapeOverrideValue(stringValue))}`);
+        }
+      });
+
+    const overrideSegment = parts.join(";");
+    return {
+      baseUrl: providerBase,
+      movieUrl: `${providerBase}/movie`,
+      optionsUrl: `${providerBase}/options/${overrideSegment}`,
+      movieOptionsUrl: `${providerBase}/movie/options/${overrideSegment}`,
+    };
+  }
+
+  /**
+   * Parses a pasted /options/ provider URL and applies matching provider settings to the active configuration.
+   * @param {string} rawLink - The pasted provider URL containing an /options/{overrides} segment.
+   * @param {Object} config - The active configuration object to mutate.
+   * @param {Object[]} schema - The property schema list from /config/schema.
+   * @returns {Promise<number>} The count of imported provider settings, or 0 if the link was invalid.
+   */
+  async function importProviderLink(rawLink, config, schema) {
+    const match = (rawLink || "").trim().match(/(?:^|\/)options\/([^/?#]+)/i);
+    if (!match?.[1]) return 0;
+
+    let decodedSegment = match[1];
+    try {
+      decodedSegment = decodeURIComponent(decodedSegment);
+    } catch {
+      return 0;
+    }
+
+    const providerProps = new Map((schema || []).filter((prop) => !prop.Advanced).map((prop) => [prop.Path.toLowerCase(), prop]));
+    let importedCount = 0;
+
+    decodedSegment.split(";").forEach((pairText) => {
+      const eqIndex = pairText.indexOf("=");
+      if (eqIndex <= 0) return;
+
+      const partKey = pairText.slice(0, eqIndex).trim().toLowerCase();
+      const rawPartValue = unescapeOverrideValue(pairText.slice(eqIndex + 1).trim());
+      const prop = providerProps.get(partKey);
+      if (!prop || !rawPartValue) return;
+
+      if (prop.Type === "bool") {
+        const lower = rawPartValue.toLowerCase();
+        if (["true", "1", "false", "0"].includes(lower)) {
+          setValueByPath(config, prop.Path, lower === "true" || lower === "1");
+          importedCount++;
+        }
+      } else if (prop.Type === "enum") {
+        const enumValues = prop.EnumValues || [];
+        const matchedEnum = enumValues.find(
+          (enumEntry) => String(enumEntry.value) === rawPartValue || enumEntry.key?.toLowerCase() === rawPartValue.toLowerCase() || enumEntry.name?.toLowerCase() === rawPartValue.toLowerCase(),
+        );
+        if (matchedEnum) {
+          setValueByPath(config, prop.Path, matchedEnum.value);
+          importedCount++;
+        }
+      } else if (prop.Type === "flags") {
+        const lower = rawPartValue.toLowerCase();
+        const enumValues = prop.EnumValues || [];
+        if (/^\d+$/.test(lower)) {
+          setValueByPath(config, prop.Path, Number(lower));
+          importedCount++;
+        } else if (lower === "all") {
+          setValueByPath(
+            config,
+            prop.Path,
+            enumValues.reduce((acc, enumEntry) => acc | enumEntry.value, 0),
+          );
+          importedCount++;
+        } else if (lower === "none") {
+          setValueByPath(config, prop.Path, 0);
+          importedCount++;
+        } else {
+          let mask = 0;
+          let matchedAny = false;
+          rawPartValue.split(",").forEach((token) => {
+            const trimmedToken = token.trim().toLowerCase();
+            const flagEntry = enumValues.find((enumEntry) => enumEntry.key?.toLowerCase() === trimmedToken || enumEntry.name?.toLowerCase() === trimmedToken);
+            if (flagEntry) {
+              mask |= flagEntry.value;
+              matchedAny = true;
+            }
+          });
+          if (matchedAny) {
+            setValueByPath(config, prop.Path, mask);
+            importedCount++;
+          }
+        }
+      } else {
+        setValueByPath(config, prop.Path, rawPartValue);
+        importedCount++;
+      }
+    });
+
+    if (importedCount > 0) await saveSettings(config);
+    return importedCount;
+  }
+
+  /**
+   * Initializes the Provider Links modal, click-to-copy link fields, and pasted options importer.
+   * @returns {void}
+   */
+  function initProviderLinksModal() {
+    const openBtn = element("provider-links-open");
+    const modal = element("provider-links-modal");
+    if (!openBtn || !modal) return;
+
+    const baseInput = element("provider-link-base");
+    const movieInput = element("provider-link-movie");
+    const optionsInput = element("provider-link-options");
+    const movieOptionsInput = element("provider-link-movie-options");
+    const importInput = element("provider-link-import");
+    const importBtn = element("provider-link-import-btn");
+    const closeBtn = element("provider-links-close");
+
+    [baseInput, movieInput, optionsInput, movieOptionsInput].forEach((linkInput) => {
+      if (!linkInput) return;
+      linkInput.onclick = async () => {
+        if (!linkInput.value) return;
+        linkInput.select();
+        const copied = await copyToClipboard(linkInput.value);
+        showToast(copied ? "Copied provider link to clipboard" : "Failed to copy provider link", copied ? "success" : "error", 2500, "provider-link-copy");
+      };
+    });
+
+    if (importInput && importBtn) {
+      importInput.oninput = () => {
+        importBtn.disabled = !importInput.value.trim();
+      };
+    }
+
+    let closeModal = () => {};
+    if (importBtn && importInput) {
+      importBtn.onclick = async () => {
+        if (!cachedConfig || !cachedSchema.length) return;
+        const importedCount = await importProviderLink(importInput.value, cachedConfig, cachedSchema);
+        if (importedCount > 0) {
+          importInput.value = "";
+          importBtn.disabled = true;
+          closeModal();
+          await loadConfig();
+          showToast(`Imported ${importedCount} provider setting(s)`, "success", 3500, "provider-link-import");
+        } else {
+          showToast("Invalid /options/ provider link", "error", 4000, "provider-link-import");
+        }
+      };
+    }
+
+    openBtn.onclick = () => {
+      const { baseUrl, movieUrl, optionsUrl, movieOptionsUrl } = buildProviderLinks(cachedConfig || {}, cachedSchema);
+      if (baseInput) baseInput.value = baseUrl;
+      if (movieInput) movieInput.value = movieUrl;
+      if (optionsInput) optionsInput.value = optionsUrl;
+      if (movieOptionsInput) movieOptionsInput.value = movieOptionsUrl;
+      if (importInput) importInput.value = "";
+      if (importBtn) importBtn.disabled = true;
+      closeModal = openModal(modal);
+      if (closeBtn) closeBtn.onclick = closeModal;
+    };
+  }
+
   /**
    * Attach a smooth open/close animation to a <details> element using the Web Animations API, persisting its open/closed state to localStorage.
    * @param {HTMLElement} details - The details element.
@@ -236,6 +487,8 @@
     const schema = schemaResponse.data.properties || [];
     const rawConfig = configResponse.data || {};
     const config = window._sr.syncConfig(unwrapConfig(rawConfig));
+    cachedSchema = schema;
+    cachedConfig = config;
     const overridesBtn = element("vfs-overrides");
 
     element("config-form").innerHTML = "";
@@ -419,9 +672,10 @@
   // #region Initialization
   document.addEventListener("click", () => document.querySelectorAll(".multiselect.open").forEach((openElement) => openElement.classList.remove("open")));
 
-  // Help Modal Logic
+  // Help & Provider Links Modal Logic
   const helpBtn = element("settings-help-open");
   if (helpBtn) helpBtn.onclick = () => openModal(element("settings-help-modal"));
+  initProviderLinksModal();
 
   (async () => {
     await window._sr.authReady;

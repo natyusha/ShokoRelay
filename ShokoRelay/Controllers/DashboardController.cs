@@ -552,7 +552,12 @@ public class DashboardController(
                     .Select(field =>
                     {
                         int enumValue = Convert.ToInt32(field.GetValue(null));
-                        return new { name = field.GetCustomAttribute<DisplayAttribute>()?.Name ?? field.Name, value = enumValue };
+                        return new
+                        {
+                            name = field.GetCustomAttribute<DisplayAttribute>()?.Name ?? field.Name,
+                            key = field.Name,
+                            value = enumValue,
+                        };
                     })
                     .Where(enumItem => !isFlags || (enumItem.value > 0 && (enumItem.value & (enumItem.value - 1)) == 0))
                     .ToArray();

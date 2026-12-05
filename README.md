@@ -112,6 +112,7 @@ Enable the following options in Shoko to ensure that Plex has at least one sourc
 - Navigate to **Settings > Metadata Agents**
 - Click **Add Provider** in the Metadata Providers header and supply the following URL:
   - `http(s)://{ShokoHost}:{ShokoPort}/api/plugin/ShokoRelay`
+  - This can be quickly copied by clicking the copy icon at the top right of the dashboard's **Provider Settings**
 - Click **Add Agent** in the Metadata Agents header, name it `Shoko Relay` and select it as the primary provider
 - Optional: Under **additional providers** select **Plex NFO Series** then click the **+**
 - Under **additional providers** select **Plex Local Media** then click the **+**
@@ -129,6 +130,7 @@ Enable the following options in Shoko to ensure that Plex has at least one sourc
 - Under **Advanced** simply change the Scanner of the library to **Plex TV Series** and the Agent to **Shoko Relay**
   - You can override Provider Settings on a per-library basis by adding an additional Metadata Provider with `/options/` appended
     - The format is described in [CONTROLLER.md/Metadata Provider](./Docs/CONTROLLER.md#metadata-provider)
+    - You can also copy ready-to-use base/options URLs or import settings back from an `/options/` link via the copy icon in the **Provider Settings** header on the dashboard
     - _When adding multiple `/options/` providers in Plex, include `CustomName=<name>` in the options so each provider gets a unique identifier (defaults to `options`)_
     - _Overrides apply to live metadata requests as well as per-library Collection Generation and Critic Rating tasks (once Plex has queried the `/options/` provider at least once)_
 - Additionally it is highly recommended to set the following Advanced settings:

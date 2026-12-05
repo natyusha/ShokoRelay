@@ -428,7 +428,10 @@
             <svg class="icon-svg"><use href="img/icons.svg#cog-outline"></use></svg>
             Provider Settings
           </h2>
-          <button id="settings-help-open" class="img-btn" title="Settings Help" aria-label="Settings Help">
+          <button id="provider-links-open" class="img-btn" title="Provider Links" type="button" aria-label="Provider Links">
+            <svg class="icon-svg"><use href="img/icons.svg#content-copy"></use></svg>
+          </button>
+          <button id="settings-help-open" class="img-btn" title="Settings Help" type="button" aria-label="Settings Help">
             <svg class="icon-svg"><use href="img/icons.svg#help-box"></use></svg>
           </button>
         </div>
@@ -627,6 +630,35 @@
           <button id="sync-cancel-button" class="cancel">Cancel</button>
           <div class="dsbld-wrap"><button id="sync-dry-button" class="cancel sync-user">Dry Run</button></div>
           <div class="dsbld-wrap"><button id="sync-start-button" class="sync-user">Start Sync</button></div>
+        </footer>
+      </div>
+    </div>
+    <!-- #endregion -->
+
+    <!-- #region MARK: Provider Links Modal
+    -->
+    <div id="provider-links-modal" class="modal-overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="provider-links-modal-title">
+      <div class="modal confirmation" role="document">
+        <header id="provider-links-modal-title">Provider Links</header>
+        <div class="modal-body">
+          <label for="provider-link-base">Base Provider Link <small>Click to copy</small></label>
+          <input id="provider-link-base" class="copy-link" type="text" readonly />
+          <label for="provider-link-movie">Movie Provider Link <small>Click to copy</small></label>
+          <input id="provider-link-movie" class="copy-link" type="text" readonly />
+          <label for="provider-link-options">Provider Link (With Options) <small>Click to copy</small></label>
+          <input id="provider-link-options" class="copy-link" type="text" readonly />
+          <label for="provider-link-movie-options">Movie Provider Link (With Options) <small>Click to copy</small></label>
+          <input id="provider-link-movie-options" class="copy-link" type="text" readonly />
+          <hr class="divider" />
+          <label for="provider-link-import">Import Options From Link</label>
+          <div class="full">
+            <input id="provider-link-import" type="text" placeholder="Paste a /options/ provider URL to import settings" />
+            <button id="provider-link-import-btn" class="w100" type="button" disabled>Import</button>
+          </div>
+          <small>Change <code>CustomName=Options</code> when adding multiple <code>/options/</code> providers in Plex.</small>
+        </div>
+        <footer>
+          <button id="provider-links-close" class="cancel" type="button">Close</button>
         </footer>
       </div>
     </div>

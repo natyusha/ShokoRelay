@@ -567,7 +567,7 @@ public partial class ConfigProvider : IDisposable
         if (!string.IsNullOrWhiteSpace(overridePath))
             foreach (var pair in overridePath.Split(';', StringSplitOptions.RemoveEmptyEntries))
                 if (pair.Split('=', 2) is { Length: 2 } pairTokens)
-                    overrides[pairTokens[0].Trim()] = pairTokens[1].Trim();
+                    overrides[pairTokens[0].Trim()] = TextHelper.UnescapeUnicode(pairTokens[1].Trim());
         return overrides;
     }
 

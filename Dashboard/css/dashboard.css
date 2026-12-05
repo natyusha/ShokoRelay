@@ -124,6 +124,10 @@
 .modal.sync {
   width: 475px;
 }
+.copy-link {
+  cursor: pointer;
+  font-family: monospace;
+}
 #sync-direction-arrow {
   display: inline-flex;
   justify-content: center;
