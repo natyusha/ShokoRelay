@@ -43,8 +43,14 @@ public class VfsWatcher(
 {
     #region Setup
 
-    /// <summary>Tracks series IDs pending VFS rebuild.</summary>
-    private readonly ConcurrentDictionary<int, byte> _pending = new();
+    /// <summary>Per-series quiet window (ms) waiting for additional episode events before rebuilding the VFS.</summary>
+    private const long SeriesDebounceMs = 5000;
+
+    /// <summary>Maximum time (ms) a continuously active series burst is deferred before building accumulated files.</summary>
+    private const long MaxSeriesCoalesceMs = 30000;
+
+    /// <summary>Tracks series IDs pending VFS rebuild alongside their first-queued and next-ready monotonic timestamps.</summary>
+    private readonly ConcurrentDictionary<int, (long FirstQueuedMs, long ReadyAtMs)> _pending = new();
 
     /// <summary>Tracks cancellation tokens for pending debounced metadata fixups.</summary>
     private readonly ConcurrentDictionary<int, CancellationTokenSource> _pendingMetadataFixups = new();
@@ -227,7 +233,7 @@ public class VfsWatcher(
         int primaryId = series.GetPrimaryId(metadataService);
         var affectedIds = new HashSet<int>(OverrideHelper.GetCachedGroupIds(series.AnidbAnimeID, metadataService)) { primaryId, series.LocalID };
         logger.LogInformation("VFS: Series removed -> {Title} [{LocalId}] ... Queueing VFS prune", series.GetDisplayTitle(), series.LocalID);
-        EnqueueSeries(affectedIds, invalidateMetadata: true);
+        EnqueueSeries(affectedIds, invalidateMetadata: true, immediate: true);
     }
 
     /// <summary>Handles Shoko metadata link changes, queueing affected series for VFS updates and cache invalidation when TMDB links change.</summary>
@@ -352,20 +358,43 @@ public class VfsWatcher(
         while (!stopToken.IsCancellationRequested)
         {
             var seriesIds = new List<int>();
+            long now = Environment.TickCount64;
+            long earliestReadyAt = long.MaxValue;
 
-            // Iteratively extract pending items without clearing the dictionary blindly. This prevents losing events that are added simultaneously by other threads.
-            foreach (var key in _pending.Keys)
-                if (_pending.TryRemove(key, out _))
-                    seriesIds.Add(key);
+            // Drain only series whose per-series debounce window (or max coalesce ceiling) has elapsed, leaving other actively importing series to settle independently
+            foreach (var (seriesId, entry) in _pending)
+            {
+                if (now >= entry.ReadyAtMs)
+                {
+                    if (_pending.TryRemove(new KeyValuePair<int, (long FirstQueuedMs, long ReadyAtMs)>(seriesId, entry)))
+                        seriesIds.Add(seriesId);
+                }
+                else if (entry.ReadyAtMs < earliestReadyAt)
+                    earliestReadyAt = entry.ReadyAtMs;
+            }
 
             if (seriesIds.Count == 0)
             {
-                lock (_gate)
-                    if (_pending.IsEmpty || stopToken.IsCancellationRequested)
-                    {
-                        _processing = false;
-                        return;
-                    }
+                if (_pending.IsEmpty)
+                {
+                    lock (_gate)
+                        if (_pending.IsEmpty || stopToken.IsCancellationRequested)
+                        {
+                            _processing = false;
+                            return;
+                        }
+                    continue;
+                }
+
+                int delayMs = (int)Math.Clamp(earliestReadyAt - now, 100, 1000);
+                try
+                {
+                    await Task.Delay(delayMs, stopToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (stopToken.IsCancellationRequested)
+                {
+                    break;
+                }
                 continue;
             }
 
@@ -737,14 +766,19 @@ public class VfsWatcher(
     /// <summary>Queues primary series IDs for incremental VFS processing, optionally invalidating cached Plex metadata contexts.</summary>
     /// <param name="primaryIds">The primary Shoko series IDs to enqueue.</param>
     /// <param name="invalidateMetadata">When <c>true</c>, clears cached <see cref="PlexMetadata"/> contexts for each queued series.</param>
-    private void EnqueueSeries(IEnumerable<int> primaryIds, bool invalidateMetadata = false)
+    /// <param name="immediate">When <c>true</c>, bypasses the per-series debounce window so the update runs on the next pass.</param>
+    private void EnqueueSeries(IEnumerable<int> primaryIds, bool invalidateMetadata = false, bool immediate = false)
     {
         bool anyQueued = false;
+        long now = Environment.TickCount64;
+        long readyAt = immediate ? now : now + SeriesDebounceMs;
+
         foreach (int primaryId in primaryIds)
         {
             if (invalidateMetadata)
                 plexMetadata.InvalidateCache(primaryId);
-            _pending[primaryId] = 1;
+
+            _pending.AddOrUpdate(primaryId, _ => (now, readyAt), (_, existing) => (existing.FirstQueuedMs, immediate ? now : Math.Min(readyAt, existing.FirstQueuedMs + MaxSeriesCoalesceMs)));
             anyQueued = true;
         }
         if (anyQueued)

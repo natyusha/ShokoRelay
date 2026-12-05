@@ -400,7 +400,7 @@ Crossover episodes are files which are linked to multiple episodes spanning sepa
 
 #### VFS Audit
 
-The VFS includes built-in audit functionality that scans existing VFS directories to find and prune orphaned folders, empty subdirectories, and broken symlinks whose source files were deleted or moved. It also updates the VFS Browser blueprint and generates a report at `reports/shoko-vfs-audit.report` in the plugin's cache directory. It can be accessed via the `VFS Audit` button (database checkmark) in the "Shoko: VFS" section of the dashboard.
+The VFS includes built-in audit functionality that scans existing VFS directories to find and prune orphaned folders, empty subdirectories, and broken symlinks whose source files were deleted or moved. It also updates the VFS Browser blueprint and generates a report at `reports/shoko-vfs-audit.report` in the plugin's cache directory. It can be accessed via the **VFS Audit** button (database checkmark) in the "Shoko: VFS" section of the dashboard.
 
 #### VFS Browser
 
@@ -488,7 +488,7 @@ If you have a TMDB link for a given series in Shoko, it will have access to seve
 - Fallback for series/episode descriptions and titles (if AniDB is missing that information)
 - Background/backdrop/logo image support as well as additional main series poster options (if available)
 
-With `TMDB Episode Numbering` enabled in the Advanced Provider Settings the following will also be supported:
+With **TMDB Episode Numbering** enabled in the Advanced Provider Settings the following will also be supported:
 
 - Season support for long running anime including names, posters, titles and descriptions
 - Combining multiple Shoko series into a single Plex entry
@@ -550,7 +550,7 @@ It is highly recommended to use this feature for series like "Akahori Gedou Hour
 An example `anidb_vfs_overrides.csv` is available [here](https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Data/anidb_vfs_overrides.csv).
 
 > [!TIP]
-> If you want all Shoko series which share a TMDB series link to be merged automatically this can be achieved by enabling **Provider Settings > Advanced > Auto Merge TMDB Series**. This will automatically disable AniDB numbering for the affected series regardless of the configured `TMDB Episode Numbering` setting.
+> If you want all Shoko series which share a TMDB series link to be merged automatically this can be achieved by enabling **Provider Settings > Advanced > Auto Merge TMDB Series**. This will automatically disable AniDB numbering for the affected series regardless of the configured **TMDB Episode Numbering** setting.
 
 ### Combining Episodes
 
