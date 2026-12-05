@@ -133,6 +133,9 @@
   box-shadow: 0 0 4px 2px var(--glow);
   border-color: var(--highlight-color);
 }
+#provider-links-modal .modal-body .divider {
+  margin: 12px 0 6px 0;
+}
 #provider-link-import-btn {
   margin: 2px 0 6px;
   height: 36px;

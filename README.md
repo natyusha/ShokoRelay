@@ -142,6 +142,16 @@ Enable the following options in Shoko to ensure that Plex has at least one sourc
 <details>
 <summary><b>Legacy Library Conversion</b></summary><br />
 
+> [!WARNING]
+> Before making any changes to your legacy Plex libraries, make sure your watched states are backed up to Shoko:
+>
+> 1. Link your Plex account via **Start Plex Auth** (if not already linked), open **Quick Actions > Watch Sync Menu**, and set **Sync Direction** to **Plex → Shoko**.
+> 2. Configure **Sync Users** (plus **Extra Plex Users** / **Advanced User Mappings** if applicable) and **Include Ratings** / **Include Progress** / **Ignore Rewatches** as needed ([more info](#shoko-actions)).
+> 3. Enter the legacy library's exact name into **Temporary Library Filter** and click **Dry Run** to verify the matches look right.
+> 4. Once confirmed, re-open the **Watch Sync Menu** and click **Start Sync** to import your watched history via filename matching.
+>
+> While the conversion steps below are confirmed to work, several users have run into a Plex UI issue where the agent cannot be changed on a legacy library (the exact cause is unknown). If you encounter this problem, it is much faster to create a new Shoko Relay library instead of troubleshooting it. Once the new library is scanned, open the **Watch Sync Menu**, clear **Temporary Library Filter**, and set **Sync Direction** to **Plex ← Shoko** to restore your backed-up watched states.
+
 Due to the VFS only containing links to your media, any mismatched negative-season entries (such as `Season -4` / `Other` or other non-standard types) can be cleaned up directly in Plex without touching your source files:
 
 1. Complete the library setup steps above using your original `ShokoRelay.bundle` library as the base
