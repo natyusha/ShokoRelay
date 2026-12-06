@@ -82,6 +82,9 @@ public partial class ConfigProvider : IDisposable
     /// <summary>Cached cloned <see cref="RelayConfig"/> instances keyed by sanitized Plex agent scheme.</summary>
     private readonly ConcurrentDictionary<string, (RelayConfig BaseConfig, string RawOverrides, RelayConfig EffectiveConfig)> _parsedAgentConfigs = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Cached scheme and custom provider name pairs keyed by route type and raw <c>/options/</c> segment to avoid per-request parsing allocations.</summary>
+    private readonly ConcurrentDictionary<(bool IsMovie, string RawOverrides), (string AgentScheme, string CustomName)> _routeSchemeCache = new();
+
     /// <summary>Cached in-memory instance of the relay configuration.</summary>
     private RelayConfig? _settings;
 
@@ -498,23 +501,47 @@ public partial class ConfigProvider : IDisposable
                 return (settings, null);
             }
 
-            var overrides = ParseOverridePairs(overridePath);
-
-            string? customName = hasRouteOverrides ? (overrides.TryGetValue("CustomName", out var configuredName) ? configuredName : "options") : null;
-            string? agentScheme = hasRouteOverrides ? FormatAgentScheme(IsMovieRequestPath(requestPath), customName) : null;
+            string? customName = null;
+            string? agentScheme = null;
             if (hasRouteOverrides)
-                RecordAgentOverrides(agentScheme!, overridePath!);
-
-            // Extract from Query String (fallback for testing), reusing cached agent configs when no overridable query keys are present
-            bool hasOverridableQuery = false;
-            foreach (var queryParam in httpContext.Request.Query)
             {
-                overrides[queryParam.Key] = queryParam.Value.ToString();
-                if (s_overridablePropNames.Contains(queryParam.Key))
-                    hasOverridableQuery = true;
+                bool isMovie = IsMovieRequestPath(requestPath);
+                if (!_routeSchemeCache.TryGetValue((isMovie, overridePath!), out var routeInfo))
+                {
+                    if (_routeSchemeCache.Count >= 64)
+                        _routeSchemeCache.Clear();
+
+                    var parsedRoute = ParseOverridePairs(overridePath);
+                    string resolvedCustomName = parsedRoute.TryGetValue("CustomName", out var configuredName) ? configuredName : "options";
+                    routeInfo = (FormatAgentScheme(isMovie, resolvedCustomName), resolvedCustomName);
+                    _routeSchemeCache[(isMovie, overridePath!)] = routeInfo;
+                }
+
+                (agentScheme, customName) = routeInfo;
+                RecordAgentOverrides(agentScheme, overridePath!);
             }
 
-            var effectiveSettings = !hasOverridableQuery ? (agentScheme != null ? GetSettingsForAgent(agentScheme) : settings) : ApplyOverrides(settings, overrides);
+            // Extract from Query String only when an overridable key is present, reusing cached agent configs on standard Plex requests
+            bool hasOverridableQuery = false;
+            if (httpContext.Request.Query.Count > 0)
+                foreach (var queryParam in httpContext.Request.Query)
+                    if (s_overridablePropNames.Contains(queryParam.Key))
+                    {
+                        hasOverridableQuery = true;
+                        break;
+                    }
+
+            RelayConfig effectiveSettings;
+            if (!hasOverridableQuery)
+                effectiveSettings = agentScheme != null ? GetSettingsForAgent(agentScheme) : settings;
+            else
+            {
+                var overrides = ParseOverridePairs(overridePath);
+                foreach (var queryParam in httpContext.Request.Query)
+                    overrides[queryParam.Key] = queryParam.Value.ToString();
+                effectiveSettings = ApplyOverrides(settings, overrides);
+            }
+
             var effectiveContext = (effectiveSettings, customName);
             httpContext.Items["EffectiveRelayContext"] = effectiveContext;
             return effectiveContext;
