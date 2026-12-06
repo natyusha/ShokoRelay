@@ -106,11 +106,22 @@ public static partial class ReportHelper
         void PrintLib(PlexAvailableLibrary library)
         {
             string urlLabel = (customUrl != null && string.Equals(library.ServerUrl.TrimEnd('/'), customUrl, StringComparison.OrdinalIgnoreCase)) ? " [Override]" : "";
+            bool isOptionsAgent =
+                !string.IsNullOrWhiteSpace(library.Agent)
+                && !string.Equals(library.Agent, ShokoRelayConstants.AgentScheme, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(library.Agent, ShokoRelayConstants.MovieAgentScheme, StringComparison.OrdinalIgnoreCase);
+            string optionsText =
+                !isOptionsAgent ? "n/a"
+                : result.AgentOverrides != null && result.AgentOverrides.TryGetValue(library.Agent, out var rawOverrides) && !string.IsNullOrWhiteSpace(rawOverrides)
+                    ? rawOverrides.Replace("\r", "", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal)
+                : "Not Cached (Query provider in Plex)";
+
             builder.AppendLine($"  - [{library.ServerName}] {library.Title}");
-            builder.AppendLine($"    URL   : {library.ServerUrl}{urlLabel}");
-            builder.AppendLine($"    Agent : {library.Agent}");
+            builder.AppendLine($"    URL     : {library.ServerUrl}{urlLabel}");
+            builder.AppendLine($"    Agent   : {library.Agent}");
+            builder.AppendLine($"    Options : {optionsText}");
             if (library.Locations.Count > 0)
-                builder.AppendLine($"    Paths : {string.Join(", ", library.Locations)}");
+                builder.AppendLine($"    Paths   : {string.Join(", ", library.Locations)}");
         }
 
         if (tvLibraries.Count > 0)

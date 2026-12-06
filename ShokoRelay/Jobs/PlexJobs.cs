@@ -39,7 +39,12 @@ public sealed class PlexDiscoveryJob(PlexAuth plexAuth, ConfigProvider configPro
                 Progress.Report(40);
                 var discovery = await plexAuth.DiscoverShokoLibrariesAsync(configProvider.GetPlexToken(), configProvider.GetPlexClientIdentifier(), CancellationToken).ConfigureAwait(false);
                 PlexAuth.PersistDiscoveryResults(configProvider, discovery);
-                return new PlexDiscoveryResult(PlexAuth.CollectDiscoveredLibraries(discovery.ShokoLibraries), configProvider.GetSettings().Advanced.PlexServerUrl, discovery.Servers);
+                return new PlexDiscoveryResult(
+                    PlexAuth.CollectDiscoveredLibraries(discovery.ShokoLibraries),
+                    configProvider.GetSettings().Advanced.PlexServerUrl,
+                    discovery.Servers,
+                    configProvider.GetAgentOverrides()
+                );
             },
             semaphore: SyncHelper.SyncLock
         );

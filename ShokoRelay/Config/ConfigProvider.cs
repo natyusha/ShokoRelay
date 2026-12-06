@@ -447,6 +447,10 @@ public partial class ConfigProvider : IDisposable
         return $"{scheme}://{host}{request.PathBase}".TrimEnd('/');
     }
 
+    /// <summary>Returns a snapshot of cached per-agent <c>/options/</c> override strings keyed by sanitized Plex agent scheme.</summary>
+    /// <returns>A case-insensitive read-only dictionary of agent schemes to raw override strings.</returns>
+    public IReadOnlyDictionary<string, string> GetAgentOverrides() => new Dictionary<string, string>(_agentOverrides, StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Loads previously recorded per-agent <c>/options/</c> override strings from the cache directory.</summary>
     private void LoadAgentOverrides()
     {

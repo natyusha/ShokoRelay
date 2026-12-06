@@ -16,7 +16,8 @@ namespace ShokoRelay.Controllers;
 /// <param name="Libraries">List of discovered libraries.</param>
 /// <param name="CustomUrl">The custom server URL configured at the time of discovery.</param>
 /// <param name="Servers">Optional list of discovered Plex servers.</param>
-public sealed record PlexDiscoveryResult(List<PlexAvailableLibrary> Libraries, string? CustomUrl, List<PlexServerInfo>? Servers = null);
+/// <param name="AgentOverrides">Optional snapshot of cached <c>/options/</c> override strings keyed by Plex agent scheme.</param>
+public sealed record PlexDiscoveryResult(List<PlexAvailableLibrary> Libraries, string? CustomUrl, List<PlexServerInfo>? Servers = null, IReadOnlyDictionary<string, string>? AgentOverrides = null);
 
 #endregion
 
