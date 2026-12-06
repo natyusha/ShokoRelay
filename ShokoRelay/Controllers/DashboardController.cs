@@ -400,7 +400,7 @@ public class DashboardController(
     /// <summary>Returns results of tasks completed since the last check.</summary>
     /// <returns>A dictionary of completed task results keyed by task name.</returns>
     [HttpGet("tasks/completed")]
-    public IActionResult GetCompletedTasks() => Ok(TaskHelper.TaskResults);
+    public IActionResult GetCompletedTasks() => Ok(TaskHelper.GetCompletedTasks());
 
     /// <summary>Acknowledges and clears a completed task result so it isn't displayed again.</summary>
     /// <param name="taskName">The unique identifier for the task.</param>

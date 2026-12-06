@@ -394,30 +394,6 @@ public static partial class TextHelper
         );
     }
 
-    /// <summary>Return an item's description according to a comma-separated list of preferred language codes, respecting Shoko's source priorities.</summary>
-    /// <param name="item">Object that exposes an Overviews collection.</param>
-    /// <param name="languageSetting">Comma-separated preferred language codes.</param>
-    /// <returns>The best matching description string.</returns>
-    public static string GetDescriptionByLanguage(IWithOverviews item, string languageSetting)
-    {
-        if (string.IsNullOrWhiteSpace(languageSetting))
-            return item.PreferredOverview?.Value ?? "";
-
-        IReadOnlyList<IText>? overviews = null;
-        OverviewSelection? baseSelection = null;
-
-        foreach (var language in languageSetting.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (language.Equals("shoko", StringComparison.OrdinalIgnoreCase))
-                return item.PreferredOverview?.Value ?? "";
-
-            if (TryMatchDescriptionByLanguage(item, language, ref overviews, ref baseSelection) is { Length: > 0 } matchedOverview)
-                return matchedOverview;
-        }
-
-        return item.PreferredOverview?.Value ?? "";
-    }
-
     /// <summary>Attempts to resolve an item's description for a single language token without falling back to the default preferred overview.</summary>
     /// <param name="item">Object that exposes an Overviews collection.</param>
     /// <param name="language">The single language code to evaluate.</param>

@@ -10,6 +10,40 @@
   /** @type {string[]} Array of all managed task identifiers configured on the server. */
   const MANAGED_TASK_IDS = Object.values(window._sr?.tasks || {});
 
+  /** @type {string} LocalStorage key tracking acknowledged completion IDs across page loads without hiding results from other open tabs. */
+  const SEEN_TASKS_KEY = "sr-seen-task-results";
+
+  /**
+   * Reads the persisted map of acknowledged task completion IDs from localStorage.
+   * @returns {Object<string, string>} A map of task names to their last acknowledged completion IDs.
+   */
+  function loadSeenTaskResults() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(SEEN_TASKS_KEY) || "{}");
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  /** @type {Object<string, string>} Per-tab map of completion IDs already surfaced as toasts in this tab. */
+  const seenTaskResults = loadSeenTaskResults();
+
+  /**
+   * Marks a completion ID as seen in the current tab and persists it so newly opened or refreshed tabs do not replay old toasts.
+   * @param {string} taskName - The task identifier.
+   * @param {string} resultId - The unique completion ID returned by the server.
+   * @returns {void}
+   */
+  function markTaskResultSeen(taskName, resultId) {
+    seenTaskResults[taskName] = resultId;
+    try {
+      const stored = loadSeenTaskResults();
+      stored[taskName] = resultId;
+      localStorage.setItem(SEEN_TASKS_KEY, JSON.stringify(stored));
+    } catch {}
+  }
+
   // #region Helpers
   /**
    * Toggle a button's loading state by adding/removing a spinner overlay.
@@ -100,15 +134,19 @@
       const completeData = getData(completeResponse);
       if (completeResponse.isOk && completeData) {
         let hasNewReports = false;
-        for (const [taskName, result] of Object.entries(completeData)) {
+        for (const [taskName, entry] of Object.entries(completeData)) {
           const button = element(taskName);
           if (button?.classList.contains("clicking")) continue;
+          const resultId = entry?.id || entry?.Id;
+          const result = entry?.result ?? entry?.Result ?? entry;
+          if (resultId && seenTaskResults[taskName] === resultId) continue;
+
           const status = (result.status || result.Status || "").toLowerCase();
           const isOk = status === "ok" || status === "cancelled";
           const filterInput = button?.dataset.relayPersistIfEmpty ? document.querySelector(button.dataset.relayPersistIfEmpty) : null;
 
           toastOperation({ isOk, data: result }, taskName.replace(/-/g, " "), { hideOnSucceed: filterInput?.value?.trim() ? TOAST_MS : 0, key: taskName });
-          await fetchJson(base + `/tasks/clear/${taskName}`, { method: "POST" }, false);
+          if (resultId) markTaskResultSeen(taskName, resultId);
           hasNewReports = true;
           if (taskName === window._sr.tasks.plexAuthRefresh) window._sr.refreshPlexState?.();
           if (taskName === window._sr.tasks.atMp3Build && status === "ok") window._sr.playBatchMp3Result?.(result);

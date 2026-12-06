@@ -7,11 +7,20 @@ public static class TaskHelper
 {
     #region Setup
 
+    /// <summary>Represents a completed dashboard task result paired with a unique completion ID for multi-tab acknowledgement.</summary>
+    /// <param name="Id">Unique completion identifier.</param>
+    /// <param name="CompletedAtUtc">UTC timestamp when the result was recorded.</param>
+    /// <param name="Result">The serialized task result payload.</param>
+    public sealed record CompletedTaskEntry(string Id, DateTime CompletedAtUtc, object Result);
+
+    /// <summary>Duration before unacknowledged completed task entries are pruned from memory.</summary>
+    private static readonly TimeSpan s_resultTtl = TimeSpan.FromMinutes(10);
+
     /// <summary>Currently running tasks and their start times.</summary>
     public static readonly ConcurrentDictionary<string, DateTime> ActiveTasks = new();
 
-    /// <summary>Stores the results of completed tasks so the UI can retrieve them after a refresh.</summary>
-    public static readonly ConcurrentDictionary<string, object> TaskResults = new();
+    /// <summary>Stores the results of completed tasks so the UI can retrieve them across tabs or after a refresh.</summary>
+    public static readonly ConcurrentDictionary<string, CompletedTaskEntry> TaskResults = new();
 
     /// <summary>Stores the latest completion result keyed by queue job key for synchronous <c>EnqueueImmediate</c> callers.</summary>
     private static readonly ConcurrentDictionary<string, object> s_jobResults = new(StringComparer.Ordinal);
@@ -75,10 +84,22 @@ public static class TaskHelper
         }
 
         if (storeForDashboard)
-            TaskResults[taskName] = result;
+            TaskResults[taskName] = new CompletedTaskEntry(Guid.NewGuid().ToString("N"), DateTime.UtcNow, result);
 
         if (!s_queuedJobsByTask.TryGetValue(taskName, out var remaining) || remaining.IsEmpty)
             ActiveTasks.TryRemove(taskName, out _);
+    }
+
+    /// <summary>Returns recently completed task results while pruning stale entries older than 10 minutes.</summary>
+    /// <returns>A dictionary of active completion entries keyed by task name.</returns>
+    public static IReadOnlyDictionary<string, CompletedTaskEntry> GetCompletedTasks()
+    {
+        var cutoff = DateTime.UtcNow - s_resultTtl;
+        foreach (var (taskName, entry) in TaskResults)
+            if (entry.CompletedAtUtc < cutoff)
+                TaskResults.TryRemove(new KeyValuePair<string, CompletedTaskEntry>(taskName, entry));
+
+        return TaskResults;
     }
 
     /// <summary>Retrieves and removes the stored result object for a completed queue job key.</summary>
@@ -106,7 +127,7 @@ public static class TaskHelper
             {
                 ActiveTasks.TryRemove(taskName, out _);
                 if (removedForDashboard && !TaskResults.ContainsKey(taskName))
-                    TaskResults[taskName] = new { status = "cancelled", message = "Removed from queue." };
+                    TaskResults[taskName] = new CompletedTaskEntry(Guid.NewGuid().ToString("N"), DateTime.UtcNow, new { status = "cancelled", message = "Removed from queue." });
             }
             else
                 ActiveTasks.TryAdd(taskName, DateTime.UtcNow);
