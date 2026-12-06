@@ -16,6 +16,34 @@
   "icon_url": "https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Assets/shoko-relay-icon.png",
   "releases": [
     {
+      "version": "1.0.6",
+      "tag": "v1.0.6",
+      "source_revision": "94c5e72288fc05afacedd046603e54b1236400db",
+      "released_at": "2026-12-06T19:21:40Z",
+      "channel": "Stable",
+      "release_notes": "This release addresses some niche issues (that shouldn't effect most users) while also making it easier to write advanced VFS overrides.\r\n\r\n**Changes:**\r\n- Fixed an issue where Plex HTTP API exact title matches failed without URI encoding the first equal sign `==` -> `%3D=`\r\n- Fixed collection assignment to preserve excluded third-party collections and properly propagate collection name capitalization changes from Shoko into Plex\r\n- Prevented solo multi-part movies from creating unwanted collections in TV Show libraries\r\n- Expanded VFS override coordinate syntax to support open-ended `*` wildcards (e.g. `1187-*s34`) and default to episode 1 when `e#` is omitted\r\n- Improved responsiveness and caching for `/options/` libraries across metadata requests and collection generation tasks\r\n- Added cached `/options/` status reporting for discovered libraries in the Plex discovery report\r\n- Fixed completed task toasts so they reliably display across all open dashboard tabs\r\n- Updated the Provider Links button icon and refreshed documentation\r\n\r\n**Full Changelog**: https://github.com/natyusha/ShokoRelay/compare/v1.0.5...v1.0.6",
+      "archives": [
+        {
+          "runtime": "linux-arm64",
+          "abstraction": "6.0.1",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.6/ShokoRelay-v1.0.6_linux-arm64.zip",
+          "checksum": "sha256:c97d75c6d8d104edc3d2019dd80c8621aebabc916a1aa4df9ac4e4dc028b261d"
+        },
+        {
+          "runtime": "linux-x64",
+          "abstraction": "6.0.1",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.6/ShokoRelay-v1.0.6_linux-x64.zip",
+          "checksum": "sha256:2d6e0165b6812b34f74b82a64361625a61cdbad386ff5ee1560da7dd2dd26950"
+        },
+        {
+          "runtime": "win-x64",
+          "abstraction": "6.0.1",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.6/ShokoRelay-v1.0.6_win-x64.zip",
+          "checksum": "sha256:8cbdb87bd16a83df875bb18c5568b3a4ff11631ef48ffcac37323a3c8cc01499"
+        }
+      ]
+    },
+    {
       "version": "1.0.5",
       "tag": "v1.0.5",
       "source_revision": "ed87db247157d98f8941c1f80d3f29ae1ee6f94c",
