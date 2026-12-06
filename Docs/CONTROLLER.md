@@ -302,7 +302,8 @@ GET  /vfs/tree?refresh={true|false}                            -> GetVfsTree
   - If `PlexLocalExtras` is enabled, all folders and files matching Plex local extra formatting will be ignored as well.
   - If `IncludeStandardCredits` is disabled, standard AniDB `Credits` (OP/ED) episodes from your library are omitted from `Shorts/` unless remapped by an override or ordering.
 - Overrides allow grouping multiple AniDB IDs under a single primary Shoko Series ID for Plex.
-  - Secondary IDs must specify a `;S##E##` coordinate suffix (e.g. `2369,4515;S00E101`) when they do not share the same TMDB link as the primary.
+  - Secondary IDs must specify a `;S##` or `;S##E##` coordinate suffix when they do not share the same TMDB link as the primary.
+  - Some examples include: `2369,4515;s0e101`, or open-ended ranges like `266;1187-*s34`, defaulting to `E1` when `E##` is omitted.
 - `VfsWatcher` automatically triggers batch VFS builds when file events are detected.
 - If `Advanced.DeferVfsCreationUntilFixup` is enabled, `VfsWatcher` postpones generating VFS links until the Plex Fixup Delay window settles.
   - This prevents Plex from potentially scanning intermediate states.

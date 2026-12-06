@@ -58,7 +58,7 @@ public static partial class TextHelper
     private static partial Regex UnicodeEscapeRegex();
 
     /// <summary>Regex for parsing custom episode coordinate assignments from VFS override entries.</summary>
-    [GeneratedRegex(@"^(?:([CSTPO])?(\d+)(?:-(\d+))?)?[S](\d+)[E](\d+)$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^(?:([CSTPO])?(?:(\d+)(?:-(\d+|\*))?|\*))?[S](\d+)(?:[E](\d+))?$", RegexOptions.IgnoreCase)]
     public static partial Regex CustomCoordRegex();
 
     /// <summary>Regex validating host headers extracted from proxy forwarding headers.</summary>

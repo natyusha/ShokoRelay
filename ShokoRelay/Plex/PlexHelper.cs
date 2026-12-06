@@ -158,6 +158,8 @@ public static partial class PlexHelper
     /// <param name="metadataService">Metadata service used to resolve roots.</param>
     /// <param name="globalRoots">Optional pre-resolved list of active VFS root directories.</param>
     /// <param name="fileSystem">Optional Shoko file system service for long-path-safe directory lookups.</param>
+    /// <param name="seriesRootsCache">Optional per-run cache mapping series IDs to their resolved import roots.</param>
+    /// <param name="directoryFilesCache">Optional per-run cache mapping collection image directories to their file paths.</param>
     /// <returns>Path to poster file or null.</returns>
     public static string? FindCollectionImagePath(
         IShokoSeries? series,
@@ -166,7 +168,9 @@ public static partial class PlexHelper
         string[] suffixes,
         IMetadataService metadataService,
         IReadOnlyList<string>? globalRoots = null,
-        IFileSystem? fileSystem = null
+        IFileSystem? fileSystem = null,
+        IDictionary<int, IReadOnlyList<string>>? seriesRootsCache = null,
+        IDictionary<string, string[]>? directoryFilesCache = null
     )
     {
         string? normalizedTitle = NormalizeCollectionKey(collectionName);
@@ -180,10 +184,14 @@ public static partial class PlexHelper
             posterDirs = [absolutePostersPath];
         else
         {
-            List<string> roots =
-                series != null ? [.. ResolveImportRoots(series, metadataService)]
-                : globalRoots != null ? [.. globalRoots]
-                : [.. (metadataService.GetAllShokoSeries() ?? []).SelectMany(shokoSeries => ResolveImportRoots(shokoSeries, metadataService)).Distinct(VfsShared.PathComparer)];
+            IReadOnlyList<string> roots =
+                series != null
+                    ? (
+                        seriesRootsCache != null
+                            ? (seriesRootsCache.TryGetValue(series.LocalID, out var cachedRoots) ? cachedRoots : seriesRootsCache[series.LocalID] = [.. ResolveImportRoots(series, metadataService)])
+                            : [.. ResolveImportRoots(series, metadataService)]
+                    )
+                    : globalRoots ?? [.. (metadataService.GetAllShokoSeries() ?? []).SelectMany(shokoSeries => ResolveImportRoots(shokoSeries, metadataService)).Distinct(VfsShared.PathComparer)];
 
             if (roots.Count == 0)
                 return null;
@@ -194,9 +202,21 @@ public static partial class PlexHelper
 
         foreach (var postersPath in posterDirs)
         {
-            if (fileSystem != null ? !fileSystem.DirectoryExists(postersPath) : !Directory.Exists(postersPath))
-                continue;
-            foreach (var file in fileSystem != null ? fileSystem.GetFilePaths(postersPath) : Directory.EnumerateFiles(postersPath))
+            string[] files;
+            if (directoryFilesCache != null && directoryFilesCache.TryGetValue(postersPath, out var cachedFiles))
+                files = cachedFiles;
+            else
+            {
+                if (fileSystem != null ? !fileSystem.DirectoryExists(postersPath) : !Directory.Exists(postersPath))
+                {
+                    directoryFilesCache?[postersPath] = [];
+                    continue;
+                }
+                files = fileSystem != null ? fileSystem.GetFilePaths(postersPath) : [.. Directory.EnumerateFiles(postersPath)];
+                directoryFilesCache?[postersPath] = files;
+            }
+
+            foreach (var file in files)
             {
                 string extension = Path.GetExtension(file);
                 if (string.IsNullOrWhiteSpace(extension) || !PlexConstants.LocalMediaAssets.Artwork.ContainsKey(extension))
@@ -249,6 +269,8 @@ public static partial class PlexHelper
     /// <param name="allowPrimarySeriesFallback">Whether to use primary series poster as fallback.</param>
     /// <param name="fileSystem">Optional Shoko file system service for long-path-safe directory lookups.</param>
     /// <param name="allowGroupPreferred">Whether to use a preferred image explicitly configured on the Shoko group before falling back to the primary series.</param>
+    /// <param name="seriesRootsCache">Optional per-run cache mapping series IDs to their resolved import roots.</param>
+    /// <param name="directoryFilesCache">Optional per-run cache mapping collection image directories to their file paths.</param>
     /// <returns>Local filesystem path string or null.</returns>
     public static string? GetCollectionImage(
         IShokoSeries series,
@@ -259,12 +281,23 @@ public static partial class PlexHelper
         IMetadataService metadataService,
         bool allowPrimarySeriesFallback = true,
         IFileSystem? fileSystem = null,
-        bool allowGroupPreferred = true
+        bool allowGroupPreferred = true,
+        IDictionary<int, IReadOnlyList<string>>? seriesRootsCache = null,
+        IDictionary<string, string[]>? directoryFilesCache = null
     )
     {
         if (series == null || metadataService == null)
             return null;
-        var posterPath = FindCollectionImagePath(series, collectionName, collectionId, suffixes, metadataService, fileSystem: fileSystem);
+        var posterPath = FindCollectionImagePath(
+            series,
+            collectionName,
+            collectionId,
+            suffixes,
+            metadataService,
+            fileSystem: fileSystem,
+            seriesRootsCache: seriesRootsCache,
+            directoryFilesCache: directoryFilesCache
+        );
         if (!string.IsNullOrWhiteSpace(posterPath))
             return posterPath;
 

@@ -55,6 +55,9 @@ public partial class ConfigProvider : IDisposable
             .Where(prop => prop.CanWrite && prop.PropertyType != typeof(AdvancedConfig) && prop.PropertyType != typeof(AutomationConfig) && prop.PropertyType != typeof(PlaybackConfig)),
     ];
 
+    /// <summary>Case-insensitive lookup set of overridable provider property names for fast query-parameter detection.</summary>
+    private static readonly HashSet<string> s_overridablePropNames = new(s_overridableProps.Select(prop => prop.Name), StringComparer.OrdinalIgnoreCase);
+
     /// <summary>File path for the plugin preferences file.</summary>
     private readonly string _filePath;
 
@@ -498,14 +501,21 @@ public partial class ConfigProvider : IDisposable
             var overrides = ParseOverridePairs(overridePath);
 
             string? customName = hasRouteOverrides ? (overrides.TryGetValue("CustomName", out var configuredName) ? configuredName : "options") : null;
+            string? agentScheme = hasRouteOverrides ? FormatAgentScheme(IsMovieRequestPath(requestPath), customName) : null;
             if (hasRouteOverrides)
-                RecordAgentOverrides(FormatAgentScheme(IsMovieRequestPath(requestPath), customName), overridePath!);
+                RecordAgentOverrides(agentScheme!, overridePath!);
 
-            // Extract from Query String (fallback for testing)
+            // Extract from Query String (fallback for testing), reusing cached agent configs when no overridable query keys are present
+            bool hasOverridableQuery = false;
             foreach (var queryParam in httpContext.Request.Query)
+            {
                 overrides[queryParam.Key] = queryParam.Value.ToString();
+                if (s_overridablePropNames.Contains(queryParam.Key))
+                    hasOverridableQuery = true;
+            }
 
-            var effectiveContext = (ApplyOverrides(settings, overrides), customName);
+            var effectiveSettings = !hasOverridableQuery ? (agentScheme != null ? GetSettingsForAgent(agentScheme) : settings) : ApplyOverrides(settings, overrides);
+            var effectiveContext = (effectiveSettings, customName);
             httpContext.Items["EffectiveRelayContext"] = effectiveContext;
             return effectiveContext;
         }

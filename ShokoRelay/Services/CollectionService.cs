@@ -108,6 +108,8 @@ public class CollectionService(
 
             var excludedKeywords = (Settings.Advanced.CollectionExclusions ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             List<string> globalRoots = VfsShared.GetManagedFolderPaths(videoService);
+            var seriesRootsCache = new Dictionary<int, IReadOnlyList<string>>();
+            var directoryFilesCache = new Dictionary<string, string[]>(VfsShared.PathComparer);
 
             string cachePath = Path.Combine(configProvider.CacheDirectory, ShokoRelayConstants.FilePlexCollectionsCache);
             var cache = LoadUploadCache(cachePath);
@@ -176,6 +178,8 @@ public class CollectionService(
                     cacheModified = true;
 
                 var posted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var groupCollectionNameCache = new Dictionary<int, string?>();
+                var standaloneMovieNameCache = new Dictionary<int, string?>();
 
                 foreach (var item in items)
                 {
@@ -199,7 +203,17 @@ public class CollectionService(
 
                         uniqueSeries.Add(seriesId.Value);
                         var series = metadataService.GetShokoSeriesByID(seriesId.Value);
-                        var collectionName = series != null ? mapper.GetCollectionName(series) : null;
+                        string? collectionName = null;
+                        if (series != null)
+                        {
+                            if (series.TopLevelGroupID > 0)
+                                if (!groupCollectionNameCache.TryGetValue(series.TopLevelGroupID, out collectionName))
+                                    groupCollectionNameCache[series.TopLevelGroupID] = collectionName = mapper.GetGroupCollectionName(series.TopLevelGroupID);
+
+                            if (collectionName == null && isMovieTarget)
+                                if (!standaloneMovieNameCache.TryGetValue(series.LocalID, out collectionName))
+                                    standaloneMovieNameCache[series.LocalID] = collectionName = mapper.GetStandaloneMovieCollectionName(series);
+                        }
 
                         logger.LogTrace("CollectionService: Processing series -> {Title} [{SeriesId}] (RatingKey: {RatingKey})", series?.GetDisplayTitle() ?? "Unknown", seriesId.Value, item.RatingKey);
 
@@ -210,6 +224,7 @@ public class CollectionService(
                             bool alreadyHasCorrect =
                                 !string.IsNullOrEmpty(collectionName)
                                 && currentPlexCollections.Any(existingCollectionName => string.Equals(existingCollectionName, collectionName, StringComparison.OrdinalIgnoreCase));
+                            int removedCount = 0;
 
                             foreach (var staleName in currentPlexCollections)
                             {
@@ -221,6 +236,8 @@ public class CollectionService(
                                     (collectionName == null || !string.Equals(staleName, collectionName, StringComparison.OrdinalIgnoreCase))
                                     && (dryRun || await plexCollections.RemoveCollectionFromItemAsync(plexKey, staleName!, target, cancellationToken).ConfigureAwait(false))
                                 )
+                                {
+                                    removedCount++;
                                     logger.LogInformation(
                                         "CollectionService: {Prefix}Removed incorrect collection '{Collection}' from -> {Title} [{SeriesId}]",
                                         logPrefix,
@@ -228,12 +245,23 @@ public class CollectionService(
                                         series?.GetDisplayTitle() ?? item.Title,
                                         seriesId.Value
                                     );
+                                }
                             }
 
                             if (!string.IsNullOrEmpty(collectionName) && !alreadyHasCorrect)
                             {
+                                // Ensure the collection item exists in Plex before assigning tags so Plex attaches to it rather than racing duplicate creation
+                                if (!dryRun && !collectionIdMap.ContainsKey(collectionName))
+                                {
+                                    var newId = await plexCollections.GetOrCreateCollectionIdAsync(collectionName, target, cancellationToken).ConfigureAwait(false);
+                                    if (newId.HasValue)
+                                        collectionIdMap[collectionName] = newId.Value;
+                                }
+
+                                int tagIndex = Math.Max(0, currentPlexCollections.Count - removedCount);
                                 bool assignmentOk =
-                                    dryRun || await plexCollections.AssignCollectionToItemByMetadataAsync(plexKey, collectionName, target, cancellationToken, skipCheck: true).ConfigureAwait(false);
+                                    dryRun
+                                    || await plexCollections.AssignCollectionToItemByMetadataAsync(plexKey, collectionName, target, cancellationToken, skipCheck: true, tagIndex: tagIndex).ConfigureAwait(false);
                                 if (assignmentOk)
                                 {
                                     created++;
@@ -290,7 +318,9 @@ public class CollectionService(
                                         metadataService,
                                         fallback,
                                         fileSystem,
-                                        allowGroupPreferred: defaultFallback
+                                        allowGroupPreferred: defaultFallback,
+                                        seriesRootsCache: seriesRootsCache,
+                                        directoryFilesCache: directoryFilesCache
                                     );
                                     bool plexHasPoster =
                                         prefix != "posters"
@@ -335,7 +365,16 @@ public class CollectionService(
                         if (PlexHelper.IsPlexTrue(collection.Smart) && int.TryParse(collection.RatingKey, out int collectionId) && !string.IsNullOrEmpty(collection.Title))
                             foreach (var (prefix, suffix, suffixes, label, _) in PlexConstants.CollectionImageConfigs)
                             {
-                                var posterPath = PlexHelper.FindCollectionImagePath(null, collection.Title, collectionId, suffixes, metadataService, globalRoots, fileSystem);
+                                var posterPath = PlexHelper.FindCollectionImagePath(
+                                    null,
+                                    collection.Title,
+                                    collectionId,
+                                    suffixes,
+                                    metadataService,
+                                    globalRoots,
+                                    fileSystem,
+                                    directoryFilesCache: directoryFilesCache
+                                );
                                 bool plexHasPoster = prefix != "posters" || (collection.Thumb != null && !collection.Thumb.Contains("/composite/", StringComparison.OrdinalIgnoreCase));
                                 RecordUploadOutcome(
                                     await TryUploadCollectionImageAsync(
@@ -359,11 +398,18 @@ public class CollectionService(
                             }
 
                 if (dryRun && applyAssignment)
+                {
+                    var nonEmptyTitles = collections
+                        .Where(collection => collection.ChildCount > 0 && !string.IsNullOrEmpty(collection.Title))
+                        .Select(collection => collection.Title!)
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
                     foreach (var collection in collections)
                         if (
                             !PlexHelper.IsPlexTrue(collection.Smart)
                             && !PlexHelper.IsCollectionExcluded(collection.Title, excludedKeywords)
                             && collection.ChildCount == 0
+                            && (string.IsNullOrEmpty(collection.Title) || !nonEmptyTitles.Contains(collection.Title))
                             && int.TryParse(collection.RatingKey, out int emptyId)
                         )
                         {
@@ -376,6 +422,7 @@ public class CollectionService(
                             );
                             dryRunDeletedList.Add(new CollectionDeletionDetail(target.Title, isMovieTarget, collection.Title ?? "Unknown", emptyId, target.SectionId));
                         }
+                }
 
                 targetStages?.NextStage();
             }

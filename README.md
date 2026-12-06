@@ -527,31 +527,33 @@ If a secondary series does _not_ share a TMDB link (or if you want to manually m
 
 Custom episode assignments allow series to be mapped to specific seasons and episode numbers using the following syntax:
 
-`{AniDB ID};{Episode Type}{Source Range}S##E##`
+`{AniDB ID};{Episode Type}{Source Range}S##(E##)`
 
 - **AniDB ID:** A single AniDB ID
 - **Assignment Separator:** `;` separates the series ID from its assignments
-- **Episode Type:** By default regular episodes are assumed meaning no episode type needs to be entered. Specific AniDB episode types can be targeted by prefixing the source episode number:
+- **Episode Type:** By default regular episodes are assumed meaning no episode type needs to be entered. Specific AniDB episode types can be targeted by prefixing the source episode number (or `*` for all of that type):
   - `S` - Specials (e.g. `s1s0e101`)
   - `C` - Credits / Theme Songs (e.g. `c1-2s0e201`)
   - `T` - Trailers
   - `P` - Parodies
   - `O` - Other (e.g. `o1s0e102`)
-- **Source Range:** Ranges are specified with a hyphen (e.g. `1-10s1e1`), while single episodes omit it (e.g. `12s1e13`)
+- **Source Range:** Ranges are specified with a hyphen (e.g. `1-10s1e1`), open-ended ongoing ranges with a `*` wildcard (e.g. `1187-*s34`), and single episodes without a hyphen (e.g. `12s1e13`)
 - **Episode Separator:** `|` separates multiple assignments for the same series
 
 #### Notes:
 
 - All letters (`s`, `e`, and type prefixes) are case-insensitive and leading zeros are optional
-- If no source range or type is specified (e.g. `;s0e101`), all regular episodes of the secondary series are mapped sequentially starting from that episode number
+- Omitting `E##` defaults the target starting episode to `E1` (e.g. `1187-*s34` is equivalent to `1187-*s34e1`)
+- If no source range or type is specified (e.g. `;s0e101` or `;s8`), all regular episodes of the secondary series are mapped sequentially starting from that coordinate
 - Custom assignments can also be used on a standalone line for a single series without merging secondary series
 
 #### Examples:
 
-- `1234;1-12s1e1|13-24s2e1` - Splits the first 24 episodes of a single series across Season 1 and Season 2 without merging other series
+- `1234;1-12s1|13-24s2` - Splits the first 24 episodes of a single series across Season 1 and Season 2 without merging other series
+- `266;1187-*s34` - Maps episodes 1187 onward of an ongoing series sequentially into Season 34 starting at `S34E01`
 - `1234,5678;s0e101,91011;s0e201` - Maps all regular episodes of AniDB IDs `5678` and `91011` sequentially into Specials of `1234` starting at episodes 101 and 201
-- `1234,5678;1-12s1e1|13-24s2e1` - Splits the first 24 episodes of series `5678` across Season 1 and Season 2 of `1234`
-- `1234,5678;1-10s1e1|s1s0e101|o1s0e102` - Maps `5678` into `1234` with regular episodes 1–10 to Season 1, Special 1 to S00E101, and Other 1 to S00E102
+- `1234,5678;1-12s1|13-24s2` - Splits the first 24 episodes of series `5678` across Season 1 and Season 2 of `1234`
+- `1234,5678;1-10s1|s1s0e101|o1s0e102` - Maps `5678` into `1234` with regular episodes 1–10 to Season 1, Special 1 to S00E101, and Other 1 to S00E102
 
 </details>
 

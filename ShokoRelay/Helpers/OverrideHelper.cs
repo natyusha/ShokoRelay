@@ -144,9 +144,15 @@ public static class OverrideHelper
                     EpisodeType episodeType = EpisodeType.FromPrefix(typePrefix.ToUpperInvariant());
 
                     int startEpisode = match.Groups[2].Success ? int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture) : 1;
-                    int endEpisode = match.Groups[3].Success ? int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture) : (match.Groups[2].Success ? startEpisode : int.MaxValue);
+                    int endEpisode =
+                        match.Groups[3].Success ? (match.Groups[3].Value == "*" ? int.MaxValue : int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture))
+                        : match.Groups[2].Success ? startEpisode
+                        : int.MaxValue;
+                    if (endEpisode < startEpisode)
+                        continue;
+
                     int targetSeason = int.Parse(match.Groups[4].Value, CultureInfo.InvariantCulture);
-                    int targetEpisode = int.Parse(match.Groups[5].Value, CultureInfo.InvariantCulture);
+                    int targetEpisode = match.Groups[5].Success ? int.Parse(match.Groups[5].Value, CultureInfo.InvariantCulture) : 1;
 
                     ruleList.Add(new CustomCoordRule(episodeType, startEpisode, endEpisode, targetSeason, targetEpisode));
                 }

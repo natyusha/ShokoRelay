@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using Shoko.Abstractions.Metadata.Containers;
 using static ShokoRelay.Plex.PlexMapping;
 
@@ -30,8 +31,8 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
         public Lazy<SeriesContext> LazyContext { get; } = new(factory, LazyThreadSafetyMode.PublicationOnly);
     }
 
-    /// <summary>Thread-safe cache for parsed series contexts to prevent thread-pool starvation during heavy concurrent Plex API requests.</summary>
-    private readonly ConcurrentDictionary<int, ContextCacheEntry> _contextCache = new();
+    /// <summary>Thread-safe cache for parsed series contexts keyed by active configuration instance to prevent thread-pool starvation during heavy concurrent Plex API requests.</summary>
+    private readonly ConditionalWeakTable<RelayConfig, ConcurrentDictionary<int, ContextCacheEntry>> _contextCaches = [];
 
     /// <summary>Lock object used to prevent cache stampedes (thundering herd) when cache entries expire during high-traffic bursts.</summary>
     private readonly Lock _cacheLock = new();
@@ -41,11 +42,12 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
     public void InvalidateCache(int seriesId)
     {
         int primaryId = OverrideHelper.GetPrimary(seriesId, metadataService);
-        _contextCache.TryRemove(primaryId, out _);
+        foreach (var (_, cache) in _contextCaches)
+            cache.TryRemove(primaryId, out _);
     }
 
     /// <summary>Clears all cached series contexts across the provider.</summary>
-    public void ClearCache() => _contextCache.Clear();
+    public void ClearCache() => _contextCaches.Clear();
 
     /// <summary>Aggregates relevant information about a Shoko series for controller responses.</summary>
     /// <param name="Series">The primary series metadata.</param>
@@ -92,28 +94,24 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             return new SeriesContext(primarySeries, tmdbSeries, tmdbMovie, TextHelper.ResolveFullSeriesTitles(primarySeries, tmdbMovie), rating ?? "", isAdult, fileData, preferredOrderingId, shokoOrdering);
         }
 
-        var globalSettings = configProvider.GetSettings();
-
-        // Bypass the shared cache when per-request /options/ or query overrides are active
-        if (!ReferenceEquals(Settings, globalSettings))
-            return CreateSeriesContext();
-
+        var currentSettings = Settings;
+        var cache = _contextCaches.GetOrCreateValue(currentSettings);
         long now = DateTime.UtcNow.Ticks;
 
         // Purge stale cache entries to prevent unbounded growth during extended uptime
-        if (_contextCache.Count > 50)
-            foreach (var entry in _contextCache)
-                if (!ReferenceEquals(entry.Value.Config, globalSettings) || entry.Value.ExpirationTicks < now)
-                    _contextCache.TryRemove(entry.Key, out _);
+        if (cache.Count > 50)
+            foreach (var entry in cache)
+                if (entry.Value.ExpirationTicks < now)
+                    cache.TryRemove(entry.Key, out _);
 
-        var cached = _contextCache.GetOrAdd(primaryId, _ => new ContextCacheEntry(globalSettings, CreateSeriesContext));
+        var cached = cache.GetOrAdd(primaryId, _ => new ContextCacheEntry(currentSettings, CreateSeriesContext));
 
-        if (!ReferenceEquals(cached.Config, globalSettings) || cached.ExpirationTicks < now)
+        if (cached.ExpirationTicks < now)
             lock (_cacheLock)
-                if (_contextCache.TryGetValue(primaryId, out var fresh) && ReferenceEquals(fresh.Config, globalSettings) && fresh.ExpirationTicks >= now)
+                if (cache.TryGetValue(primaryId, out var fresh) && fresh.ExpirationTicks >= now)
                     cached = fresh;
                 else
-                    _contextCache[primaryId] = cached = new ContextCacheEntry(globalSettings, CreateSeriesContext);
+                    cache[primaryId] = cached = new ContextCacheEntry(currentSettings, CreateSeriesContext);
 
         var context = cached.LazyContext.Value;
         cached.ExpirationTicks = DateTime.UtcNow.Ticks + TimeSpan.FromMinutes(1).Ticks;
@@ -150,27 +148,51 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
     }
 
     /// <summary>Returns the collection name for a series based on its top-level Shoko group.</summary>
-    /// <remarks>Count how many distinct Primary IDs exist in this group. This ensures that VFS Overrides are respected if they merge the entirety of a Shoko Group into a single series in Plex.</remarks>
+    /// <remarks>Counts distinct primary series with active videos so VFS Overrides and solo groups never emit single-item collections while preserving cross-library collections.</remarks>
     /// <param name="series">The Shoko series metadata.</param>
     /// <param name="context">Optional pre-resolved series context to reuse cached file mappings and titles.</param>
+    /// <param name="isMovie">Whether the target library is a standalone movie library.</param>
     /// <returns>The group's resolved title, or null if no collection applies.</returns>
-    public string? GetCollectionName(ISeries series, SeriesContext? context = null) =>
-        series is IShokoSeries { TopLevelGroupID: > 0 } shokoSeries
-        && metadataService.GetShokoGroupByID(shokoSeries.TopLevelGroupID) is { } group
-        && group.Series.Select(groupSeries => OverrideHelper.GetPrimary(groupSeries.LocalID, metadataService)).Distinct().Count() > 1
-        && TextHelper.ResolveCollectionTitle(group) is { Length: > 0 } title
-            ? title
-        // Standalone Multi-Part Movie fallback: If no group collection exists, but it's a multi-part movie across separate entries, group the parts into a collection named after the series display title
-        : series is IShokoSeries movieSeries
-        && MapHelper.IsMovie(movieSeries)
+    public string? GetCollectionName(ISeries series, SeriesContext? context = null, bool isMovie = false) =>
+        series is IShokoSeries { TopLevelGroupID: > 0 } shokoSeries && GetGroupCollectionName(shokoSeries.TopLevelGroupID) is { } groupTitle ? groupTitle
+        // Standalone Multi-Part Movie fallback: In standalone Movie libraries, group multi-part movie entries into a collection named after the series display title
+        : isMovie && series is IShokoSeries movieSeries ? GetStandaloneMovieCollectionName(movieSeries, context)
+        : null;
+
+    /// <summary>Resolves the collection name for a Shoko top-level group when more than one primary series with active videos is present.</summary>
+    /// <param name="topLevelGroupId">The Shoko top-level group ID.</param>
+    /// <returns>The resolved group collection title, or <c>null</c> when the group has at most one active primary series.</returns>
+    public string? GetGroupCollectionName(int topLevelGroupId)
+    {
+        if (topLevelGroupId <= 0 || metadataService.GetShokoGroupByID(topLevelGroupId) is not { } group)
+            return null;
+
+        var groupSeries = group.AllSeries;
+        if (groupSeries.Count <= 1)
+            return null;
+
+        var primaryIds = new HashSet<int>();
+        foreach (var member in groupSeries)
+            if (member.Videos.Any(video => !video.IsIgnored) && primaryIds.Add(OverrideHelper.GetPrimary(member.LocalID, metadataService)) && primaryIds.Count > 1)
+                return TextHelper.ResolveCollectionTitle(group) is { Length: > 0 } title ? title : null;
+
+        return null;
+    }
+
+    /// <summary>Resolves the fallback collection name for a standalone multi-part movie series in a Movie library.</summary>
+    /// <param name="movieSeries">The movie series metadata.</param>
+    /// <param name="context">Optional pre-resolved series context.</param>
+    /// <returns>The display title if the movie has multiple main episodes; otherwise, <c>null</c>.</returns>
+    public string? GetStandaloneMovieCollectionName(IShokoSeries movieSeries, SeriesContext? context = null) =>
+        MapHelper.IsMovie(movieSeries)
         && ((context ?? GetSeriesContext(movieSeries.ID.ID))?.FileData ?? MapHelper.GetSeriesFileData(movieSeries, metadataService))
             .Mappings.Where(mapping => mapping.PrimaryEpisode.Type == EpisodeType.Episode)
             .Select(mapping => mapping.PrimaryEpisode.ID)
             .Distinct()
             .Skip(1)
             .Any()
-            ? (context?.Titles.DisplayTitle ?? series.GetDisplayTitle())
-        : null;
+            ? (context?.Titles.DisplayTitle ?? movieSeries.GetDisplayTitle())
+            : null;
 
     #endregion
 
@@ -323,7 +345,7 @@ public class PlexMetadata(IMetadataService metadataService, ConfigProvider confi
             ["Writer"]                = CastHelper.GetWriters(series, metadataService),
             ["Similar"]               = BuildSimilarArray(series, isMovie: true, movieScheme: movieScheme),
             ["Studio"]                = studios,
-            ["Collection"]            = GetCollectionName(series, context) is string collectionName ? new[] { new { tag = collectionName } } : null,
+            ["Collection"]            = GetCollectionName(series, context, isMovie: true) is string collectionName ? new[] { new { tag = collectionName } } : null,
             ["Rating"]                = BuildRatingArray(movieTmdbRating, movieAnidbRating, movieAnilistRating)
         };
     }

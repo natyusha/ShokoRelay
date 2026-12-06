@@ -60,9 +60,10 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
         try
         {
             // Find a collection ID by title, enforcing an exact match to prevent Plex search fuzziness from merging unrelated collections
+            // IMPORTANT: The first equal sign for exact "==" matches must be URI encoded for it to function "%3D="
             using var findRequest = plexClient.CreateRequest(
                 HttpMethod.Get,
-                $"/library/sections/{target.SectionId}/collections?title=={Uri.EscapeDataString(collectionName)}&X-Plex-Container-Size=10",
+                $"/library/sections/{target.SectionId}/collections?title%3D={Uri.EscapeDataString(collectionName)}&X-Plex-Container-Size=50",
                 target.ServerUrl
             );
             using var findResponse = await httpClient.SendAsync(findRequest, cancellationToken).ConfigureAwait(false);
@@ -164,8 +165,16 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
     /// <param name="target">The target Plex library.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="skipCheck">When <c>true</c>, skips the pre-flight Plex GET check if the caller has already verified collection membership.</param>
+    /// <param name="tagIndex">The zero-based collection tag index to write so existing excluded collections are preserved.</param>
     /// <returns>True on success.</returns>
-    public async Task<bool> AssignCollectionToItemByMetadataAsync(int ratingKey, string collectionName, PlexLibraryTarget target, CancellationToken cancellationToken = default, bool skipCheck = false)
+    public async Task<bool> AssignCollectionToItemByMetadataAsync(
+        int ratingKey,
+        string collectionName,
+        PlexLibraryTarget target,
+        CancellationToken cancellationToken = default,
+        bool skipCheck = false,
+        int tagIndex = 0
+    )
     {
         if (!IsEnabled || ratingKey <= 0 || string.IsNullOrWhiteSpace(collectionName) || target == null)
             return false;
@@ -191,7 +200,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
 
         return await ExecuteActionAsync(
                 HttpMethod.Put,
-                $"/library/metadata/{ratingKey}?collection%5B0%5D.tag.tag={Uri.EscapeDataString(collectionName)}",
+                $"/library/metadata/{ratingKey}?collection%5B{Math.Max(0, tagIndex)}%5D.tag.tag={Uri.EscapeDataString(collectionName)}",
                 target,
                 $"Assign '{collectionName}' to {ratingKey}",
                 cancellationToken
@@ -243,6 +252,11 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
                 continue;
             }
 
+            var nonEmptyTitles = collections
+                .Where(collection => collection.ChildCount > 0 && !string.IsNullOrEmpty(collection.Title))
+                .Select(collection => collection.Title)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
             foreach (var collectionItem in collections)
             {
                 // Exclude smart collections from automatic empty collection deletion
@@ -252,15 +266,25 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
                 if (PlexHelper.IsCollectionExcluded(collectionItem.Title, excludedKeywords))
                     continue;
 
-                // Delete a custom collection from the specified Plex library target
-                if (
-                    int.TryParse(collectionItem.RatingKey, out int id)
-                    && collectionItem.ChildCount == 0
-                    && await ExecuteActionAsync(HttpMethod.Delete, $"/library/collections/{id}", target, $"Delete collection {id}", cancellationToken).ConfigureAwait(false)
-                )
+                if (int.TryParse(collectionItem.RatingKey, out int id) && collectionItem.ChildCount == 0)
                 {
-                    logger.LogInformation("PlexCollections: Deleted empty collection '{Title}' (RatingKey: {RatingKey}) in section {SectionId}", collectionItem.Title ?? "Unknown", id, target.SectionId);
-                    deleted.Add(new CollectionDeletionDetail(target.Title, isMovie, collectionItem.Title ?? "Unknown", id, target.SectionId));
+                    // Never delete an empty duplicate collection when a populated collection with the same title exists, as Plex deletes matching tags across the section
+                    if (!string.IsNullOrEmpty(collectionItem.Title) && nonEmptyTitles.Contains(collectionItem.Title))
+                    {
+                        logger.LogWarning(
+                            "PlexCollections: Skipping empty duplicate collection '{Title}' (RatingKey: {RatingKey}) in section {SectionId} because a populated collection with the same title exists",
+                            collectionItem.Title,
+                            id,
+                            target.SectionId
+                        );
+                        continue;
+                    }
+
+                    if (await ExecuteActionAsync(HttpMethod.Delete, $"/library/collections/{id}", target, $"Delete collection {id}", cancellationToken).ConfigureAwait(false))
+                    {
+                        logger.LogInformation("PlexCollections: Deleted empty collection '{Title}' (RatingKey: {RatingKey}) in section {SectionId}", collectionItem.Title ?? "Unknown", id, target.SectionId);
+                        deleted.Add(new CollectionDeletionDetail(target.Title, isMovie, collectionItem.Title ?? "Unknown", id, target.SectionId));
+                    }
                 }
             }
         }
@@ -271,9 +295,9 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
 
     #region Metadata Updates
 
-    /// <summary>Updates the sort title and summary of a collection.</summary>
+    /// <summary>Updates the title, sort title, and summary of a collection.</summary>
     /// <param name="collectionId">Collection ID.</param>
-    /// <param name="title">New sort title.</param>
+    /// <param name="title">New title and sort title.</param>
     /// <param name="summary">New summary.</param>
     /// <param name="target">The target Plex library.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
@@ -281,7 +305,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
     public Task<bool> UpdateCollectionMetadataAsync(int collectionId, string title, string summary, PlexLibraryTarget target, CancellationToken cancellationToken = default) =>
         ExecuteActionAsync(
             HttpMethod.Put,
-            $"/library/metadata/{collectionId}?titleSort={Uri.EscapeDataString(title)}&titleSort.locked=1&summary={Uri.EscapeDataString(summary)}&summary.locked=1",
+            $"/library/metadata/{collectionId}?title={Uri.EscapeDataString(title)}&title.locked=1&titleSort={Uri.EscapeDataString(title)}&titleSort.locked=1&summary={Uri.EscapeDataString(summary)}&summary.locked=1",
             target,
             $"Update metadata for {collectionId}",
             cancellationToken
