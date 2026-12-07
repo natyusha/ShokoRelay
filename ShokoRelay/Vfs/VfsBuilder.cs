@@ -130,7 +130,7 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
                     rootDict.TryRemove(id, out _);
             }
 
-            seriesList = [.. resolved.Where(item => item.Series != null).Select(item => item.Series!).OfType<IShokoSeries>()];
+            seriesList = [.. resolved.Where(item => item.Series != null).Select(item => item.Series!)];
         }
         else
             seriesList = metadataService.GetAllShokoSeries() ?? [];

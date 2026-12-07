@@ -34,22 +34,18 @@ public class PlexAutomationAction(PlexAutomationService plexAutomationService, P
     public Task<ActionValidationResult?> Validate(CancellationToken token) => Task.FromResult(ActionScheduleHelper.ValidatePlexConfigured(plexClient));
 
     /// <inheritdoc/>
-    public async Task Execute(IProgress<decimal> progress, CancellationToken token)
+    public Task Execute(IProgress<decimal> progress, CancellationToken token)
     {
-        progress.Report(0);
-        await ActionScheduleHelper
-            .RunWithTaskLockAsync(
-                ShokoRelayConstants.TaskPlexAutomationRun,
-                SyncHelper.SyncLock,
-                async () =>
-                {
-                    var result = await plexAutomationService.RunAutomationAsync(progress, token).ConfigureAwait(false);
-                    string apiBase = $"{configProvider.ServerBaseUrl}{ShokoRelayConstants.BasePath}";
-                    ReportHelper.WriteReport($"{ShokoRelayConstants.TaskPlexAutomationRun}.report", result, (builder, report) => ReportHelper.BuildPlexAutomationReport(builder, report, apiBase), logger);
-                },
-                token
-            )
-            .ConfigureAwait(false);
+        string apiBase = $"{configProvider.ServerBaseUrl}{ShokoRelayConstants.BasePath}";
+        return ActionScheduleHelper.RunReportedTaskAsync(
+            ShokoRelayConstants.TaskPlexAutomationRun,
+            SyncHelper.SyncLock,
+            () => plexAutomationService.RunAutomationAsync(progress, token),
+            (builder, report) => ReportHelper.BuildPlexAutomationReport(builder, report, apiBase),
+            progress,
+            logger,
+            token
+        );
     }
 
     #endregion

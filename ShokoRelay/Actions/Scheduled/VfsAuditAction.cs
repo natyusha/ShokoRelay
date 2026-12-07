@@ -27,25 +27,19 @@ public class VfsAuditAction(VfsBuilder vfsBuilder, ILogger<VfsAuditAction> logge
     #region Execution
 
     /// <inheritdoc/>
-    public Task<ActionValidationResult?> Validate(CancellationToken token) =>
-        Task.FromResult<ActionValidationResult?>(Settings.Advanced.DisableVfsGeneration ? new("VFS generation is disabled in Shoko Relay settings.") : null);
+    public Task<ActionValidationResult?> Validate(CancellationToken token) => Task.FromResult(ActionScheduleHelper.ValidateVfsEnabled());
 
     /// <inheritdoc/>
-    public Task Execute(IProgress<decimal> progress, CancellationToken token)
-    {
-        progress.Report(0);
-        return ActionScheduleHelper.RunWithTaskLockAsync(
+    public Task Execute(IProgress<decimal> progress, CancellationToken token) =>
+        ActionScheduleHelper.RunReportedTaskAsync(
             ShokoRelayConstants.TaskVfsAudit,
             VfsShared.VfsLock,
-            async () =>
-            {
-                var result = await Task.Run(() => vfsBuilder.Audit(token, progress), token).ConfigureAwait(false);
-                ReportHelper.WriteReport($"{ShokoRelayConstants.TaskVfsAudit}.report", result, ReportHelper.BuildVfsAuditReport, logger);
-                progress.Report(100);
-            },
+            () => Task.Run(() => vfsBuilder.Audit(token, progress), token),
+            ReportHelper.BuildVfsAuditReport,
+            progress,
+            logger,
             token
         );
-    }
 
     #endregion
 }

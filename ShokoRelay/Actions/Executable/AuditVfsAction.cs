@@ -31,27 +31,19 @@ public class AuditVfsAction(VfsBuilder vfsBuilder, ILogger<AuditVfsAction> logge
     public void SetProgress(IProgress<decimal> progress) => _progress = progress;
 
     /// <inheritdoc/>
-    public Task<ActionValidationResult?> Validate(CancellationToken token = default) =>
-        Task.FromResult<ActionValidationResult?>(Settings.Advanced.DisableVfsGeneration ? new("VFS generation is disabled in Shoko Relay settings.") : null);
+    public Task<ActionValidationResult?> Validate(CancellationToken token = default) => Task.FromResult(ActionScheduleHelper.ValidateVfsEnabled());
 
     /// <inheritdoc/>
-    public async Task Execute(CancellationToken token = default)
-    {
-        _progress.Report(0);
-        await ActionScheduleHelper
-            .RunWithTaskLockAsync(
-                ShokoRelayConstants.TaskVfsAudit,
-                VfsShared.VfsLock,
-                async () =>
-                {
-                    var result = await Task.Run(() => vfsBuilder.Audit(token, _progress), token).ConfigureAwait(false);
-                    ReportHelper.WriteReport($"{ShokoRelayConstants.TaskVfsAudit}.report", result, ReportHelper.BuildVfsAuditReport, logger);
-                    _progress.Report(100);
-                },
-                token
-            )
-            .ConfigureAwait(false);
-    }
+    public Task Execute(CancellationToken token = default) =>
+        ActionScheduleHelper.RunReportedTaskAsync(
+            ShokoRelayConstants.TaskVfsAudit,
+            VfsShared.VfsLock,
+            () => Task.Run(() => vfsBuilder.Audit(token, _progress), token),
+            ReportHelper.BuildVfsAuditReport,
+            _progress,
+            logger,
+            token
+        );
 
     #endregion
 }

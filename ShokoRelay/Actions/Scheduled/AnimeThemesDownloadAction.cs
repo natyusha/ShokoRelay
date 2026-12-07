@@ -38,21 +38,16 @@ public class AnimeThemesDownloadAction(AnimeThemesWebmDownloader webmDownloader,
         );
 
     /// <inheritdoc/>
-    public Task Execute(IProgress<decimal> progress, CancellationToken token)
-    {
-        progress.Report(0);
-        return ActionScheduleHelper.RunWithTaskLockAsync(
+    public Task Execute(IProgress<decimal> progress, CancellationToken token) =>
+        ActionScheduleHelper.RunReportedTaskAsync(
             ShokoRelayConstants.TaskAtWebmDownload,
             webmDownloader.DownloadLock,
-            async () =>
-            {
-                var result = await webmDownloader.DownloadAsync(new AnimeThemesWebmQuery(null, null, null, Recent: 10), token, progress).ConfigureAwait(false);
-                ReportHelper.WriteReport($"{ShokoRelayConstants.TaskAtWebmDownload}.report", result, ReportHelper.BuildWebmDownloadReport, logger);
-                progress.Report(100);
-            },
+            () => webmDownloader.DownloadAsync(new AnimeThemesWebmQuery(null, null, null, Recent: 10), token, progress),
+            ReportHelper.BuildWebmDownloadReport,
+            progress,
+            logger,
             token
         );
-    }
 
     #endregion
 }

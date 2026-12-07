@@ -289,16 +289,7 @@ public sealed class WatchSyncJob(SyncToShoko syncToShoko, SyncToPlex syncToPlex,
         ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskShokoSyncWatched,
             $"{ShokoRelayConstants.TaskShokoSyncWatched}.report",
-            (builder, report) =>
-                ReportHelper.BuildSyncWatchedReport(
-                    builder,
-                    report,
-                    report.Direction,
-                    report.DryRun,
-                    Ratings ?? Settings.Automation.ShokoSyncWatchedIncludeRatings,
-                    IgnoreRewatches ?? Settings.Automation.ShokoSyncWatchedIgnoreRewatches,
-                    SyncProgress ?? Settings.Automation.ShokoSyncWatchedIncludeProgress
-                ),
+            (builder, report) => ReportHelper.BuildSyncWatchedReport(builder, report, Ratings, IgnoreRewatches, SyncProgress),
             () => SyncHelper.ExecuteWatchedSyncAsync(syncToShoko, syncToPlex, DryRun, SinceHours, Ratings, SyncProgress, IgnoreRewatches, Import, Bidirectional, Users, LibraryName, CancellationToken, Progress),
             semaphore: SyncHelper.SyncLock
         );

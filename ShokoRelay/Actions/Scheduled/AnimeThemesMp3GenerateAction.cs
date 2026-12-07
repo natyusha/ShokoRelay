@@ -36,21 +36,16 @@ public class AnimeThemesMp3GenerateAction(AnimeThemesMp3Generator mp3Generator, 
         );
 
     /// <inheritdoc/>
-    public Task Execute(IProgress<decimal> progress, CancellationToken token)
-    {
-        progress.Report(0);
-        return ActionScheduleHelper.RunWithTaskLockAsync(
+    public Task Execute(IProgress<decimal> progress, CancellationToken token) =>
+        ActionScheduleHelper.RunReportedTaskAsync(
             ShokoRelayConstants.TaskAtMp3Build,
             VfsShared.VfsLock,
-            async () =>
-            {
-                var result = await mp3Generator.ProcessScheduledBatchAsync(token, progress).ConfigureAwait(false);
-                ReportHelper.WriteReport($"{ShokoRelayConstants.TaskAtMp3Build}.report", result, ReportHelper.BuildAtMp3Report, logger);
-                progress.Report(100);
-            },
+            () => mp3Generator.ProcessScheduledBatchAsync(token, progress),
+            ReportHelper.BuildAtMp3Report,
+            progress,
+            logger,
             token
         );
-    }
 
     #endregion
 }

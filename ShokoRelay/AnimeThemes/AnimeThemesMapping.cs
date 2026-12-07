@@ -54,14 +54,14 @@ public partial class AnimeThemesMapping(
     /// <summary>Download the mapping file from a direct raw URL and save it.</summary>
     /// <param name="rawUrl">Raw URL to download from.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A tuple of entry count and a log message.</returns>
-    public async Task<(int Count, string Log)> ImportMappingFromUrlAsync(string rawUrl, CancellationToken cancellationToken = default)
+    /// <returns>The count of parsed entries imported, or 0 if empty or failed.</returns>
+    public async Task<int> ImportMappingFromUrlAsync(string rawUrl, CancellationToken cancellationToken = default)
     {
         try
         {
             var content = await httpClient.GetStringAsync(rawUrl, cancellationToken).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(content))
-                return (0, "Downloaded content empty");
+                return 0;
 
             await VfsShared.VfsLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
@@ -73,13 +73,12 @@ public partial class AnimeThemesMapping(
                 VfsShared.VfsLock.Release();
             }
 
-            int count = AnimeThemesHelper.ParseMappingContentWithComments(content).Entries.Count;
-            return (count, $"AnimeThemes mapping import - {DateTime.Now:yyyy-MM-dd HH:mm:ss}\nUrl: {rawUrl}\nEntries: {count}");
+            return AnimeThemesHelper.ParseMappingContentWithComments(content).Entries.Count;
         }
         catch (Exception exception)
         {
             logger.LogWarning(exception, "AnimeThemes Map: Failed to import mapping from URL");
-            return (0, "Import failed: " + exception.Message);
+            return 0;
         }
     }
 

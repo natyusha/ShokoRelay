@@ -631,7 +631,7 @@ public static partial class TextHelper
     /// <summary>Determines if a movie episode shares its physical video file with multiple non-hidden main episodes of the same series.</summary>
     /// <param name="episode">The movie episode to inspect.</param>
     /// <returns>True if at least one video file linked to this episode also contains other main episodes from the same series.</returns>
-    public static bool IsMultiEpisodeMovieFile(IEpisode episode) =>
+    private static bool IsMultiEpisodeMovieFile(IEpisode episode) =>
         episode is IShokoEpisode { Videos: { Count: > 0 } videos } shokoEpisode
         && videos.Any(video =>
             video

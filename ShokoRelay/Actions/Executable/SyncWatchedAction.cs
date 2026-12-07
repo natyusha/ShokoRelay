@@ -65,40 +65,8 @@ public class SyncWatchedAction(SyncToShoko syncToShoko, SyncToPlex syncToPlex, P
     public Task<ActionValidationResult?> Validate(CancellationToken token = default) => Task.FromResult(ActionScheduleHelper.ValidateWatchedSync(plexClient, configProvider));
 
     /// <inheritdoc/>
-    public async Task Execute(CancellationToken token = default)
-    {
-        _progress.Report(0);
-        await ActionScheduleHelper
-            .RunWithTaskLockAsync(
-                ShokoRelayConstants.TaskShokoSyncWatched,
-                SyncHelper.SyncLock,
-                async () =>
-                {
-                    var result = await SyncHelper
-                        .ExecuteWatchedSyncAsync(
-                            syncToShoko,
-                            syncToPlex,
-                            DryRun,
-                            SinceHours,
-                            IncludeRatings,
-                            IncludeProgress,
-                            IgnoreRewatches,
-                            ImportToPlex,
-                            bidirectional: false,
-                            users: null,
-                            libraryName: null,
-                            token,
-                            _progress
-                        )
-                        .ConfigureAwait(false);
-
-                    ReportHelper.WriteSyncWatchedReport(result, IncludeRatings, IgnoreRewatches, IncludeProgress, logger);
-                    _progress.Report(100);
-                },
-                token
-            )
-            .ConfigureAwait(false);
-    }
+    public Task Execute(CancellationToken token = default) =>
+        ActionScheduleHelper.RunWatchedSyncAsync(syncToShoko, syncToPlex, SinceHours, ImportToPlex, bidirectional: false, _progress, logger, token, DryRun, IncludeRatings, IncludeProgress, IgnoreRewatches);
 
     #endregion
 }

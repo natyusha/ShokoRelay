@@ -34,7 +34,7 @@ public class PlexWatchedSyncAction(SyncToShoko syncToShoko, SyncToPlex syncToPle
     {
         var frequency = configProvider.GetSettings().Automation.ShokoSyncWatchedFrequencyHours;
         int lookback = frequency > 0 ? frequency + 1 : 25;
-        return ActionScheduleHelper.RunScheduledWatchedSyncAsync(syncToShoko, syncToPlex, lookback, import: false, bidirectional: false, progress, logger, token);
+        return ActionScheduleHelper.RunWatchedSyncAsync(syncToShoko, syncToPlex, lookback, import: false, bidirectional: false, progress, logger, token);
     }
 }
 
@@ -67,7 +67,7 @@ public class PlexWatchedSyncToPlexAction(SyncToShoko syncToShoko, SyncToPlex syn
 
     /// <inheritdoc/>
     public Task Execute(IProgress<decimal> progress, CancellationToken token) =>
-        ActionScheduleHelper.RunScheduledWatchedSyncAsync(syncToShoko, syncToPlex, sinceHours: null, import: true, bidirectional: false, progress, logger, token);
+        ActionScheduleHelper.RunWatchedSyncAsync(syncToShoko, syncToPlex, sinceHours: null, import: true, bidirectional: false, progress, logger, token);
 }
 
 #endregion
@@ -100,7 +100,7 @@ public class PlexWatchedSyncBidirectionalAction(SyncToShoko syncToShoko, SyncToP
 
     /// <inheritdoc/>
     public Task Execute(IProgress<decimal> progress, CancellationToken token) =>
-        ActionScheduleHelper.RunScheduledWatchedSyncAsync(syncToShoko, syncToPlex, sinceHours: null, import: false, bidirectional: true, progress, logger, token);
+        ActionScheduleHelper.RunWatchedSyncAsync(syncToShoko, syncToPlex, sinceHours: null, import: false, bidirectional: true, progress, logger, token);
 }
 
 #endregion

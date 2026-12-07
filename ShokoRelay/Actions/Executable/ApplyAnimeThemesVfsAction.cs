@@ -39,23 +39,16 @@ public class ApplyAnimeThemesVfsAction(AnimeThemesMapping atMapping, ConfigProvi
         );
 
     /// <inheritdoc/>
-    public async Task Execute(CancellationToken token = default)
-    {
-        _progress.Report(0);
-        await ActionScheduleHelper
-            .RunWithTaskLockAsync(
-                ShokoRelayConstants.TaskAtVfsBuild,
-                VfsShared.VfsLock,
-                async () =>
-                {
-                    var result = await atMapping.ApplyMappingAsync(null, token, _progress).ConfigureAwait(false);
-                    ReportHelper.WriteReport($"{ShokoRelayConstants.TaskAtVfsBuild}.report", result, (builder, report) => ReportHelper.BuildAtVfsBuildReport(builder, report, []), logger);
-                    _progress.Report(100);
-                },
-                token
-            )
-            .ConfigureAwait(false);
-    }
+    public Task Execute(CancellationToken token = default) =>
+        ActionScheduleHelper.RunReportedTaskAsync(
+            ShokoRelayConstants.TaskAtVfsBuild,
+            VfsShared.VfsLock,
+            () => atMapping.ApplyMappingAsync(null, token, _progress),
+            (builder, report) => ReportHelper.BuildAtVfsBuildReport(builder, report, []),
+            _progress,
+            logger,
+            token
+        );
 
     #endregion
 }

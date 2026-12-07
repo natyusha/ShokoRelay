@@ -172,7 +172,6 @@
     let wasQueued = false;
     try {
       wasQueued = (await handler(button)) === "queued";
-      if (!wasQueued && taskId && MANAGED_TASK_IDS.includes(taskId)) await fetchJson(base + `/tasks/clear/${taskId}`, { method: "POST" }, false);
     } finally {
       button.classList.remove("clicking");
       if (wasQueued || (taskId && MANAGED_TASK_IDS.includes(taskId))) syncActiveTasks();

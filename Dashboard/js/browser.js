@@ -250,13 +250,9 @@
    */
   async function refreshSeries(seriesId) {
     const label = `VFS [${seriesId}]`;
-    const taskName = window._sr.tasks.vfsBuild;
 
     showToast(`${label}: Refreshing...`, "info", TOAST_MS, label);
     const response = await fetchJson(`${base}/vfs?run=true&clean=false&filter=${seriesId}`);
-
-    // Immediately clear the task result on the server. This prevents syncActiveTasks in script.js from showing a redundant fallback toast for this operation.
-    if (taskName) await fetchJson(`${base}/tasks/clear/${taskName}`, { method: "POST" }, false);
 
     toastOperation(response, label, { hideOnSucceed: TOAST_MS, key: label });
 

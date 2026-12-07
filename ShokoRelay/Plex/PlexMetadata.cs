@@ -274,7 +274,6 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
         var tmdbMovie = episodeTmdbMovie ?? context.TmdbMovie;
         var tmdbSeries = context.TmdbSeries;
         string movieScheme = configProvider.GetEffectiveAgentScheme(isMovie: true);
-        string agentScheme = configProvider.GetEffectiveAgentScheme();
 
         var mappedFile = context.FileData.Mappings.FirstOrDefault(fileMapping => fileMapping.Episodes.Any(mappedEpisode => mappedEpisode.ID == episode.ID));
         List<IEpisode> fileMainEpisodes =

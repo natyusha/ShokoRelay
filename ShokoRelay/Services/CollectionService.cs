@@ -181,6 +181,13 @@ public class CollectionService(
                 var groupCollectionNameCache = new Dictionary<int, string?>();
                 var standaloneMovieNameCache = new Dictionary<int, string?>();
 
+                async Task<int> ResolveCollectionIdAsync(string title)
+                {
+                    return collectionIdMap.TryGetValue(title, out int existingId) ? existingId
+                        : !dryRun && await plexCollections.GetOrCreateCollectionIdAsync(title, target, cancellationToken).ConfigureAwait(false) is { } createdId ? (collectionIdMap[title] = createdId)
+                        : 0;
+                }
+
                 foreach (var item in items)
                 {
                     try
@@ -251,12 +258,7 @@ public class CollectionService(
                             if (!string.IsNullOrEmpty(collectionName) && !alreadyHasCorrect)
                             {
                                 // Ensure the collection item exists in Plex before assigning tags so Plex attaches to it rather than racing duplicate creation
-                                if (!dryRun && !collectionIdMap.ContainsKey(collectionName))
-                                {
-                                    var newId = await plexCollections.GetOrCreateCollectionIdAsync(collectionName, target, cancellationToken).ConfigureAwait(false);
-                                    if (newId.HasValue)
-                                        collectionIdMap[collectionName] = newId.Value;
-                                }
+                                await ResolveCollectionIdAsync(collectionName).ConfigureAwait(false);
 
                                 int tagIndex = Math.Max(0, currentPlexCollections.Count - removedCount);
                                 bool assignmentOk =
@@ -285,13 +287,7 @@ public class CollectionService(
                         // Always handle standard poster and image application
                         if (!string.IsNullOrEmpty(collectionName))
                         {
-                            if (!collectionIdMap.TryGetValue(collectionName, out int collectionId) && !dryRun)
-                            {
-                                var newId = await plexCollections.GetOrCreateCollectionIdAsync(collectionName, target, cancellationToken).ConfigureAwait(false);
-                                if (newId.HasValue)
-                                    collectionId = collectionIdMap[collectionName] = newId.Value;
-                            }
-
+                            int collectionId = await ResolveCollectionIdAsync(collectionName).ConfigureAwait(false);
                             if (collectionId > 0 || dryRun)
                             {
                                 string postedKey = collectionId > 0 ? collectionId.ToString() : collectionName;

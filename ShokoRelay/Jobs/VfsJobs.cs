@@ -192,7 +192,7 @@ public sealed class PurgeMissingJob(ShokoImportService shokoImportService, PlexC
         ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskShokoPurgeMissing,
             $"{ShokoRelayConstants.TaskShokoPurgeMissing}.report",
-            (builder, report) => ReportHelper.BuildPurgeMissingReport(builder, report.DryRun, report.TrashOnly, report.Removed, report.PlexRemoved, report.PlexMessages, report.SkippedOfflineFolders),
+            ReportHelper.BuildPurgeMissingReport,
             () => ActionScheduleHelper.RunPurgeMissingAsync(shokoImportService, plexClient, DryRun, TrashOnly, Threshold, Progress, CancellationToken),
             semaphore: VfsShared.VfsLock
         );

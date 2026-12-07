@@ -35,26 +35,16 @@ public class PurgeMissingAction(ShokoImportService shokoImportService, PlexClien
     #region Execution
 
     /// <inheritdoc/>
-    public Task Execute(IProgress<decimal> progress, CancellationToken token)
-    {
-        progress.Report(0);
-        return ActionScheduleHelper.RunWithTaskLockAsync(
+    public Task Execute(IProgress<decimal> progress, CancellationToken token) =>
+        ActionScheduleHelper.RunReportedTaskAsync(
             ShokoRelayConstants.TaskShokoPurgeMissing,
             VfsShared.VfsLock,
-            async () =>
-            {
-                var result = await ActionScheduleHelper.RunPurgeMissingAsync(shokoImportService, plexClient, dryRun: false, trashOnly: false, threshold: null, progress, token).ConfigureAwait(false);
-                ReportHelper.WriteReport(
-                    $"{ShokoRelayConstants.TaskShokoPurgeMissing}.report",
-                    result,
-                    (builder, report) => ReportHelper.BuildPurgeMissingReport(builder, report.DryRun, report.TrashOnly, report.Removed, report.PlexRemoved, report.PlexMessages, report.SkippedOfflineFolders),
-                    logger
-                );
-                progress.Report(100);
-            },
+            () => ActionScheduleHelper.RunPurgeMissingAsync(shokoImportService, plexClient, dryRun: false, trashOnly: false, threshold: null, progress, token),
+            ReportHelper.BuildPurgeMissingReport,
+            progress,
+            logger,
             token
         );
-    }
 
     #endregion
 }

@@ -28,21 +28,16 @@ public class AnimeThemesMp3AuditAction(AnimeThemesMp3Generator mp3Generator, ILo
     #region Execution
 
     /// <inheritdoc/>
-    public Task Execute(IProgress<decimal> progress, CancellationToken token)
-    {
-        progress.Report(0);
-        return ActionScheduleHelper.RunWithTaskLockAsync(
+    public Task Execute(IProgress<decimal> progress, CancellationToken token) =>
+        ActionScheduleHelper.RunReportedTaskAsync(
             ShokoRelayConstants.TaskAtMp3Audit,
             mp3Generator.AuditLock,
-            async () =>
-            {
-                var result = await mp3Generator.AuditAsync(token, progress).ConfigureAwait(false);
-                ReportHelper.WriteReport($"{ShokoRelayConstants.TaskAtMp3Audit}.report", result, ReportHelper.BuildAtMp3AuditReport, logger);
-                progress.Report(100);
-            },
+            () => mp3Generator.AuditAsync(token, progress),
+            ReportHelper.BuildAtMp3AuditReport,
+            progress,
+            logger,
             token
         );
-    }
 
     #endregion
 }

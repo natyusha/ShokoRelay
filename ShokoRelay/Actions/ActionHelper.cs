@@ -1,3 +1,4 @@
+using System.Text;
 using Shoko.Abstractions.Actions;
 using Shoko.Abstractions.ScheduledActions;
 using Shoko.Abstractions.ScheduledActions.Services;
@@ -103,7 +104,7 @@ public static class ActionScheduleHelper
         }
     }
 
-    /// <summary>Executes a scheduled watched-state synchronization run under the sync lock and writes the resulting report.</summary>
+    /// <summary>Executes a watched-state synchronization run under the sync lock and writes the resulting report.</summary>
     /// <param name="syncToShoko">Plex-to-Shoko sync service.</param>
     /// <param name="syncToPlex">Shoko-to-Plex sync service.</param>
     /// <param name="sinceHours">Optional lookback window in hours.</param>
@@ -112,8 +113,12 @@ public static class ActionScheduleHelper
     /// <param name="progress">The queue job progress reporter.</param>
     /// <param name="logger">Logger instance.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="dryRun">Whether to preview changes without modifying Shoko or Plex.</param>
+    /// <param name="ratings">Optional override for including user ratings.</param>
+    /// <param name="includeProgress">Optional override for including playback progress.</param>
+    /// <param name="ignoreRewatches">Optional override for ignoring rewatches and resolving the earliest Plex watch date.</param>
     /// <returns>A task representing the synchronized execution.</returns>
-    public static Task RunScheduledWatchedSyncAsync(
+    public static Task RunWatchedSyncAsync(
         SyncToShoko syncToShoko,
         SyncToPlex syncToPlex,
         int? sinceHours,
@@ -121,38 +126,36 @@ public static class ActionScheduleHelper
         bool bidirectional,
         IProgress<decimal> progress,
         ILogger logger,
-        CancellationToken cancellationToken
-    )
-    {
-        progress.Report(0);
-        return RunWithTaskLockAsync(
+        CancellationToken cancellationToken,
+        bool dryRun = false,
+        bool? ratings = null,
+        bool? includeProgress = null,
+        bool? ignoreRewatches = null
+    ) =>
+        RunReportedTaskAsync(
             ShokoRelayConstants.TaskShokoSyncWatched,
             SyncHelper.SyncLock,
-            async () =>
-            {
-                var result = await SyncHelper
-                    .ExecuteWatchedSyncAsync(
-                        syncToShoko,
-                        syncToPlex,
-                        dryRun: false,
-                        sinceHours,
-                        ratings: null,
-                        includeProgress: null,
-                        ignoreRewatches: null,
-                        import,
-                        bidirectional,
-                        users: null,
-                        libraryName: null,
-                        cancellationToken,
-                        progress
-                    )
-                    .ConfigureAwait(false);
-                progress.Report(100);
-                ReportHelper.WriteSyncWatchedReport(result, logger: logger);
-            },
+            () =>
+                SyncHelper.ExecuteWatchedSyncAsync(
+                    syncToShoko,
+                    syncToPlex,
+                    dryRun,
+                    sinceHours,
+                    ratings,
+                    includeProgress,
+                    ignoreRewatches,
+                    import,
+                    bidirectional,
+                    users: null,
+                    libraryName: null,
+                    cancellationToken,
+                    progress
+                ),
+            (builder, result) => ReportHelper.BuildSyncWatchedReport(builder, result, ratings, ignoreRewatches, includeProgress),
+            progress,
+            logger,
             cancellationToken
         );
-    }
 
     /// <summary>Executes missing-file purging and safe Plex trash emptying, returning the consolidated report payload.</summary>
     /// <param name="shokoImportService">Shoko import service.</param>
@@ -193,6 +196,45 @@ public static class ActionScheduleHelper
             plexMessages.Add("Empty Plex Trash is disabled. Configure a threshold under Provider Settings > Advanced or pass 'threshold=N'.");
 
         return new ShokoController.PurgeMissingResult(dryRun, trashOnly, removed.Count, removed, plexRemoved, plexMessages, skippedOfflineFolders);
+    }
+
+    /// <summary>Validates that VFS generation is not disabled in Shoko Relay settings.</summary>
+    /// <returns>An <see cref="ActionValidationResult"/> refusal if disabled; otherwise <c>null</c>.</returns>
+    public static ActionValidationResult? ValidateVfsEnabled() => Settings.Advanced.DisableVfsGeneration ? new("VFS generation is disabled in Shoko Relay settings.") : null;
+
+    /// <summary>Executes a task under a concurrency semaphore, writes its report file, and updates dashboard active state and progress.</summary>
+    /// <typeparam name="TResult">The task result payload type.</typeparam>
+    /// <param name="taskName">The unique task identifier registered in <see cref="TaskHelper"/>.</param>
+    /// <param name="semaphore">The concurrency semaphore protecting the operation.</param>
+    /// <param name="executeAsync">The asynchronous work producing the report result.</param>
+    /// <param name="reportBuilder">The report formatter delegate.</param>
+    /// <param name="progress">The queue job progress reporter.</param>
+    /// <param name="logger">Logger instance.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task representing the synchronized execution.</returns>
+    public static async Task RunReportedTaskAsync<TResult>(
+        string taskName,
+        SemaphoreSlim semaphore,
+        Func<Task<TResult>> executeAsync,
+        Action<StringBuilder, TResult> reportBuilder,
+        IProgress<decimal> progress,
+        ILogger logger,
+        CancellationToken cancellationToken = default
+    )
+    {
+        progress.Report(0);
+        await RunWithTaskLockAsync(
+                taskName,
+                semaphore,
+                async () =>
+                {
+                    var result = await executeAsync().ConfigureAwait(false);
+                    ReportHelper.WriteReport($"{taskName}.report", result, reportBuilder, logger);
+                    progress.Report(100);
+                },
+                cancellationToken
+            )
+            .ConfigureAwait(false);
     }
 
     #endregion

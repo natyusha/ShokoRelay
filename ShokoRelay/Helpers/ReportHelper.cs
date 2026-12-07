@@ -364,57 +364,44 @@ public static partial class ReportHelper
         BuildReport(builder, "VFS Audit Report", stats, "Details:", items);
     }
 
-    /// <summary>Build the report content for <see cref="ShokoRelayConstants.TaskShokoPurgeMissing"/>.</summary>
+    /// <summary>Build the report content for <see cref="ShokoRelayConstants.TaskShokoPurgeMissing"/> from a <see cref="ShokoController.PurgeMissingResult"/>.</summary>
     /// <param name="builder"><inheritdoc cref="BuildReport" path="/param[@name='builder']" /></param>
-    /// <param name="dryRun">Dry run flag.</param>
-    /// <param name="trashOnly">Whether Shoko database purging was skipped to evaluate/empty Plex trash only.</param>
-    /// <param name="removed">List of removed paths.</param>
-    /// <param name="plexRemoved">List of Plex trashed paths.</param>
-    /// <param name="plexMessages">List of Plex trash status messages.</param>
-    /// <param name="skippedOfflineFolders">Optional list of offline/unmounted managed folders skipped during missing-file evaluation.</param>
-    public static void BuildPurgeMissingReport(
-        StringBuilder builder,
-        bool dryRun,
-        bool trashOnly,
-        IReadOnlyList<string>? removed,
-        IReadOnlyList<string>? plexRemoved,
-        IReadOnlyList<string>? plexMessages,
-        IReadOnlyList<string>? skippedOfflineFolders = null
-    )
+    /// <param name="result">The consolidated purge-missing result.</param>
+    public static void BuildPurgeMissingReport(StringBuilder builder, ShokoController.PurgeMissingResult result)
     {
         var stats = new Dictionary<string, object>
         {
-            ["Mode"] = dryRun ? "Dry Run" : "Live",
-            ["Trash Only"] = trashOnly,
-            ["Shoko Missing Files"] = removed?.Count ?? 0,
-            ["Plex Trash Items"] = plexRemoved?.Count ?? 0,
+            ["Mode"] = result.DryRun ? "Dry Run" : "Live",
+            ["Trash Only"] = result.TrashOnly,
+            ["Shoko Missing Files"] = result.Removed?.Count ?? 0,
+            ["Plex Trash Items"] = result.PlexRemoved?.Count ?? 0,
         };
-        if (skippedOfflineFolders?.Count > 0)
-            stats["Skipped Offline Folders"] = skippedOfflineFolders.Count;
+        if (result.SkippedOfflineFolders?.Count > 0)
+            stats["Skipped Offline Folders"] = result.SkippedOfflineFolders.Count;
 
         var items = new List<string>();
-        if (skippedOfflineFolders?.Count > 0)
+        if (result.SkippedOfflineFolders?.Count > 0)
         {
             items.Add("Skipped Offline Folders:");
-            items.AddRange(skippedOfflineFolders.OrderBy(folder => folder).Select(folder => $"  {folder}"));
+            items.AddRange(result.SkippedOfflineFolders.OrderBy(folder => folder).Select(folder => $"  {folder}"));
             items.Add("");
         }
-        if (plexMessages?.Count > 0)
+        if (result.PlexMessages?.Count > 0)
         {
             items.Add("Plex Trash Status:");
-            items.AddRange(plexMessages.Select(message => $"  {message}"));
+            items.AddRange(result.PlexMessages.Select(message => $"  {message}"));
             items.Add("");
         }
-        if (removed?.Count > 0)
+        if (result.Removed?.Count > 0)
         {
             items.Add("Shoko Removed Paths:");
-            items.AddRange(removed.OrderBy(path => path).Select(path => $"  {path}"));
+            items.AddRange(result.Removed.OrderBy(path => path).Select(path => $"  {path}"));
             items.Add("");
         }
-        if (plexRemoved?.Count > 0)
+        if (result.PlexRemoved?.Count > 0)
         {
             items.Add("Plex Trashed Items:");
-            items.AddRange(plexRemoved.OrderBy(path => path).Select(path => $"  {path}"));
+            items.AddRange(result.PlexRemoved.OrderBy(path => path).Select(path => $"  {path}"));
         }
 
         BuildReport(builder, "Purge Missing Files Report", stats, "Details:", items);
@@ -423,27 +410,29 @@ public static partial class ReportHelper
     /// <summary>Build the report content for <see cref="ShokoRelayConstants.TaskShokoSyncWatched"/>.</summary>
     /// <param name="builder"><inheritdoc cref="BuildReport" path="/param[@name='builder']" /></param>
     /// <param name="result">Sync result data.</param>
-    /// <param name="direction">Sync direction string.</param>
-    /// <param name="dryRun">Dry run flag.</param>
-    /// <param name="includeRatings">Whether ratings were synced.</param>
-    /// <param name="ignoreRewatches">Whether rewatches were ignored and earliest Plex play dates resolved.</param>
-    /// <param name="includeProgress">Whether playback progress was synced.</param>
-    public static void BuildSyncWatchedReport(StringBuilder builder, PlexWatchedSyncResult result, string direction, bool dryRun, bool includeRatings, bool ignoreRewatches = false, bool includeProgress = false)
+    /// <param name="includeRatings">Optional override for whether ratings were synced; defaults to configured automation settings.</param>
+    /// <param name="ignoreRewatches">Optional override for whether rewatches were ignored; defaults to configured automation settings.</param>
+    /// <param name="includeProgress">Optional override for whether playback progress was synced; defaults to configured automation settings.</param>
+    public static void BuildSyncWatchedReport(StringBuilder builder, PlexWatchedSyncResult result, bool? includeRatings = null, bool? ignoreRewatches = null, bool? includeProgress = null)
     {
+        bool resolvedRatings = includeRatings ?? Settings.Automation.ShokoSyncWatchedIncludeRatings;
+        bool resolvedIgnoreRewatches = ignoreRewatches ?? Settings.Automation.ShokoSyncWatchedIgnoreRewatches;
+        bool resolvedProgress = includeProgress ?? Settings.Automation.ShokoSyncWatchedIncludeProgress;
+
         var stats = new Dictionary<string, object>
         {
-            ["Direction"] = direction,
-            ["Mode"] = dryRun ? "Dry Run" : "Live",
-            ["Include Ratings"] = includeRatings,
-            ["Include Progress"] = includeProgress,
+            ["Direction"] = result.Direction,
+            ["Mode"] = result.DryRun ? "Dry Run" : "Live",
+            ["Include Ratings"] = resolvedRatings,
+            ["Include Progress"] = resolvedProgress,
         };
-        if (string.Equals(direction, "Plex->Shoko", StringComparison.OrdinalIgnoreCase) || string.Equals(direction, "Plex<->Shoko", StringComparison.OrdinalIgnoreCase))
-            stats["Ignore Rewatches"] = ignoreRewatches;
+        if (string.Equals(result.Direction, "Plex->Shoko", StringComparison.OrdinalIgnoreCase) || string.Equals(result.Direction, "Plex<->Shoko", StringComparison.OrdinalIgnoreCase))
+            stats["Ignore Rewatches"] = resolvedIgnoreRewatches;
         stats["Processed"] = result.Processed;
         stats["Marked"] = result.MarkedWatched;
         stats["Progress Updated"] = result.ProgressUpdated;
         stats["Skipped"] = result.Skipped;
-        if (includeRatings || result.VotesFound > 0)
+        if (resolvedRatings || result.VotesFound > 0)
         {
             stats["Votes Found"] = result.VotesFound;
             stats["Votes Updated"] = result.VotesUpdated;
@@ -515,21 +504,7 @@ public static partial class ReportHelper
     /// <param name="includeProgress">Optional progress override.</param>
     /// <param name="logger">Optional logger for write failures.</param>
     public static void WriteSyncWatchedReport(PlexWatchedSyncResult result, bool? ratings = null, bool? ignoreRewatches = null, bool? includeProgress = null, ILogger? logger = null) =>
-        WriteReport(
-            $"{ShokoRelayConstants.TaskShokoSyncWatched}.report",
-            result,
-            (builder, report) =>
-                BuildSyncWatchedReport(
-                    builder,
-                    report,
-                    report.Direction,
-                    report.DryRun,
-                    ratings ?? Settings.Automation.ShokoSyncWatchedIncludeRatings,
-                    ignoreRewatches ?? Settings.Automation.ShokoSyncWatchedIgnoreRewatches,
-                    includeProgress ?? Settings.Automation.ShokoSyncWatchedIncludeProgress
-                ),
-            logger
-        );
+        WriteReport($"{ShokoRelayConstants.TaskShokoSyncWatched}.report", result, (builder, report) => BuildSyncWatchedReport(builder, report, ratings, ignoreRewatches, includeProgress), logger);
 
     /// <summary>Build the report content for <see cref="ShokoRelayConstants.TaskMapSymlinks"/>.</summary>
     /// <param name="builder"><inheritdoc cref="BuildReport" path="/param[@name='builder']" /></param>

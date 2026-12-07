@@ -571,7 +571,7 @@ public class DashboardController(
                 props.Add(new ConfigPropertySchema(path, "number", display?.Name, display?.Description, prompt, null, null, defaultValue, null, isAdvanced, needsRebuild, isLanguage));
             else if (typeof(IDictionary).IsAssignableFrom(propType))
                 props.Add(new ConfigPropertySchema(path, "json", display?.Name, display?.Description, prompt, null, null, defaultValue, null, isAdvanced, needsRebuild, isLanguage));
-            else if (propType.IsClass)
+            else if (propType.IsClass && !typeof(IEnumerable).IsAssignableFrom(propType))
                 props.AddRange(BuildConfigSchema(propType, path, isAdvanced));
         }
         return props;

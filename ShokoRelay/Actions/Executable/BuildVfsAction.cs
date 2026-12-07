@@ -46,24 +46,21 @@ public class BuildVfsAction(VfsBuilder vfsBuilder, AnimeThemesMapping atMapping,
     public void SetProgress(IProgress<decimal> progress) => _progress = progress;
 
     /// <inheritdoc/>
-    public async Task Execute(CancellationToken token = default)
-    {
-        _progress.Report(0);
-        await ActionScheduleHelper
-            .RunWithTaskLockAsync(
-                ShokoRelayConstants.TaskVfsBuild,
-                VfsShared.VfsLock,
-                async () =>
-                {
-                    var result = await Task.Run(() => vfsBuilder.Build((int?)null, Clean, token, _progress.Slice(0m, 70m)), token).ConfigureAwait(false);
-                    await atMapping.ApplyMappingIfExistsAsync(null, token, _progress.Slice(70m, 100m)).ConfigureAwait(false);
-                    ReportHelper.WriteReport($"{ShokoRelayConstants.TaskVfsBuild}.report", result, ReportHelper.BuildVfsReport, logger);
-                    _progress.Report(100);
-                },
-                token
-            )
-            .ConfigureAwait(false);
-    }
+    public Task Execute(CancellationToken token = default) =>
+        ActionScheduleHelper.RunReportedTaskAsync(
+            ShokoRelayConstants.TaskVfsBuild,
+            VfsShared.VfsLock,
+            async () =>
+            {
+                var result = await Task.Run(() => vfsBuilder.Build((int?)null, Clean, token, _progress.Slice(0m, 70m)), token).ConfigureAwait(false);
+                await atMapping.ApplyMappingIfExistsAsync(null, token, _progress.Slice(70m, 100m)).ConfigureAwait(false);
+                return result;
+            },
+            ReportHelper.BuildVfsReport,
+            _progress,
+            logger,
+            token
+        );
 
     #endregion
 }
