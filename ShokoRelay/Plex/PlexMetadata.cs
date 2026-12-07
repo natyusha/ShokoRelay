@@ -12,14 +12,10 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
 {
     #region Series Context
 
-    /// <summary>Cache container storing a lazily-evaluated context alongside its originating config reference and post-build expiration timestamp.</summary>
-    /// <param name="config">The global configuration instance active when this entry was constructed.</param>
+    /// <summary>Cache container storing a lazily-evaluated context alongside its post-build expiration timestamp.</summary>
     /// <param name="factory">The factory delegate used to generate the series context.</param>
-    private sealed class ContextCacheEntry(RelayConfig config, Func<SeriesContext> factory)
+    private sealed class ContextCacheEntry(Func<SeriesContext> factory)
     {
-        /// <summary>The global configuration instance active when this entry was constructed.</summary>
-        public RelayConfig Config { get; } = config;
-
         /// <summary>Expiration timestamp in UTC ticks after which the cached entry is considered stale.</summary>
         public long ExpirationTicks
         {
@@ -104,14 +100,14 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
                 if (entry.Value.ExpirationTicks < now)
                     cache.TryRemove(entry.Key, out _);
 
-        var cached = cache.GetOrAdd(primaryId, _ => new ContextCacheEntry(currentSettings, CreateSeriesContext));
+        var cached = cache.GetOrAdd(primaryId, _ => new ContextCacheEntry(CreateSeriesContext));
 
         if (cached.ExpirationTicks < now)
             lock (_cacheLock)
                 if (cache.TryGetValue(primaryId, out var fresh) && fresh.ExpirationTicks >= now)
                     cached = fresh;
                 else
-                    cache[primaryId] = cached = new ContextCacheEntry(currentSettings, CreateSeriesContext);
+                    cache[primaryId] = cached = new ContextCacheEntry(CreateSeriesContext);
 
         var context = cached.LazyContext.Value;
         cached.ExpirationTicks = DateTime.UtcNow.Ticks + TimeSpan.FromMinutes(1).Ticks;

@@ -373,6 +373,52 @@ public static class SyncHelper
 
     #region Resolution & Fetching
 
+    /// <summary>Executes a watched-state synchronization run in the requested direction.</summary>
+    /// <param name="syncToShoko">Plex-to-Shoko sync service.</param>
+    /// <param name="syncToPlex">Shoko-to-Plex sync service.</param>
+    /// <param name="dryRun">Whether to skip writes.</param>
+    /// <param name="sinceHours">Optional lookback window in hours.</param>
+    /// <param name="ratings">Optional override for including user ratings.</param>
+    /// <param name="includeProgress">Optional override for including playback progress.</param>
+    /// <param name="ignoreRewatches">Optional override for ignoring rewatches.</param>
+    /// <param name="import">True for Shoko-to-Plex; false for Plex-to-Shoko when <paramref name="bidirectional"/> is false.</param>
+    /// <param name="bidirectional">True to run Plex-to-Shoko followed by Shoko-to-Plex and merge results.</param>
+    /// <param name="users">Optional target user group override.</param>
+    /// <param name="libraryName">Optional Plex library title filter.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="progress">Optional progress reporter (0 to 100).</param>
+    /// <returns>The completed <see cref="PlexWatchedSyncResult"/>.</returns>
+    public static async Task<PlexWatchedSyncResult> ExecuteWatchedSyncAsync(
+        SyncToShoko syncToShoko,
+        SyncToPlex syncToPlex,
+        bool dryRun,
+        int? sinceHours,
+        bool? ratings,
+        bool? includeProgress,
+        bool? ignoreRewatches,
+        bool import,
+        bool bidirectional,
+        SyncUserType? users,
+        string? libraryName,
+        CancellationToken cancellationToken,
+        IProgress<decimal>? progress
+    )
+    {
+        if (bidirectional)
+        {
+            var toShokoResult = await syncToShoko
+                .SyncWatchedAsync(dryRun, sinceHours, ratings, includeProgress, users, libraryName, cancellationToken, progress.Slice(0m, 50m), ignoreRewatches)
+                .ConfigureAwait(false);
+            var toPlexResult = await syncToPlex.SyncWatchedAsync(dryRun, sinceHours, ratings, includeProgress, users, libraryName, cancellationToken, progress.Slice(50m, 100m)).ConfigureAwait(false);
+            return MergeSyncResults(toShokoResult, toPlexResult);
+        }
+
+        var result = import
+            ? await syncToPlex.SyncWatchedAsync(dryRun, sinceHours, ratings, includeProgress, users, libraryName, cancellationToken, progress).ConfigureAwait(false)
+            : await syncToShoko.SyncWatchedAsync(dryRun, sinceHours, ratings, includeProgress, users, libraryName, cancellationToken, progress, ignoreRewatches).ConfigureAwait(false);
+        return result with { Direction = import ? "Plex<-Shoko" : "Plex->Shoko" };
+    }
+
     /// <summary>Initialized execution context shared across Plex and Shoko watched-state sync runs.</summary>
     /// <param name="Result">The initialized sync result with per-user buckets populated.</param>
     /// <param name="DefaultUser">The fallback Shoko user.</param>

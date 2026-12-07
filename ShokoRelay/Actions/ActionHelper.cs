@@ -2,6 +2,7 @@ using Shoko.Abstractions.Actions;
 using Shoko.Abstractions.ScheduledActions;
 using Shoko.Abstractions.ScheduledActions.Services;
 using ShokoRelay.Actions.Scheduled;
+using ShokoRelay.Sync;
 
 namespace ShokoRelay.Actions;
 
@@ -98,6 +99,57 @@ public static class ActionScheduleHelper
                 TaskHelper.FinishTask(taskName);
             semaphore.Release();
         }
+    }
+
+    /// <summary>Executes a scheduled watched-state synchronization run under the sync lock and writes the resulting report.</summary>
+    /// <param name="syncToShoko">Plex-to-Shoko sync service.</param>
+    /// <param name="syncToPlex">Shoko-to-Plex sync service.</param>
+    /// <param name="sinceHours">Optional lookback window in hours.</param>
+    /// <param name="import">True for Shoko-to-Plex; false for Plex-to-Shoko when <paramref name="bidirectional"/> is false.</param>
+    /// <param name="bidirectional">True to run both directions sequentially.</param>
+    /// <param name="progress">The queue job progress reporter.</param>
+    /// <param name="logger">Logger instance.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task representing the synchronized execution.</returns>
+    public static Task RunScheduledWatchedSyncAsync(
+        SyncToShoko syncToShoko,
+        SyncToPlex syncToPlex,
+        int? sinceHours,
+        bool import,
+        bool bidirectional,
+        IProgress<decimal> progress,
+        ILogger logger,
+        CancellationToken cancellationToken
+    )
+    {
+        progress.Report(0);
+        return RunWithTaskLockAsync(
+            ShokoRelayConstants.TaskShokoSyncWatched,
+            SyncHelper.SyncLock,
+            async () =>
+            {
+                var result = await SyncHelper
+                    .ExecuteWatchedSyncAsync(
+                        syncToShoko,
+                        syncToPlex,
+                        dryRun: false,
+                        sinceHours,
+                        ratings: null,
+                        includeProgress: null,
+                        ignoreRewatches: null,
+                        import,
+                        bidirectional,
+                        users: null,
+                        libraryName: null,
+                        cancellationToken,
+                        progress
+                    )
+                    .ConfigureAwait(false);
+                progress.Report(100);
+                ReportHelper.WriteSyncWatchedReport(result, logger: logger);
+            },
+            cancellationToken
+        );
     }
 
     #endregion

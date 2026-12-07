@@ -508,6 +508,29 @@ public static partial class ReportHelper
         BuildReport(builder, "Sync Watched Report", stats, "Change Details:", items);
     }
 
+    /// <summary>Formats and writes the watched-state sync report file using effective automation settings for any null overrides.</summary>
+    /// <param name="result">The completed sync result.</param>
+    /// <param name="ratings">Optional ratings override.</param>
+    /// <param name="ignoreRewatches">Optional ignore-rewatches override.</param>
+    /// <param name="includeProgress">Optional progress override.</param>
+    /// <param name="logger">Optional logger for write failures.</param>
+    public static void WriteSyncWatchedReport(PlexWatchedSyncResult result, bool? ratings = null, bool? ignoreRewatches = null, bool? includeProgress = null, ILogger? logger = null) =>
+        WriteReport(
+            $"{ShokoRelayConstants.TaskShokoSyncWatched}.report",
+            result,
+            (builder, report) =>
+                BuildSyncWatchedReport(
+                    builder,
+                    report,
+                    report.Direction,
+                    report.DryRun,
+                    ratings ?? Settings.Automation.ShokoSyncWatchedIncludeRatings,
+                    ignoreRewatches ?? Settings.Automation.ShokoSyncWatchedIgnoreRewatches,
+                    includeProgress ?? Settings.Automation.ShokoSyncWatchedIncludeProgress
+                ),
+            logger
+        );
+
     /// <summary>Build the report content for <see cref="ShokoRelayConstants.TaskMapSymlinks"/>.</summary>
     /// <param name="builder"><inheritdoc cref="BuildReport" path="/param[@name='builder']" /></param>
     /// <param name="result">Map result data.</param>

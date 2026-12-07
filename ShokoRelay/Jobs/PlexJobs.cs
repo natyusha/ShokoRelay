@@ -299,22 +299,7 @@ public sealed class WatchSyncJob(SyncToShoko syncToShoko, SyncToPlex syncToPlex,
                     IgnoreRewatches ?? Settings.Automation.ShokoSyncWatchedIgnoreRewatches,
                     SyncProgress ?? Settings.Automation.ShokoSyncWatchedIncludeProgress
                 ),
-            async () =>
-            {
-                if (Bidirectional)
-                {
-                    var toShokoResult = await syncToShoko
-                        .SyncWatchedAsync(DryRun, SinceHours, Ratings, SyncProgress, Users, LibraryName, CancellationToken, Progress.Slice(0m, 50m), IgnoreRewatches)
-                        .ConfigureAwait(false);
-                    var toPlexResult = await syncToPlex.SyncWatchedAsync(DryRun, SinceHours, Ratings, SyncProgress, Users, LibraryName, CancellationToken, Progress.Slice(50m, 100m)).ConfigureAwait(false);
-                    return SyncHelper.MergeSyncResults(toShokoResult, toPlexResult);
-                }
-
-                var result = Import
-                    ? await syncToPlex.SyncWatchedAsync(DryRun, SinceHours, Ratings, SyncProgress, Users, LibraryName, CancellationToken, Progress).ConfigureAwait(false)
-                    : await syncToShoko.SyncWatchedAsync(DryRun, SinceHours, Ratings, SyncProgress, Users, LibraryName, CancellationToken, Progress, IgnoreRewatches).ConfigureAwait(false);
-                return result with { Direction = Import ? "Plex<-Shoko" : "Plex->Shoko" };
-            },
+            () => SyncHelper.ExecuteWatchedSyncAsync(syncToShoko, syncToPlex, DryRun, SinceHours, Ratings, SyncProgress, IgnoreRewatches, Import, Bidirectional, Users, LibraryName, CancellationToken, Progress),
             semaphore: SyncHelper.SyncLock
         );
 }

@@ -68,35 +68,31 @@ public class SyncWatchedAction(SyncToShoko syncToShoko, SyncToPlex syncToPlex, P
     public async Task Execute(CancellationToken token = default)
     {
         _progress.Report(0);
-        var settings = configProvider.GetSettings();
         await ActionScheduleHelper
             .RunWithTaskLockAsync(
                 ShokoRelayConstants.TaskShokoSyncWatched,
                 SyncHelper.SyncLock,
                 async () =>
                 {
-                    var result = ImportToPlex
-                        ? await syncToPlex.SyncWatchedAsync(DryRun, SinceHours, IncludeRatings, IncludeProgress, cancellationToken: token, progress: _progress).ConfigureAwait(false)
-                        : await syncToShoko
-                            .SyncWatchedAsync(DryRun, SinceHours, IncludeRatings, IncludeProgress, cancellationToken: token, progress: _progress, ignoreRewatches: IgnoreRewatches)
-                            .ConfigureAwait(false);
+                    var result = await SyncHelper
+                        .ExecuteWatchedSyncAsync(
+                            syncToShoko,
+                            syncToPlex,
+                            DryRun,
+                            SinceHours,
+                            IncludeRatings,
+                            IncludeProgress,
+                            IgnoreRewatches,
+                            ImportToPlex,
+                            bidirectional: false,
+                            users: null,
+                            libraryName: null,
+                            token,
+                            _progress
+                        )
+                        .ConfigureAwait(false);
 
-                    result = result with { Direction = ImportToPlex ? "Plex<-Shoko" : "Plex->Shoko" };
-                    ReportHelper.WriteReport(
-                        $"{ShokoRelayConstants.TaskShokoSyncWatched}.report",
-                        result,
-                        (builder, report) =>
-                            ReportHelper.BuildSyncWatchedReport(
-                                builder,
-                                report,
-                                report.Direction,
-                                report.DryRun,
-                                IncludeRatings ?? settings.Automation.ShokoSyncWatchedIncludeRatings,
-                                IgnoreRewatches ?? settings.Automation.ShokoSyncWatchedIgnoreRewatches,
-                                IncludeProgress ?? settings.Automation.ShokoSyncWatchedIncludeProgress
-                            ),
-                        logger
-                    );
+                    ReportHelper.WriteSyncWatchedReport(result, IncludeRatings, IgnoreRewatches, IncludeProgress, logger);
                     _progress.Report(100);
                 },
                 token

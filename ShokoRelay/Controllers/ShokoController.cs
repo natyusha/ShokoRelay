@@ -377,21 +377,7 @@ public class ShokoController(
             var result = await watchedSyncService.SyncWatchedAsync(false, lookback, cancellationToken: CancellationToken.None).ConfigureAwait(false);
 
             string reportFile = $"{ShokoRelayConstants.TaskShokoSyncWatched}.report";
-            ReportHelper.WriteReport(
-                reportFile,
-                result,
-                (builder, report) =>
-                    ReportHelper.BuildSyncWatchedReport(
-                        builder,
-                        report,
-                        report.Direction,
-                        report.DryRun,
-                        settings.Automation.ShokoSyncWatchedIncludeRatings,
-                        settings.Automation.ShokoSyncWatchedIgnoreRewatches,
-                        settings.Automation.ShokoSyncWatchedIncludeProgress
-                    ),
-                Logger
-            );
+            ReportHelper.WriteSyncWatchedReport(result, logger: Logger);
 
             var actionInfo = scheduledActionService.GetScheduledAction<PlexWatchedSyncAction>();
             return Ok(

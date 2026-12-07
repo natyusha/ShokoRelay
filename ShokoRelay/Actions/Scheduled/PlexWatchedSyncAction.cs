@@ -4,15 +4,16 @@ using ShokoRelay.Sync;
 
 namespace ShokoRelay.Actions.Scheduled;
 
+#region Plex to Shoko
+
 /// <summary>Scheduled action to synchronize watched states and progress from Plex into Shoko.</summary>
-/// <param name="watchedSyncService">Watched state sync service (Plex to Shoko).</param>
+/// <param name="syncToShoko">Watched state sync service (Plex to Shoko).</param>
+/// <param name="syncToPlex">Watched state sync service (Shoko to Plex).</param>
 /// <param name="plexClient">Plex client.</param>
 /// <param name="configProvider">Configuration provider.</param>
 /// <param name="logger">Logger instance.</param>
-public class PlexWatchedSyncAction(SyncToShoko watchedSyncService, PlexClient plexClient, ConfigProvider configProvider, ILogger<PlexWatchedSyncAction> logger) : IScheduledAction
+public class PlexWatchedSyncAction(SyncToShoko syncToShoko, SyncToPlex syncToPlex, PlexClient plexClient, ConfigProvider configProvider, ILogger<PlexWatchedSyncAction> logger) : IScheduledAction
 {
-    #region Action Metadata
-
     /// <inheritdoc/>
     public string Name => $"{ShokoRelayConstants.Name}: Watch Sync (Plex to Shoko)";
 
@@ -25,51 +26,81 @@ public class PlexWatchedSyncAction(SyncToShoko watchedSyncService, PlexClient pl
     /// <inheritdoc/>
     public TimeSpan? MinimumInterval => TimeSpan.FromMinutes(10);
 
-    #endregion
+    /// <inheritdoc/>
+    public Task<ActionValidationResult?> Validate(CancellationToken token) => Task.FromResult(ActionScheduleHelper.ValidateWatchedSync(plexClient, configProvider));
 
-    #region Execution
+    /// <inheritdoc/>
+    public Task Execute(IProgress<decimal> progress, CancellationToken token)
+    {
+        var frequency = configProvider.GetSettings().Automation.ShokoSyncWatchedFrequencyHours;
+        int lookback = frequency > 0 ? frequency + 1 : 25;
+        return ActionScheduleHelper.RunScheduledWatchedSyncAsync(syncToShoko, syncToPlex, lookback, import: false, bidirectional: false, progress, logger, token);
+    }
+}
+
+#endregion
+
+#region Shoko to Plex
+
+/// <summary>Manual/Shoko-scheduled action to synchronize watched states and progress from Shoko into Plex.</summary>
+/// <param name="syncToShoko">Watched state sync service (Plex to Shoko).</param>
+/// <param name="syncToPlex">Watched state sync service (Shoko to Plex).</param>
+/// <param name="plexClient">Plex client.</param>
+/// <param name="configProvider">Configuration provider.</param>
+/// <param name="logger">Logger instance.</param>
+public class PlexWatchedSyncToPlexAction(SyncToShoko syncToShoko, SyncToPlex syncToPlex, PlexClient plexClient, ConfigProvider configProvider, ILogger<PlexWatchedSyncToPlexAction> logger) : IScheduledAction
+{
+    /// <inheritdoc/>
+    public string Name => $"{ShokoRelayConstants.Name}: Watch Sync (Shoko to Plex)";
+
+    /// <inheritdoc/>
+    public string Description => "Synchronizes watched states, ratings, and playback progress from Shoko into Plex.";
+
+    /// <inheritdoc/>
+    public ActionCategory Category => ActionCategory.PluginInferred;
+
+    /// <inheritdoc/>
+    public TimeSpan? MinimumInterval => TimeSpan.FromMinutes(10);
 
     /// <inheritdoc/>
     public Task<ActionValidationResult?> Validate(CancellationToken token) => Task.FromResult(ActionScheduleHelper.ValidateWatchedSync(plexClient, configProvider));
 
     /// <inheritdoc/>
-    public async Task Execute(IProgress<decimal> progress, CancellationToken token)
-    {
-        progress.Report(0);
-
-        var settings = configProvider.GetSettings();
-        var frequency = settings.Automation.ShokoSyncWatchedFrequencyHours;
-        int lookback = frequency > 0 ? frequency + 1 : 25;
-
-        await ActionScheduleHelper
-            .RunWithTaskLockAsync(
-                ShokoRelayConstants.TaskShokoSyncWatched,
-                SyncHelper.SyncLock,
-                async () =>
-                {
-                    var result = await watchedSyncService.SyncWatchedAsync(false, lookback, cancellationToken: token, progress: progress).ConfigureAwait(false);
-                    progress.Report(100);
-
-                    ReportHelper.WriteReport(
-                        $"{ShokoRelayConstants.TaskShokoSyncWatched}.report",
-                        result,
-                        (builder, report) =>
-                            ReportHelper.BuildSyncWatchedReport(
-                                builder,
-                                report,
-                                report.Direction,
-                                report.DryRun,
-                                settings.Automation.ShokoSyncWatchedIncludeRatings,
-                                settings.Automation.ShokoSyncWatchedIgnoreRewatches,
-                                settings.Automation.ShokoSyncWatchedIncludeProgress
-                            ),
-                        logger
-                    );
-                },
-                token
-            )
-            .ConfigureAwait(false);
-    }
-
-    #endregion
+    public Task Execute(IProgress<decimal> progress, CancellationToken token) =>
+        ActionScheduleHelper.RunScheduledWatchedSyncAsync(syncToShoko, syncToPlex, sinceHours: null, import: true, bidirectional: false, progress, logger, token);
 }
+
+#endregion
+
+#region Bidirectional
+
+/// <summary>Manual/Shoko-scheduled action to synchronize watched states and progress in both directions between Plex and Shoko.</summary>
+/// <param name="syncToShoko">Watched state sync service (Plex to Shoko).</param>
+/// <param name="syncToPlex">Watched state sync service (Shoko to Plex).</param>
+/// <param name="plexClient">Plex client.</param>
+/// <param name="configProvider">Configuration provider.</param>
+/// <param name="logger">Logger instance.</param>
+public class PlexWatchedSyncBidirectionalAction(SyncToShoko syncToShoko, SyncToPlex syncToPlex, PlexClient plexClient, ConfigProvider configProvider, ILogger<PlexWatchedSyncBidirectionalAction> logger)
+    : IScheduledAction
+{
+    /// <inheritdoc/>
+    public string Name => $"{ShokoRelayConstants.Name}: Watch Sync (Bidirectional)";
+
+    /// <inheritdoc/>
+    public string Description => "Synchronizes watched states, ratings, and playback progress in both directions between Plex and Shoko.";
+
+    /// <inheritdoc/>
+    public ActionCategory Category => ActionCategory.PluginInferred;
+
+    /// <inheritdoc/>
+    public TimeSpan? MinimumInterval => TimeSpan.FromMinutes(10);
+
+    /// <inheritdoc/>
+    public Task<ActionValidationResult?> Validate(CancellationToken token) => Task.FromResult(ActionScheduleHelper.ValidateWatchedSync(plexClient, configProvider));
+
+    /// <inheritdoc/>
+    public Task Execute(IProgress<decimal> progress, CancellationToken token) =>
+        ActionScheduleHelper.RunScheduledWatchedSyncAsync(syncToShoko, syncToPlex, sinceHours: null, import: false, bidirectional: true, progress, logger, token);
+}
+
+#endregion
