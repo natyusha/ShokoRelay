@@ -31,6 +31,7 @@ public record PlexWatchedUserResult(int Processed = 0, int MarkedWatched = 0, in
 /// <param name="PlexUserRating">Plex user rating.</param>
 /// <param name="ShokoUserRating">Shoko user rating.</param>
 /// <param name="UsedEarlierWatchDate">Whether an earlier Plex play timestamp was resolved from session history.</param>
+/// <param name="Direction">Optional sync direction label populated during bidirectional sync runs.</param>
 public record PlexWatchedChange(
     string PlexUser = "",
     string? ShokoUser = null,
@@ -48,7 +49,8 @@ public record PlexWatchedChange(
     string? Reason = null,
     double? PlexUserRating = null,
     double? ShokoUserRating = null,
-    bool UsedEarlierWatchDate = false
+    bool UsedEarlierWatchDate = false,
+    string? Direction = null
 );
 
 /// <summary>Aggregate result of a sync run.</summary>
@@ -184,6 +186,7 @@ public static class SyncHelper
     /// <param name="plexUserRating">Plex user rating.</param>
     /// <param name="shokoUserRating">Shoko user rating.</param>
     /// <param name="usedEarlierWatchDate">Whether an earlier Plex play timestamp was resolved from session history.</param>
+    /// <param name="direction">Optional sync direction label.</param>
     /// <returns>A populated <see cref="PlexWatchedChange"/> record.</returns>
     public static PlexWatchedChange MakeChange(
         string plexUser,
@@ -202,7 +205,8 @@ public static class SyncHelper
         string? reason = null,
         double? plexUserRating = null,
         double? shokoUserRating = null,
-        bool usedEarlierWatchDate = false
+        bool usedEarlierWatchDate = false,
+        string? direction = null
     ) =>
         new()
         {
@@ -223,7 +227,62 @@ public static class SyncHelper
             PlexUserRating = plexUserRating,
             ShokoUserRating = shokoUserRating,
             UsedEarlierWatchDate = usedEarlierWatchDate,
+            Direction = direction,
         };
+
+    /// <summary>Combines <c>Plex-&gt;Shoko</c> and <c>Plex&lt;-Shoko</c> sync results from a bidirectional run, tagging each change with its direction.</summary>
+    /// <param name="toShoko">The result from the Plex-to-Shoko pass.</param>
+    /// <param name="toPlex">The result from the Shoko-to-Plex pass.</param>
+    /// <returns>A unified <see cref="PlexWatchedSyncResult"/> covering both passes.</returns>
+    public static PlexWatchedSyncResult MergeSyncResults(PlexWatchedSyncResult toShoko, PlexWatchedSyncResult toPlex)
+    {
+        var mergedPerUser = new Dictionary<string, PlexWatchedUserResult>(StringComparer.OrdinalIgnoreCase);
+        void AccumulateUsers(Dictionary<string, PlexWatchedUserResult> source)
+        {
+            foreach (var (user, stats) in source)
+                mergedPerUser[user] = mergedPerUser.TryGetValue(user, out var existing)
+                    ? new PlexWatchedUserResult(
+                        existing.Processed + stats.Processed,
+                        existing.MarkedWatched + stats.MarkedWatched,
+                        existing.ProgressUpdated + stats.ProgressUpdated,
+                        existing.Skipped + stats.Skipped,
+                        existing.Errors + stats.Errors
+                    )
+                    : stats;
+        }
+        AccumulateUsers(toShoko.PerUser);
+        AccumulateUsers(toPlex.PerUser);
+
+        var mergedChanges = new Dictionary<string, List<PlexWatchedChange>>(StringComparer.OrdinalIgnoreCase);
+        void AccumulateChanges(Dictionary<string, List<PlexWatchedChange>> source, string directionLabel)
+        {
+            foreach (var (user, changes) in source)
+            {
+                if (!mergedChanges.TryGetValue(user, out var list))
+                    mergedChanges[user] = list = [];
+                foreach (var change in changes)
+                    list.Add(change with { Direction = directionLabel });
+            }
+        }
+        AccumulateChanges(toShoko.PerUserChanges, "Plex->Shoko");
+        AccumulateChanges(toPlex.PerUserChanges, "Plex<-Shoko");
+
+        return new PlexWatchedSyncResult(
+            Direction: "Plex<->Shoko",
+            DryRun: toShoko.DryRun || toPlex.DryRun,
+            Processed: toShoko.Processed + toPlex.Processed,
+            MarkedWatched: toShoko.MarkedWatched + toPlex.MarkedWatched,
+            ProgressUpdated: toShoko.ProgressUpdated + toPlex.ProgressUpdated,
+            Skipped: toShoko.Skipped + toPlex.Skipped,
+            Errors: toShoko.Errors + toPlex.Errors,
+            VotesFound: toShoko.VotesFound + toPlex.VotesFound,
+            VotesUpdated: toShoko.VotesUpdated + toPlex.VotesUpdated,
+            VotesSkipped: toShoko.VotesSkipped + toPlex.VotesSkipped,
+            PerUser: mergedPerUser,
+            PerUserChanges: mergedChanges,
+            ErrorsList: [.. toShoko.ErrorsList, .. toPlex.ErrorsList]
+        );
+    }
 
     #endregion
 

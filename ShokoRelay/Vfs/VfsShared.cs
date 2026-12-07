@@ -400,6 +400,7 @@ internal static class VfsShared
     /// <param name="skipExistenceCheck">If true, bypasses the filesystem check and writes the link directly.</param>
     /// <param name="checkVfsDisabled">Whether to apply VFS generation disable and link-mode settings.</param>
     /// <param name="useHardLinks">Optional override forcing hard links (<c>true</c>) or symlinks (<c>false</c>); defaults to <see cref="ShouldUseHardLinks"/> when <paramref name="checkVfsDisabled"/> is <c>true</c>.</param>
+    /// <param name="onError">Optional callback invoked with the concise error reason when link creation fails.</param>
     /// <returns>True if the link exists and is correct, or was successfully created.</returns>
     public static bool TryCreateLink(
         string source,
@@ -410,7 +411,8 @@ internal static class VfsShared
         bool useRelativeTarget = true,
         bool skipExistenceCheck = false,
         bool checkVfsDisabled = true,
-        bool? useHardLinks = null
+        bool? useHardLinks = null,
+        Action<string>? onError = null
     )
     {
         if (checkVfsDisabled && Settings.Advanced.DisableVfsGeneration)
@@ -423,6 +425,23 @@ internal static class VfsShared
             relativeTarget = Path.GetRelativePath(linkDir, source);
 
         string effectiveSource = createHardLink ? (fileSystem!.ResolveSymbolicLink(source) ?? source) : source;
+
+        if (!string.IsNullOrWhiteSpace(linkDir) && !(fileSystem?.DirectoryExists(linkDir) ?? Directory.Exists(linkDir)))
+            try
+            {
+                if (fileSystem != null)
+                    fileSystem.CreateDirectory(linkDir);
+                else
+                    Directory.CreateDirectory(linkDir);
+            }
+            catch (Exception exception)
+            {
+                string message = $"Parent directory unavailable '{linkDir}': {exception.Message}";
+                logger.LogWarning("VFS: {Message}", message);
+                logger.LogDebug(exception, "VFS: Parent directory creation stack trace -> {Directory}", linkDir);
+                onError?.Invoke(message);
+                return false;
+            }
 
         if (!skipExistenceCheck)
         {
@@ -467,7 +486,9 @@ internal static class VfsShared
             }
             catch (Exception exception)
             {
-                logger.LogWarning(exception, "VFS: Unable to remove existing link at -> {Destination}", destination);
+                logger.LogWarning("VFS: Unable to remove existing link at -> {Destination}: {Message}", destination, exception.Message);
+                logger.LogDebug(exception, "VFS: Existing link removal stack trace -> {Destination}", destination);
+                onError?.Invoke(exception.Message);
                 return false;
             }
         }
@@ -512,7 +533,9 @@ internal static class VfsShared
         }
         catch (Exception exception)
         {
-            logger.LogDebug(exception, "VFS: Link creation failed -> {Link}", destination);
+            logger.LogWarning("VFS: Link creation failed -> {Link}: {Message}", destination, exception.Message);
+            logger.LogDebug(exception, "VFS: Link creation stack trace -> {Link}", destination);
+            onError?.Invoke(exception.Message);
             return false;
         }
     }

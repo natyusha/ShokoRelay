@@ -748,7 +748,8 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
             return false;
         }
 
-        if (VfsShared.TryCreateLink(sourcePath, destinationFilePath, logger, fileSystem, skipExistenceCheck: state.SkipCheck))
+        string? linkError = null;
+        if (VfsShared.TryCreateLink(sourcePath, destinationFilePath, logger, fileSystem, skipExistenceCheck: state.SkipCheck, onError: reason => linkError = reason))
         {
             state.Created++;
             state.Planned++;
@@ -758,7 +759,7 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
         }
 
         state.Skipped++;
-        state.Errors.Add($"Link failed: {sourcePath} -> {destinationFilePath}");
+        state.Errors.Add(linkError != null ? $"Link failed: {sourcePath} -> {destinationFilePath} ({linkError})" : $"Link failed: {sourcePath} -> {destinationFilePath}");
         return false;
     }
 

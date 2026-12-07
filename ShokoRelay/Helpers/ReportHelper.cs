@@ -437,7 +437,7 @@ public static partial class ReportHelper
             ["Include Ratings"] = includeRatings,
             ["Include Progress"] = includeProgress,
         };
-        if (string.Equals(direction, "Plex->Shoko", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(direction, "Plex->Shoko", StringComparison.OrdinalIgnoreCase) || string.Equals(direction, "Plex<->Shoko", StringComparison.OrdinalIgnoreCase))
             stats["Ignore Rewatches"] = ignoreRewatches;
         stats["Processed"] = result.Processed;
         stats["Marked"] = result.MarkedWatched;
@@ -491,7 +491,8 @@ public static partial class ReportHelper
                                 "marked_and_rated" => $"Marked{firstPlaySuffix} & Updated Rating{ratingSuffix}",
                                 _ => change.WouldMark && string.IsNullOrEmpty(change.Reason) ? $"Marked{firstPlaySuffix}" : "Already Watched",
                             };
-                            return $"    - {change.SeriesTitle} (S{change.SeasonNumber:D2}E{change.EpisodeNumber:D2}) -> {action}";
+                            string directionTag = !string.IsNullOrWhiteSpace(change.Direction) ? $" [{change.Direction}]" : "";
+                            return $"    - {change.SeriesTitle} (S{change.SeasonNumber:D2}E{change.EpisodeNumber:D2}) -> {action}{directionTag}";
                         })
                 );
             }

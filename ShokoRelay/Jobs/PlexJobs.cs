@@ -271,13 +271,18 @@ public sealed class WatchSyncJob(SyncToShoko syncToShoko, SyncToPlex syncToPlex,
     [JobKeyMember("ignoreRewatches", 7)]
     public bool? IgnoreRewatches { get; set; }
 
+    /// <summary>When <c>true</c>, synchronizes watched states in both directions (<c>Plex-&gt;Shoko</c> followed by <c>Plex&lt;-Shoko</c>).</summary>
+    [JobKeyMember("bidirectional", 8)]
+    public bool Bidirectional { get; set; }
+
     /// <inheritdoc/>
     [JsonIgnore]
     public override string TypeName => $"{ShokoRelayConstants.Name}: Watch Sync";
 
     /// <inheritdoc/>
     [JsonIgnore]
-    public override string Title => $"{ShokoRelayConstants.Name}: {(Import ? "Watch Sync (Shoko -> Plex)" : "Watch Sync (Plex -> Shoko)")}{(DryRun ? " [Dry Run]" : "")}";
+    public override string Title =>
+        $"{ShokoRelayConstants.Name}: {(Bidirectional ? "Watch Sync (Bidirectional)" : Import ? "Watch Sync (Shoko -> Plex)" : "Watch Sync (Plex -> Shoko)")}{(DryRun ? " [Dry Run]" : "")}";
 
     /// <inheritdoc/>
     public override Task Process() =>
@@ -296,6 +301,15 @@ public sealed class WatchSyncJob(SyncToShoko syncToShoko, SyncToPlex syncToPlex,
                 ),
             async () =>
             {
+                if (Bidirectional)
+                {
+                    var toShokoResult = await syncToShoko
+                        .SyncWatchedAsync(DryRun, SinceHours, Ratings, SyncProgress, Users, LibraryName, CancellationToken, Progress.Slice(0m, 50m), IgnoreRewatches)
+                        .ConfigureAwait(false);
+                    var toPlexResult = await syncToPlex.SyncWatchedAsync(DryRun, SinceHours, Ratings, SyncProgress, Users, LibraryName, CancellationToken, Progress.Slice(50m, 100m)).ConfigureAwait(false);
+                    return SyncHelper.MergeSyncResults(toShokoResult, toPlexResult);
+                }
+
                 var result = Import
                     ? await syncToPlex.SyncWatchedAsync(DryRun, SinceHours, Ratings, SyncProgress, Users, LibraryName, CancellationToken, Progress).ConfigureAwait(false)
                     : await syncToShoko.SyncWatchedAsync(DryRun, SinceHours, Ratings, SyncProgress, Users, LibraryName, CancellationToken, Progress, IgnoreRewatches).ConfigureAwait(false);

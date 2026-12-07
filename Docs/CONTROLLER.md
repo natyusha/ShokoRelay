@@ -332,9 +332,11 @@ POST /shoko/import                                             -> RunShokoImport
 GET  /shoko/import/start                                       -> StartShokoImportNow
 
 GET  /sync-watched                                             -> SyncPlexWatched            (for preview/testing)
-     [?dryRun={true|false}&sinceHours={int}&ratings={true|false}&progress={true|false}&ignoreRewatches={true|false}&import={true|false}&users={All|Admin|Extra|Advanced|None}&libraryName={name}&queue={true|false}]
+     [?dryRun={true|false}&sinceHours={int}&ratings={true|false}&progress={true|false}&ignoreRewatches={true|false}&import={true|false}&bidirectional={true|false}]
+     [&users={All|Admin|Extra|Advanced|None}&libraryName={name}&queue={true|false}]
 POST /sync-watched                                             -> SyncPlexWatched
-     [?dryRun={true|false}&sinceHours={int}&ratings={true|false}&progress={true|false}&ignoreRewatches={true|false}&import={true|false}&users={All|Admin|Extra|Advanced|None}&libraryName={name}&queue={true|false}]
+     [?dryRun={true|false}&sinceHours={int}&ratings={true|false}&progress={true|false}&ignoreRewatches={true|false}&import={true|false}&bidirectional={true|false}]
+     [&users={All|Admin|Extra|Advanced|None}&libraryName={name}&queue={true|false}]
 
 GET  /sync-watched/start                                       -> StartWatchedSyncNow
 ```
@@ -352,7 +354,8 @@ GET  /sync-watched/start                                       -> StartWatchedSy
   - `ignoreRewatches`: (default to configuration) set to true/false to override the `Automation.ShokoSyncWatchedIgnoreRewatches` setting.
     - When enabled during a `Plex→Shoko` sync, unwatched Shoko episodes query Plex's `/status/sessions/history/all` endpoint.
     - This is done to use the earliest recorded `viewedAt` timestamp for `LastPlayedAt`.
-  - `import`: (default false) Direction: true for Plex←Shoko (Import to Plex), false for Plex→Shoko (Sync to Shoko).
+  - `import`: (default false) Direction: true for Plex←Shoko (Import to Plex), false for Plex→Shoko (Sync to Shoko). Ignored when `bidirectional` is true.
+  - `bidirectional`: (default false) set to true to synchronize in both directions sequentially (Plex→Shoko followed by Plex←Shoko).
   - `users`: (default to configuration) Restrict sync to specific user groups (`0: All`, `1: Admin`, `2: Extra`, `3: Advanced`, `4: None`). Defaults to configuration.
   - `libraryName`: (optional) restrict processing to a specific Plex library name (e.g. `Anime`).
     - If the library does not use Shoko Relay and it is a Plex to Shoko sync, a fallback mode which matches physical filenames instead of GUIDs will be used.

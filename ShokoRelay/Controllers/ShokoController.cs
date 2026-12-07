@@ -316,14 +316,14 @@ public class ShokoController(
     #endregion
 
     #region Watched Sync
-
     /// <summary>Synchronizes watched status between Plex and Shoko.</summary>
     /// <param name="dryRun">Whether to skip writes.</param>
     /// <param name="sinceHours">Optional lookback window in hours to limit processed items.</param>
     /// <param name="ratings">Whether to include ratings in the sync. Defaults to configuration.</param>
     /// <param name="progress">Whether to include playback progress in the sync. Defaults to configuration.</param>
     /// <param name="ignoreRewatches">Whether to ignore rewatches and resolve the earliest Plex watch date. Defaults to configuration.</param>
-    /// <param name="import">Direction: <c>true</c> for Plex←Shoko (Import to Plex), <c>false</c> for Plex→Shoko (Sync to Shoko).</param>
+    /// <param name="import">Direction: <c>true</c> for Plex←Shoko (Import to Plex), <c>false</c> for Plex→Shoko (Sync to Shoko). Ignored when <paramref name="bidirectional"/> is <c>true</c>.</param>
+    /// <param name="bidirectional">When <c>true</c>, synchronizes in both directions sequentially (Plex→Shoko followed by Plex←Shoko).</param>
     /// <param name="users">Optional override for the sync users configuration (0: All, 1: Admin, 2: Extra, 3: Advanced, 4: None). Defaults to configuration.</param>
     /// <param name="libraryName">Optional filter to restrict sync to a specific Plex library by name.</param>
     /// <param name="queue">When <c>true</c>, enqueues the job in Shoko's queue and returns immediately.</param>
@@ -338,6 +338,7 @@ public class ShokoController(
         [FromQuery] bool? progress = null,
         [FromQuery] bool? ignoreRewatches = null,
         [FromQuery] bool import = false,
+        [FromQuery] bool bidirectional = false,
         [FromQuery] SyncUserType? users = null,
         [FromQuery] string? libraryName = null,
         [FromQuery] bool queue = false
@@ -352,6 +353,7 @@ public class ShokoController(
                 job.SyncProgress = progress;
                 job.IgnoreRewatches = ignoreRewatches;
                 job.Import = import;
+                job.Bidirectional = bidirectional;
                 job.Users = users;
                 job.LibraryName = libraryName;
             });
