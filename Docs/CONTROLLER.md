@@ -316,6 +316,8 @@ GET  /vfs/tree?refresh={true|false}                            -> GetVfsTree
 - `Advanced.AnimeThemesRootPath` can be set to an absolute path when VFS generation uses hard links (`HardLinks`, or `Automatic` on Windows); otherwise it acts as a per-root folder name.
   - When an absolute path is active, all themes are served from that single directory and `Advanced.AnimeThemesCrossRootMode` is bypassed (cross-volume links fall back to symbolic links).
 - `Advanced.CollectionImagesRootPath` can be set to either a per-root folder name or an absolute path in any VFS generation mode.
+- `Advanced.AnimeThemesMp3Folders` is seeded with `[]` in `preferences.json` by default (leaving it empty scans all VFS-enabled managed folders).
+  - It accepts folder paths, relative subfolders, or Shoko managed folder names/IDs to restrict scheduled `Theme.mp3` generation.
 - `Advanced.SubtitleLanguageMappings` is seeded with `"OriginalTag": ""` in `preferences.json` by default.
 
 ---

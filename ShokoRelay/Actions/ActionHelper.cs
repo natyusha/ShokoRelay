@@ -2,6 +2,8 @@ using Shoko.Abstractions.Actions;
 using Shoko.Abstractions.ScheduledActions;
 using Shoko.Abstractions.ScheduledActions.Services;
 using ShokoRelay.Actions.Scheduled;
+using ShokoRelay.Controllers;
+using ShokoRelay.Services;
 using ShokoRelay.Sync;
 
 namespace ShokoRelay.Actions;
@@ -150,6 +152,47 @@ public static class ActionScheduleHelper
             },
             cancellationToken
         );
+    }
+
+    /// <summary>Executes missing-file purging and safe Plex trash emptying, returning the consolidated report payload.</summary>
+    /// <param name="shokoImportService">Shoko import service.</param>
+    /// <param name="plexClient">Plex client.</param>
+    /// <param name="dryRun">Whether to preview without removing records or emptying trash.</param>
+    /// <param name="trashOnly">Whether to skip Shoko database purging and only evaluate/empty Plex trash.</param>
+    /// <param name="threshold">Optional percentage threshold override for Plex trash emptying.</param>
+    /// <param name="progress">Optional progress reporter (0 to 100).</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A <see cref="ShokoController.PurgeMissingResult"/> summarizing the run.</returns>
+    public static async Task<ShokoController.PurgeMissingResult> RunPurgeMissingAsync(
+        ShokoImportService shokoImportService,
+        PlexClient plexClient,
+        bool dryRun,
+        bool trashOnly,
+        int? threshold,
+        IProgress<decimal>? progress,
+        CancellationToken cancellationToken
+    )
+    {
+        var skippedOfflineFolders = new List<string>();
+        List<string> removed = trashOnly ? [] : [.. await shokoImportService.PurgeMissingFilesAsync(dryRun, cancellationToken, skippedOfflineFolders).ConfigureAwait(false)];
+        progress?.Report(50);
+
+        var plexRemoved = new List<string>();
+        var plexMessages = new List<string>();
+        int effectiveThreshold = threshold ?? Settings.Advanced.EmptyPlexTrashThreshold;
+
+        if (effectiveThreshold > 0 && plexClient.IsEnabled)
+            foreach (var target in plexClient.GetConfiguredTargets())
+            {
+                var (_, trashed, message) = await plexClient.EmptyTrashWithSafetyAsync(target, effectiveThreshold, dryRun, cancellationToken).ConfigureAwait(false);
+                plexMessages.Add($"[{target.Title}] {message}");
+                if (trashed.Count > 0)
+                    plexRemoved.AddRange(trashed.Select(item => $"[{target.Title}] {item}"));
+            }
+        else if (trashOnly)
+            plexMessages.Add("Empty Plex Trash is disabled. Configure a threshold under Provider Settings > Advanced or pass 'threshold=N'.");
+
+        return new ShokoController.PurgeMissingResult(dryRun, trashOnly, removed.Count, removed, plexRemoved, plexMessages, skippedOfflineFolders);
     }
 
     #endregion

@@ -258,128 +258,24 @@ public class AnimeThemesMp3Generator(
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="progress">Optional progress reporter (0 to 100).</param>
     /// <returns>A batch result object.</returns>
-    public async Task<ThemeMp3BatchResult> ProcessBatchAsync(AnimeThemesMp3Query query, CancellationToken cancellationToken, IProgress<decimal>? progress = null)
+    public Task<ThemeMp3BatchResult> ProcessBatchAsync(AnimeThemesMp3Query query, CancellationToken cancellationToken, IProgress<decimal>? progress = null)
     {
         string root = query.Path ?? "";
         if (!fileSystem.DirectoryExists(root))
         {
             logger.LogWarning("AnimeThemes MP3: Batch root not found -> {Root}", root);
-            return new ThemeMp3BatchResult(root, [new(root, "error", "Batch root not found.")], 0, 0, 1);
+            return Task.FromResult(new ThemeMp3BatchResult(root, [new(root, "error", "Batch root not found.")], 0, 0, 1));
         }
 
         if (VfsHelper.IsInVfsRoot(root, out string vfsRoot))
         {
             string message = $"Cannot execute batch generation inside the VFS directory '{vfsRoot}'. Target your physical managed folder instead.";
             logger.LogWarning("AnimeThemes MP3: {Message}", message);
-            return new ThemeMp3BatchResult(root, [new(root, "error", message)], 0, 0, 1);
+            return Task.FromResult(new ThemeMp3BatchResult(root, [new(root, "error", message)], 0, 0, 1));
         }
 
-        logger.LogInformation("AnimeThemes MP3: Starting batch generation for root -> {Root}", root);
-        var (results, processed, skipped, errors) = (new List<ThemeMp3OperationResult>(), 0, 0, 0);
-
-        // Scan recursively for directories that hold videos directly (or via immediate Season/Specials subfolders), pruning ignored/VFS paths before descending
-        string? managedRoot = VfsShared
-            .GetManagedFolderPaths(videoService)
-            .Select(path => VfsShared.TrimRoot(path, fullPath: true)!)
-            .OrderByDescending(path => path.Length)
-            .FirstOrDefault(path => string.Equals(root, path, VfsShared.PathComparison) || VfsShared.IsPathUnderDirectory(root, path));
-        string ignoreBaseRoot = managedRoot ?? root;
-
-        var ignoredNames = VfsShared.GetIgnoredFolderNames(Settings);
-        var candidateDirs = new List<string>();
-        if (!VfsShared.IsPathIgnored(root, videoService, Settings, ignoredNames, relativeTo: ignoreBaseRoot, isDirectory: true, fileSystem: fileSystem))
-        {
-            candidateDirs.Add(root);
-            candidateDirs.AddRange(
-                fileSystem.GetDirectoryPaths(
-                    root,
-                    new FileSystemListingOptions
-                    {
-                        Recursive = true,
-                        Filter = entry => !VfsShared.IsPathIgnored(entry.Path, videoService, Settings, ignoredNames, relativeTo: ignoreBaseRoot, isDirectory: true, fileSystem: fileSystem),
-                    },
-                    cancellationToken
-                )
-            );
-        }
-        var candidateSet = candidateDirs.ToHashSet(VfsShared.PathComparer);
-
-        var folders = candidateDirs
-            .Where(dir =>
-            {
-                if (VfsHelper.IsSeasonSubfolder(Path.GetFileName(dir)) && Path.GetDirectoryName(dir) is { Length: > 0 } parentDir && candidateSet.Contains(parentDir))
-                    return false;
-
-                bool IsEligibleVideo(string file) =>
-                    videoService.IsAllowedVideoExtension(file) && !VfsShared.IsPathIgnored(file, videoService, Settings, ignoredNames, relativeTo: ignoreBaseRoot, fileSystem: fileSystem);
-
-                return fileSystem.GetFilePaths(dir, cancellationToken: cancellationToken).Any(IsEligibleVideo)
-                    || fileSystem
-                        .GetDirectoryPaths(dir, cancellationToken: cancellationToken)
-                        .Where(subDir =>
-                            VfsHelper.IsSeasonSubfolder(Path.GetFileName(subDir))
-                            && !VfsShared.IsPathIgnored(subDir, videoService, Settings, ignoredNames, relativeTo: ignoreBaseRoot, isDirectory: true, fileSystem: fileSystem)
-                        )
-                        .SelectMany(subDir => fileSystem.GetFilePaths(subDir, cancellationToken: cancellationToken))
-                        .Any(IsEligibleVideo);
-            })
-            .ToList();
-
-        var processedSeries = new ConcurrentDictionary<int, byte>();
-        var newlyGenerated = new ConcurrentBag<(string Folder, string Slug)>();
-        var seriesIdsToRefresh = new ConcurrentBag<int>();
-        bool wasCancelled = false;
-        var itemProgress = progress.Throttle().ForItems(folders.Count);
-        itemProgress.Report(0);
-
-        try
-        {
-            await Parallel.ForEachAsync(folders, DefaultParallelOptions(cancellationToken), async (folder, token) =>
-            {
-                try
-                {
-                    var processResult = await ProcessSingleAsync(query with { Path = folder, Batch = true }, processedSeries, token).ConfigureAwait(false);
-                    lock (results)
-                    {
-                        results.Add(processResult);
-                        if (processResult.Status == "ok")
-                        {
-                            processed++;
-                            if (!string.IsNullOrWhiteSpace(processResult.Folder))
-                                newlyGenerated.Add((processResult.Folder, AnimeThemesHelper.StandardizeSlug(processResult.Slug)));
-                            if (!string.IsNullOrEmpty(processResult.VfsLinkPath) && processResult.SeriesId is > 0)
-                                seriesIdsToRefresh.Add(processResult.SeriesId.Value);
-                        }
-                        else if (processResult.Status == "skipped")
-                            skipped++;
-                        else
-                            errors++;
-                    }
-                }
-                finally
-                {
-                    itemProgress.Increment();
-                }
-            });
-        }
-        catch (OperationCanceledException)
-        {
-            wasCancelled = true;
-            logger.LogInformation("AnimeThemes MP3: Batch generation cancelled -> flushing {Count} generated theme(s) to cache...", newlyGenerated.Count);
-            lock (results)
-                results.Add(new(root, "cancelled", "Batch generation was cancelled."));
-        }
-        finally
-        {
-            if (!newlyGenerated.IsEmpty)
-                AddBatchToThemeMp3Cache(newlyGenerated);
-        }
-
-        if (!wasCancelled && !seriesIdsToRefresh.IsEmpty && plexClient.IsEnabled && !Settings.Advanced.DisableVfsGeneration)
-            RefreshGeneratedSeriesInPlex([.. seriesIdsToRefresh.Distinct()]);
-
-        logger.LogInformation("AnimeThemes MP3: Batch generation {Status} -> {Processed} processed, {Skipped} skipped, {Errors} errors", wasCancelled ? "cancelled" : "finished", processed, skipped, errors);
-        return new ThemeMp3BatchResult(root, results, processed, skipped, errors);
+        var folders = DiscoverEligibleFolders(root, cancellationToken);
+        return ExecuteFoldersBatchAsync(folders, query, root, cancellationToken, progress);
     }
 
     /// <summary>Handles a single folder request, downloading and converting the selected theme to an MP3.</summary>
@@ -798,6 +694,195 @@ public class AnimeThemesMp3Generator(
                     logger.LogWarning(exception, "AnimeThemes MP3: Failed to trigger Plex refresh for series [{LocalId}]", seriesId);
                 }
         });
+    }
+
+    /// <summary>Resolves the physical directories targeted by the scheduled AnimeThemes MP3 generation action.</summary>
+    /// <returns>A deduplicated list of existing, non-VFS target directory paths.</returns>
+    public List<string> ResolveScheduledTargetFolders()
+    {
+        var configured = Settings.Advanced.AnimeThemesMp3Folders;
+        var vfsFolders = (videoService.GetAllManagedFolders() ?? []).Where(VfsShared.IsVfsEnabledFolder).ToList();
+        if (configured is not { Count: > 0 })
+            return [.. vfsFolders.Select(folder => VfsShared.TrimRoot(folder.Path)).OfType<string>().Where(fileSystem.DirectoryExists).Distinct(VfsShared.PathComparer)];
+
+        var resolved = new List<string>();
+        foreach (var rawEntry in configured)
+        {
+            string entry = (rawEntry ?? string.Empty).Trim();
+            if (entry.Length == 0)
+                continue;
+
+            var matchedManaged = vfsFolders.FirstOrDefault(folder =>
+                string.Equals(folder.Name, entry, StringComparison.OrdinalIgnoreCase) || string.Equals(folder.ID.ToString(), entry, StringComparison.OrdinalIgnoreCase)
+            );
+            if (matchedManaged?.Path is { Length: > 0 } managedPath && VfsShared.TrimRoot(managedPath) is { Length: > 0 } normalizedManaged && fileSystem.DirectoryExists(normalizedManaged))
+            {
+                resolved.Add(normalizedManaged);
+                continue;
+            }
+
+            if (Path.IsPathRooted(entry))
+            {
+                string fullPath = VfsShared.TrimRoot(entry, fullPath: true)!;
+                if (!VfsHelper.IsInVfsRoot(fullPath, out _) && fileSystem.DirectoryExists(fullPath))
+                    resolved.Add(fullPath);
+                else
+                    logger.LogWarning("AnimeThemes MP3: Ignoring scheduled folder '{Path}' (missing or inside VFS root).", entry);
+                continue;
+            }
+
+            string normalizedRelative = VfsShared.NormalizeSeparators(entry).TrimLeadingSlashes();
+            foreach (var folder in vfsFolders)
+            {
+                if (string.IsNullOrWhiteSpace(folder.Path))
+                    continue;
+
+                string candidate = Path.GetFullPath(Path.Combine(folder.Path, normalizedRelative));
+                if (VfsShared.IsPathUnderDirectory(candidate, folder.Path) && !VfsHelper.IsInVfsRoot(candidate, out _) && fileSystem.DirectoryExists(candidate))
+                    resolved.Add(VfsShared.TrimRoot(candidate)!);
+            }
+        }
+
+        return [.. resolved.Distinct(VfsShared.PathComparer)];
+    }
+
+    /// <summary>Runs batch MP3 generation across all scheduled target folders, deduplicating series across directories.</summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="progress">Optional progress reporter (0 to 100).</param>
+    /// <returns>An aggregated <see cref="ThemeMp3BatchResult"/> covering all scanned folders.</returns>
+    public Task<ThemeMp3BatchResult> ProcessScheduledBatchAsync(CancellationToken cancellationToken, IProgress<decimal>? progress = null)
+    {
+        var roots = ResolveScheduledTargetFolders();
+        if (roots.Count == 0)
+            return Task.FromResult(new ThemeMp3BatchResult(string.Empty, [new(string.Empty, "error", "No eligible folders found.")], 0, 0, 1));
+
+        string reportRoot = roots.Count == 1 ? roots[0] : string.Join(", ", roots);
+        var folders = roots.SelectMany(root => DiscoverEligibleFolders(root, cancellationToken)).Distinct(VfsShared.PathComparer).ToList();
+        return ExecuteFoldersBatchAsync(folders, new AnimeThemesMp3Query(null, null, 0, Batch: true, Force: false, Seasonal: false), reportRoot, cancellationToken, progress);
+    }
+
+    /// <summary>Discovers directories under <paramref name="root"/> that hold eligible non-ignored video files directly or via Season/Specials subfolders.</summary>
+    /// <param name="root">The physical directory root to scan.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The list of eligible physical series directories.</returns>
+    private List<string> DiscoverEligibleFolders(string root, CancellationToken cancellationToken)
+    {
+        // Scan recursively for directories that hold videos directly (or via immediate Season/Specials subfolders), pruning ignored/VFS paths before descending
+        string? managedRoot = VfsShared
+            .GetManagedFolderPaths(videoService)
+            .Select(path => VfsShared.TrimRoot(path, fullPath: true)!)
+            .OrderByDescending(path => path.Length)
+            .FirstOrDefault(path => string.Equals(root, path, VfsShared.PathComparison) || VfsShared.IsPathUnderDirectory(root, path));
+        string ignoreBaseRoot = managedRoot ?? root;
+
+        var ignoredNames = VfsShared.GetIgnoredFolderNames(Settings);
+        var candidateDirs = new List<string>();
+        if (!VfsShared.IsPathIgnored(root, videoService, Settings, ignoredNames, relativeTo: ignoreBaseRoot, isDirectory: true, fileSystem: fileSystem))
+        {
+            candidateDirs.Add(root);
+            candidateDirs.AddRange(
+                fileSystem.GetDirectoryPaths(
+                    root,
+                    new FileSystemListingOptions
+                    {
+                        Recursive = true,
+                        Filter = entry => !VfsShared.IsPathIgnored(entry.Path, videoService, Settings, ignoredNames, relativeTo: ignoreBaseRoot, isDirectory: true, fileSystem: fileSystem),
+                    },
+                    cancellationToken
+                )
+            );
+        }
+        var candidateSet = candidateDirs.ToHashSet(VfsShared.PathComparer);
+
+        return
+        [
+            .. candidateDirs.Where(dir =>
+            {
+                if (VfsHelper.IsSeasonSubfolder(Path.GetFileName(dir)) && Path.GetDirectoryName(dir) is { Length: > 0 } parentDir && candidateSet.Contains(parentDir))
+                    return false;
+
+                bool IsEligibleVideo(string file) =>
+                    videoService.IsAllowedVideoExtension(file) && !VfsShared.IsPathIgnored(file, videoService, Settings, ignoredNames, relativeTo: ignoreBaseRoot, fileSystem: fileSystem);
+
+                return fileSystem.GetFilePaths(dir, cancellationToken: cancellationToken).Any(IsEligibleVideo)
+                    || fileSystem
+                        .GetDirectoryPaths(dir, cancellationToken: cancellationToken)
+                        .Where(subDir =>
+                            VfsHelper.IsSeasonSubfolder(Path.GetFileName(subDir))
+                            && !VfsShared.IsPathIgnored(subDir, videoService, Settings, ignoredNames, relativeTo: ignoreBaseRoot, isDirectory: true, fileSystem: fileSystem)
+                        )
+                        .SelectMany(subDir => fileSystem.GetFilePaths(subDir, cancellationToken: cancellationToken))
+                        .Any(IsEligibleVideo);
+            }),
+        ];
+    }
+
+    /// <summary>Executes batch MP3 generation across a pre-resolved list of candidate series directories.</summary>
+    /// <param name="folders">The eligible physical directories to process.</param>
+    /// <param name="query">Query options governing slug, offset, force, and seasonal filtering.</param>
+    /// <param name="reportRoot">Display root path recorded on the returned batch result.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="progress">Optional progress reporter (0 to 100).</param>
+    /// <returns>A batch result object.</returns>
+    private async Task<ThemeMp3BatchResult> ExecuteFoldersBatchAsync(List<string> folders, AnimeThemesMp3Query query, string reportRoot, CancellationToken cancellationToken, IProgress<decimal>? progress)
+    {
+        logger.LogInformation("AnimeThemes MP3: Starting batch generation for root -> {Root}", reportRoot);
+        var (results, processed, skipped, errors) = (new List<ThemeMp3OperationResult>(), 0, 0, 0);
+        var processedSeries = new ConcurrentDictionary<int, byte>();
+        var newlyGenerated = new ConcurrentBag<(string Folder, string Slug)>();
+        var seriesIdsToRefresh = new ConcurrentBag<int>();
+        bool wasCancelled = false;
+        var itemProgress = progress.Throttle().ForItems(folders.Count);
+        itemProgress.Report(0);
+
+        try
+        {
+            await Parallel.ForEachAsync(folders, DefaultParallelOptions(cancellationToken), async (folder, token) =>
+            {
+                try
+                {
+                    var processResult = await ProcessSingleAsync(query with { Path = folder, Batch = true }, processedSeries, token).ConfigureAwait(false);
+                    lock (results)
+                    {
+                        results.Add(processResult);
+                        if (processResult.Status == "ok")
+                        {
+                            processed++;
+                            if (!string.IsNullOrWhiteSpace(processResult.Folder))
+                                newlyGenerated.Add((processResult.Folder, AnimeThemesHelper.StandardizeSlug(processResult.Slug)));
+                            if (!string.IsNullOrEmpty(processResult.VfsLinkPath) && processResult.SeriesId is > 0)
+                                seriesIdsToRefresh.Add(processResult.SeriesId.Value);
+                        }
+                        else if (processResult.Status == "skipped")
+                            skipped++;
+                        else
+                            errors++;
+                    }
+                }
+                finally
+                {
+                    itemProgress.Increment();
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            wasCancelled = true;
+            logger.LogInformation("AnimeThemes MP3: Batch generation cancelled -> flushing {Count} generated theme(s) to cache...", newlyGenerated.Count);
+            lock (results)
+                results.Add(new(reportRoot, "cancelled", "Batch generation was cancelled."));
+        }
+        finally
+        {
+            if (!newlyGenerated.IsEmpty)
+                AddBatchToThemeMp3Cache(newlyGenerated);
+        }
+
+        if (!wasCancelled && !seriesIdsToRefresh.IsEmpty && plexClient.IsEnabled && !Settings.Advanced.DisableVfsGeneration)
+            RefreshGeneratedSeriesInPlex([.. seriesIdsToRefresh.Distinct()]);
+
+        logger.LogInformation("AnimeThemes MP3: Batch generation {Status} -> {Processed} processed, {Skipped} skipped, {Errors} errors", wasCancelled ? "cancelled" : "finished", processed, skipped, errors);
+        return new ThemeMp3BatchResult(reportRoot, results, processed, skipped, errors);
     }
 
     #endregion

@@ -294,6 +294,7 @@ public partial class ConfigProvider : IDisposable
             NormalizePathMappings(loaded);
             NormalizeHardlinkedVfsPaths(loaded, _logger);
             NormalizeSubtitleMappings(loaded);
+            NormalizeAnimeThemesMp3Folders(loaded);
             NormalizeCsvFields(loaded);
             NormalizeSettings(loaded, _logger);
 
@@ -413,6 +414,7 @@ public partial class ConfigProvider : IDisposable
         NormalizePathMappings(settings);
         NormalizeHardlinkedVfsPaths(settings, _logger);
         NormalizeSubtitleMappings(settings);
+        NormalizeAnimeThemesMp3Folders(settings);
         NormalizeCsvFields(settings);
         lock (_settingsLock)
         {
@@ -678,7 +680,7 @@ public partial class ConfigProvider : IDisposable
         {
             if (prop.PropertyType == typeof(string) && string.IsNullOrWhiteSpace(prop.GetValue(objectValue) as string) && prop.GetCustomAttribute<DefaultValueAttribute>() is { } defaultAttr)
                 prop.SetValue(objectValue, defaultAttr.Value);
-            else if (prop.PropertyType.IsClass && prop.PropertyType != typeof(string) && !typeof(IDictionary).IsAssignableFrom(prop.PropertyType) && prop.GetValue(objectValue) is { } nestedObject)
+            else if (prop.PropertyType.IsClass && prop.PropertyType != typeof(string) && !typeof(IEnumerable).IsAssignableFrom(prop.PropertyType) && prop.GetValue(objectValue) is { } nestedObject)
                 ApplyDefaultValues(nestedObject);
         }
     }
@@ -756,6 +758,18 @@ public partial class ConfigProvider : IDisposable
 
         settings.Advanced.HardlinkedVfsPath = normalized;
     }
+
+    /// <summary>Normalizes the configured folder list for scheduled AnimeThemes MP3 generation by trimming and deduplicating entries.</summary>
+    /// <param name="settings">The relay configuration instance to update.</param>
+    private static void NormalizeAnimeThemesMp3Folders(RelayConfig settings) =>
+        settings.Advanced.AnimeThemesMp3Folders = [
+            .. (settings.Advanced.AnimeThemesMp3Folders ?? [])
+                .Select(entry => (entry ?? string.Empty).Trim())
+                .Where(entry => entry.Length > 0)
+                .Select(entry => Path.IsPathRooted(entry) ? VfsShared.TrimRoot(entry) ?? entry : VfsShared.NormalizeSeparators(entry).TrimSlashes())
+                .Where(entry => entry.Length > 0)
+                .Distinct(VfsShared.PathComparer),
+        ];
 
     /// <summary>Normalizes the subtitle language mappings to ensure they are case-insensitive while preserving priority order, seeding a template entry when empty.</summary>
     /// <param name="settings">The relay configuration instance to update.</param>

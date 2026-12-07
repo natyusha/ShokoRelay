@@ -663,6 +663,11 @@ public class AdvancedConfig
     [Browsable(false)]
     public Dictionary<string, string> HardlinkedVfsPath { get; set; } = new(StringComparer.OrdinalIgnoreCase) { ["ManagedFolderName"] = "" };
 
+    /// <summary>Optional list of folder paths, relative subfolders, or Shoko managed folder names/IDs restricting scheduled AnimeThemes MP3 generation (empty scans all VFS-enabled managed folders).</summary>
+    [Display(Name = "AnimeThemes MP3 Folders", Description = "Optional folder paths, relative subfolders, or managed folder names/IDs restricting scheduled Theme.mp3 generation")]
+    [Browsable(false)]
+    public List<string> AnimeThemesMp3Folders { get; set; } = [];
+
     /// <summary>Whether to require language codes on subtitle files for them to be copied to the VFS.</summary>
     [Display(Name = "Require Subtitle Language Codes", Description = "Enable to require language codes on subtitle files for them to be copied to the VFS")]
     [DefaultValue(false)]
