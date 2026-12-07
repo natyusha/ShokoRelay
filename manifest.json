@@ -16,6 +16,34 @@
   "icon_url": "https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Assets/shoko-relay-icon.png",
   "releases": [
     {
+      "version": "1.0.7",
+      "tag": "v1.0.7",
+      "source_revision": "93dcd08b25d5f4437073726daf0b3d8e9c548263",
+      "released_at": "2026-12-07T20:17:15Z",
+      "channel": "Stable",
+      "release_notes": "This release adds several new scheduled actions to Shoko's Web UI. They are set to \"manual only\" by default and can be configured to run on whatever schedule is desired.\r\n\r\n**Changes:**\r\n- Added a bidirectional option to the watched state sync API to sync both directions sequentially in a single run\r\n- Added new scheduled actions for Shoko-to-Plex and bidirectional watched state syncing\r\n- Added scheduled actions for VFS Audit, Purging Missing Files, and Theme.mp3 Audit\r\n- Added a scheduled action for Theme.mp3 generation, along with a setting (`AnimeThemesMp3Folders`) to restrict generation to specific folders\r\n- Added a scheduled action to automatically download the 10 most recently added AnimeThemes videos (if they are not already downloaded)\r\n- Improved VFS link error handling and diagnostic reporting for failed links\r\n- Updated documentation and dashboard help links\r\n- Split some larger .cs files into smaller chunks\r\n\r\n**Full Changelog**: https://github.com/natyusha/ShokoRelay/compare/v1.0.6...v1.0.7",
+      "archives": [
+        {
+          "runtime": "linux-arm64",
+          "abstraction": "6.0.1",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.7/ShokoRelay-v1.0.7_linux-arm64.zip",
+          "checksum": "sha256:ac9910e9ea5ce4011b0f480fba7445407e4e408e7f1aac78874ddac43becf8be"
+        },
+        {
+          "runtime": "linux-x64",
+          "abstraction": "6.0.1",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.7/ShokoRelay-v1.0.7_linux-x64.zip",
+          "checksum": "sha256:e1bb8eeb63021d53e07fcb262d245fc8aedb5c88ac5210d099284f134740148b"
+        },
+        {
+          "runtime": "win-x64",
+          "abstraction": "6.0.1",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.0.7/ShokoRelay-v1.0.7_win-x64.zip",
+          "checksum": "sha256:e52cabb77752976c1340f768728c9ba0a1a7df274e26236f47c424e85dfc662b"
+        }
+      ]
+    },
+    {
       "version": "1.0.6",
       "tag": "v1.0.6",
       "source_revision": "94c5e72288fc05afacedd046603e54b1236400db",
