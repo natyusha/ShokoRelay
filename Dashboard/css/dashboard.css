@@ -189,6 +189,16 @@
   visibility: hidden;
   opacity: 0;
 }
+.sync-users-row > .w100 {
+  flex: 1;
+  min-width: 100px;
+  max-width: none;
+}
+.sync-users-row > div:last-child {
+  flex: 0 1 300px;
+  width: 300px;
+  min-width: 0;
+}
 .sync-mappings-header {
   display: flex;
   justify-content: space-between;

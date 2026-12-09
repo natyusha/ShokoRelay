@@ -3,13 +3,40 @@
  * @description Dedicated logic for building and persisting the Provider Settings form on the Shoko Relay dashboard.
  */
 (() => {
-  const { configUrl, element, esc, fetchJson, showToast, copyToClipboard, getValueByPath, setValueByPath, openModal, bindConfig, unwrapConfig, saveSettings } = window._sr;
+  const { configUrl, element, esc, fetchJson, showToast, getValueByPath, setValueByPath, openModal, bindConfig, unwrapConfig, saveSettings } = window._sr;
 
   // #region Config Helpers
   /** @type {Object[]} Cached property schema array retrieved from /config/schema. */
   let cachedSchema = [];
   /** @type {Object|null} Active configuration object synchronized with the settings form. */
   let cachedConfig = null;
+
+  /**
+   * Copies text to the system clipboard, falling back to a temporary textarea when navigator.clipboard is unavailable over HTTP.
+   * @param {string} text - The text string to copy.
+   * @returns {Promise<boolean>} True if copying succeeded; otherwise false.
+   */
+  async function copyToClipboard(text) {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {}
+    }
+
+    const tempArea = document.createElement("textarea");
+    tempArea.value = text;
+    tempArea.style.position = "fixed";
+    tempArea.style.opacity = "0";
+    document.body.appendChild(tempArea);
+    tempArea.select();
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch {}
+    tempArea.remove();
+    return copied;
+  }
 
   /**
    * Escapes route-delimiter and multiline characters into \uXXXX tokens safe for single-segment /options/ URLs.

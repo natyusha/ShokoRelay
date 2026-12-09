@@ -33,6 +33,20 @@
     element("plex-login")?.remove();
     withButtonAction("plex-start", startPlexAuth);
   }
+
+  /**
+   * Formats a Shoko Relay Plex agent scheme into a concise display label.
+   * @param {string} agent - The full Plex metadata agent identifier.
+   * @returns {string} A concise human-readable agent label.
+   */
+  function formatAgentLabel(agent) {
+    if (!agent) return "Unknown Agent";
+    if (agent === "tv.plex.agents.custom.shoko") return "Shoko Relay";
+    if (agent === "tv.plex.agents.custom.shoko.movie") return "Shoko Relay Movie";
+    if (agent.startsWith("tv.plex.agents.custom.shoko.movie.")) return `Movie: ${agent.slice("tv.plex.agents.custom.shoko.movie.".length)}`;
+    if (agent.startsWith("tv.plex.agents.custom.shoko.")) return `Options: ${agent.slice("tv.plex.agents.custom.shoko.".length)}`;
+    return agent;
+  }
   // #endregion
 
   // #region Logic
@@ -133,6 +147,40 @@
       if (libraryStatus.dataset.tooltipText !== undefined) libraryStatus.dataset.tooltipText = libraryNames;
       else if (libraryNames) libraryStatus.title = libraryNames;
       else libraryStatus.removeAttribute("title");
+    }
+
+    const librariesSelect = element("plex-libraries-select");
+    if (librariesSelect) {
+      const libraries = plex.DiscoveredLibraries || [];
+      librariesSelect.innerHTML = "";
+      if (!isLinked || libraries.length === 0) {
+        librariesSelect.add(new Option(isLinked ? "No Shoko Relay libraries detected" : "Start Plex Auth to discover libraries", ""));
+        librariesSelect.disabled = true;
+        librariesSelect.onchange = null;
+        if (librariesSelect.dataset.tooltipText !== undefined) librariesSelect.dataset.tooltipText = "";
+        else librariesSelect.removeAttribute("title");
+      } else {
+        librariesSelect.disabled = false;
+        libraries.forEach((library, index) => {
+          const serverName = library.ServerName || "Plex";
+          const agentLabel = formatAgentLabel(library.Agent);
+          librariesSelect.add(new Option(`${serverName} \u2014 ${library.Title} (${agentLabel})`, String(index)));
+        });
+
+        /**
+         * Updates the discovered libraries dropdown tooltip with the selected library's server URL and agent identifier.
+         * @returns {void}
+         */
+        const updateLibraryTooltip = () => {
+          const selected = libraries[Number(librariesSelect.value) || 0];
+          const tip = selected ? `${selected.ServerUrl || "Unknown URL"} | Agent: ${selected.Agent || "Unknown"}` : "";
+          if (librariesSelect.dataset.tooltipText !== undefined) librariesSelect.dataset.tooltipText = tip;
+          else if (tip) librariesSelect.title = tip;
+        };
+
+        librariesSelect.onchange = updateLibraryTooltip;
+        updateLibraryTooltip();
+      }
     }
 
     // Resolve the Plex Web App link dynamically from discovered targets

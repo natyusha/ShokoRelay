@@ -152,7 +152,8 @@ textarea {
 .clear label {
   white-space: nowrap;
 }
-.clear input {
+.clear input,
+.clear select {
   margin-bottom: 0;
 }
 button {
