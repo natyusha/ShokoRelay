@@ -480,6 +480,7 @@
         body: JSON.stringify(cleanConfig),
       });
       if (!response.isOk) toastOperation(response, "Settings Save");
+      else if (response.data?.scheduleStatus) window._sr.updateScheduleIndicators?.(response.data.scheduleStatus);
       return response;
     });
     pendingSettingsSave = run.catch(() => {});

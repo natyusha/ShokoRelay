@@ -218,6 +218,7 @@ com.plexapp.agents.shokorelay
 - **Import Int.** An input which will schedule Shoko to import new or unrecognized files every `N` hours
   - Make sure **Settings > Scheduled Actions > Download Missing Linked Metadata** has no triggers (manual only) if you use this
 - The scheduled tasks above can be disabled by setting their configured interval to `0`.
+  - If a schedule is modified directly in Shoko's **Settings > Scheduled Actions**, the corresponding interval field (`Plex Int.`, `Sync Int.`, or `Import Int.`) is highlighted in yellow on the dashboard until Relay settings are saved or Shoko Server restarts (which reapplies Relay's schedule).
 
 #### Run Plex Automation Now
 
@@ -271,7 +272,7 @@ Applying a hyphenated suffix to the image that matches Plex's naming conventions
 ### Shoko Actions
 
 - **Run Import** A button which will make shoko rescan all managed folders for new or unrecognized files
-- **Watch Sync Menu** A button which opens a modal (Sync Watched States Menu) allowing for watched state syncing from Plex to Shoko or Shoko to Plex
+- **Watch Sync Menu** A button which opens a modal (Sync Watched States Menu) allowing for watched state syncing from Plex to Shoko, Shoko to Plex, or bidirectionally
   - When **Ignore Rewatches** is enabled, `Plex → Shoko` syncs resolve the earliest recorded Plex play timestamp from `/status/sessions/history/all`
     - This applies to unwatched Shoko episodes and also causes `media.scrobble` webhooks to ignore episodes already watched in Shoko
   - There is also a **User Mappings** section available in the modal itself, showing per-Shoko-user inputs and a **Detect Plex Users** picker

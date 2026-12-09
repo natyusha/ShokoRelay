@@ -555,11 +555,14 @@
         <div class="modal-body">
           <div class="full">
             <label class="dir-label">Sync Direction<small></small></label>
-            <button id="sync-direction-toggle" class="direction-toggle" aria-pressed="false" title="Toggle Direction" aria-label="Direction: Plex to Shoko">
+            <button id="sync-direction-toggle" class="direction-toggle" data-mode="export" title="Plex to Shoko" aria-label="Direction: Plex to Shoko">
               <span class="dir-label">Plex</span>
               <span id="sync-direction-arrow" class="dir-chevron">
                 <svg id="dir-icon-right" class="dir-icon dir-icon-right" aria-hidden="true">
                   <use href="img/icons.svg#transfer-right"></use>
+                </svg>
+                <svg id="dir-icon-both" class="dir-icon dir-icon-both hidden" aria-hidden="true">
+                  <use href="img/icons.svg#transfer-both"></use>
                 </svg>
                 <svg id="dir-icon-left" class="dir-icon dir-icon-left hidden" aria-hidden="true">
                   <use href="img/icons.svg#transfer-left"></use>

@@ -56,8 +56,9 @@ GET  /reports/{fileName}                                       -> GetReport
 - `GetAssetFile` Serves static assets (JS, CSS, fonts, images) from the `dashboard` folder using MIME type mapping and path traversal boundary checks.
 - `GetConfig` returns the current configuration payload (JSON) used by the dashboard page.
   - The `ConfigProvider` handles serialization, sorting (Provider settings first in [RelayConfig.cs](https://github.com/natyusha/ShokoRelay/blob/master/ShokoRelay/Config/RelayConfig.cs) order), and sanitization. Structure is nested into `Automation`, `Playback`, and `Advanced`.
-  - This also includes `anidb_vfs_overrides.csv`, available WebUI `themes`, and local `shokoUsers` in the response as separate entries from the main payload.
-- `SaveConfig` persists automation/provider settings (tokens handled separately).
+  - This also includes `anidb_vfs_overrides.csv`, available WebUI `themes`, local `shokoUsers`, and `scheduleStatus` in the response as separate entries from the main payload.
+    - `scheduleStatus` indicates whether Shoko WebUI triggers differ from Relay settings.
+- `SaveConfig` persists automation/provider settings (tokens handled separately) and synchronizes Shoko's scheduled action triggers, returning the updated `scheduleStatus`.
   - `/config` does not expose the Plex token. Instead the response includes `PlexLibrary.HasToken`.
 - `GetConfigSchema` returns a JSON schema representation of `RelayConfig` properties.
   - Properties within the `AdvancedConfig` class are automatically flagged with `Advanced: true`.

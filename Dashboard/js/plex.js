@@ -114,6 +114,7 @@
     }
 
     const settings = window._sr.syncConfig(unwrapConfig(response.data));
+    window._sr.updateScheduleIndicators?.(response.data?.scheduleStatus);
     const plex = settings.PlexLibrary || {};
     const isLinked = !!plex.HasToken;
 

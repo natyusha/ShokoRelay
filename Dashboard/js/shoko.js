@@ -342,18 +342,29 @@
       const dryBtn = element("sync-dry-button");
       const dirToggle = element("sync-direction-toggle");
       const dirArrow = element("sync-direction-arrow");
+      const directionModes = ["export", "both", "import"];
+      const directionLabels = {
+        export: "Plex to Shoko",
+        both: "Bidirectional",
+        import: "Shoko to Plex",
+      };
 
-      /** @type {boolean} True if syncing Plex to Shoko, false for Shoko to Plex. */
-      let dirImport = localStorage.getItem("shoko-sync-direction") === "import";
+      const savedDirection = localStorage.getItem("shoko-sync-direction");
+      /** @type {"export"|"both"|"import"} Active watched sync direction mode. */
+      let syncDirection = directionModes.includes(savedDirection) ? savedDirection : "export";
 
       /**
-       * Updates the UI arrow and state based on the direction toggle.
+       * Updates the UI arrow, mode attribute, and accessibility label based on the active direction.
        * @returns {void}
        */
       const updateDir = () => {
-        dirToggle.setAttribute("aria-pressed", String(dirImport));
-        dirArrow.querySelector(".dir-icon-right")?.classList.toggle("hidden", dirImport);
-        dirArrow.querySelector(".dir-icon-left")?.classList.toggle("hidden", !dirImport);
+        dirToggle.setAttribute("data-mode", syncDirection);
+        dirToggle.setAttribute("aria-label", `Direction: ${directionLabels[syncDirection]}`);
+        if (dirToggle.dataset.tooltipText !== undefined) dirToggle.dataset.tooltipText = directionLabels[syncDirection];
+        else dirToggle.title = directionLabels[syncDirection];
+        dirArrow.querySelector(".dir-icon-right")?.classList.toggle("hidden", syncDirection !== "export");
+        dirArrow.querySelector(".dir-icon-both")?.classList.toggle("hidden", syncDirection !== "both");
+        dirArrow.querySelector(".dir-icon-left")?.classList.toggle("hidden", syncDirection !== "import");
       };
       updateDir();
       isDetectedUsersVisible = false;
@@ -361,9 +372,9 @@
       renderSyncUserMappings();
       const close = openModal(modal);
       dirToggle.onclick = () => {
-        dirImport = !dirImport;
+        syncDirection = window._sr.cycleMode(syncDirection, directionModes);
         updateDir();
-        localStorage.setItem("shoko-sync-direction", dirImport ? "import" : "export");
+        localStorage.setItem("shoko-sync-direction", syncDirection);
       };
 
       if (syncUsersSelect) window._sr.updateControlStates?.();
@@ -388,7 +399,8 @@
 
         const libraryName = element("sync-library")?.value.trim();
         if (libraryName) queryParams.set("libraryName", libraryName);
-        if (dirImport) queryParams.set("import", "true");
+        if (syncDirection === "both") queryParams.set("bidirectional", "true");
+        else if (syncDirection === "import") queryParams.set("import", "true");
 
         close();
         window._sr.runAction(triggerButton, async () => {

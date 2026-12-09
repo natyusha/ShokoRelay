@@ -495,7 +495,7 @@ button.loading:hover {
 }
 /* #endregion */
 
-/* #region MARK: Disabled Controls
+/* #region MARK: Disabled/Ovr Controls
 */
 .dsbld-wrap {
   display: flex;
@@ -537,6 +537,17 @@ label.shoko-checkbox:hover input:disabled + .shoko-checkbox-icon {
 }
 label.shoko-checkbox:hover input:disabled + .shoko-checkbox-icon .checked {
   fill: var(--hover-color);
+}
+.schedule-overridden label {
+  color: var(--warning-color);
+}
+.schedule-overridden label::after {
+  margin-left: 4px;
+  content: "*";
+  font-weight: 700;
+}
+.schedule-overridden input {
+  border-color: var(--warning-color);
 }
 /* #endregion */
 

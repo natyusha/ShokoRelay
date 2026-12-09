@@ -57,6 +57,41 @@
   }
 
   /**
+   * Highlights interval fields whose native Shoko WebUI triggers differ from Relay's configured settings.
+   * @param {Object|null|undefined} scheduleStatus - Schedule drift metadata returned by /config.
+   * @returns {void}
+   */
+  window._sr.updateScheduleIndicators = (scheduleStatus) => {
+    if (!scheduleStatus) return;
+    const scheduleFields = {
+      "plex-auto-frequency": scheduleStatus.plexAuto,
+      "shoko-sync-frequency": scheduleStatus.sync,
+      "shoko-import-frequency": scheduleStatus.import,
+    };
+
+    for (const [inputId, statusEntry] of Object.entries(scheduleFields)) {
+      const inputElement = element(inputId);
+      const wrapper = inputElement?.parentElement;
+      const label = wrapper?.querySelector(`label[for="${inputId}"]`);
+      if (!wrapper || !label) continue;
+
+      if (label.dataset.baseTooltip === undefined) label.dataset.baseTooltip = label.dataset.tooltipText || label.getAttribute("title") || "";
+      const isOverridden = !!statusEntry?.overridden;
+      wrapper.classList.toggle("schedule-overridden", isOverridden);
+
+      let tooltipText = label.dataset.baseTooltip;
+      if (isOverridden) {
+        const nextRunDate = statusEntry.nextRunAt ? new Date(statusEntry.nextRunAt) : null;
+        const nextRunText = nextRunDate && !Number.isNaN(nextRunDate.getTime()) ? ` Next run: ${nextRunDate.toLocaleString()}.` : "";
+        tooltipText = `${tooltipText} — Modified in Shoko WebUI (saving settings or restarting will overwrite it).${nextRunText}`;
+      }
+
+      if (label.dataset.tooltipText !== undefined) label.dataset.tooltipText = tooltipText;
+      else label.title = tooltipText;
+    }
+  };
+
+  /**
    * Serializes current non-advanced provider settings into a semicolon-delimited /options/ segment and builds all provider and webhook URLs.
    * @param {Object} config - The active configuration object.
    * @param {Object[]} schema - The property schema list from /config/schema.
@@ -671,6 +706,7 @@
     bindField("sync-users", "Automation.ShokoSyncWatchedUserType", "number");
     bindField("sync-user-mappings", "Automation.UserMappings", "text");
     window._sr.renderSyncUserMappings?.();
+    window._sr.updateScheduleIndicators?.(rawConfig.scheduleStatus);
     window._sr.initAtConfig?.(config, saveSettings);
     window._sr.updateControlStates(config);
   }

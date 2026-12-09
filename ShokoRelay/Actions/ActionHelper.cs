@@ -27,6 +27,36 @@ public static class ActionScheduleHelper
         Sync<PlexAutomationAction>(scheduledActionService, settings.Automation.PlexAutomationFrequencyHours, offset);
     }
 
+    /// <summary>Evaluates whether each Relay-managed scheduled action's active Shoko triggers differ from Relay's configured settings.</summary>
+    /// <param name="settings">The current relay configuration.</param>
+    /// <param name="scheduledActionService">The native scheduled action service.</param>
+    /// <returns>An object describing override status, trigger counts, and next scheduled execution timestamps for each interval.</returns>
+    public static object GetScheduleStatus(RelayConfig settings, IScheduledActionService scheduledActionService)
+    {
+        int offset = Math.Clamp(settings.Automation.UtcOffsetHours, -12, 14);
+
+        object BuildStatus<TAction>(int freqHours)
+            where TAction : class, IScheduledAction
+        {
+            var actionInfo = scheduledActionService.GetScheduledAction<TAction>();
+            var expected = BuildExpectedTriggers(freqHours, offset);
+            bool overridden = actionInfo != null && !TriggersMatch(actionInfo.Triggers, expected);
+            return new
+            {
+                overridden,
+                triggerCount = actionInfo?.Triggers.Count ?? 0,
+                nextRunAt = actionInfo?.NextRunAt,
+            };
+        }
+
+        return new
+        {
+            plexAuto = BuildStatus<PlexAutomationAction>(settings.Automation.PlexAutomationFrequencyHours),
+            sync = BuildStatus<PlexWatchedSyncAction>(settings.Automation.ShokoSyncWatchedFrequencyHours),
+            import = BuildStatus<ShokoImportAction>(settings.Automation.ShokoImportFrequencyHours),
+        };
+    }
+
     /// <summary>Translates a raw hour interval into optimal clock-aligned triggers and applies them if changed.</summary>
     /// <typeparam name="TAction">The scheduled action type to synchronize.</typeparam>
     /// <param name="scheduledActionService">The native scheduled action service.</param>
@@ -39,6 +69,17 @@ public static class ActionScheduleHelper
         if (actionInfo == null)
             return;
 
+        var triggers = BuildExpectedTriggers(freqHours, offset);
+        if (!TriggersMatch(actionInfo.Triggers, triggers))
+            scheduledActionService.SetTriggers(actionInfo.ID, triggers);
+    }
+
+    /// <summary>Builds the expected list of Shoko <see cref="ActionTrigger"/> entries for an interval and UTC offset.</summary>
+    /// <param name="freqHours">The configured interval in hours.</param>
+    /// <param name="offset">The configured UTC offset in hours.</param>
+    /// <returns>The expected trigger list.</returns>
+    private static List<ActionTrigger> BuildExpectedTriggers(int freqHours, int offset)
+    {
         var triggers = new List<ActionTrigger>();
         if (freqHours > 0)
         {
@@ -57,13 +98,14 @@ public static class ActionScheduleHelper
                 // For 1 hour, intervals greater than 24 hours, or non-divisors, fall back to a rolling interval
                 triggers.Add(ActionTrigger.Every(TimeSpan.FromHours(freqHours)));
         }
-
-        // Compare existing triggers with desired triggers to avoid unnecessary database writes
-        bool identical = actionInfo.Triggers.Count == triggers.Count && actionInfo.Triggers.ToHashSet().SetEquals(triggers);
-
-        if (!identical)
-            scheduledActionService.SetTriggers(actionInfo.ID, triggers);
+        return triggers;
     }
+
+    /// <summary>Compares an action's active triggers against the expected triggers without sensitivity to ordering.</summary>
+    /// <param name="actual">The active triggers currently registered in Shoko.</param>
+    /// <param name="expected">The expected triggers derived from Relay configuration.</param>
+    /// <returns><c>true</c> if both trigger sets are identical; otherwise, <c>false</c>.</returns>
+    private static bool TriggersMatch(IReadOnlyList<ActionTrigger> actual, List<ActionTrigger> expected) => actual.Count == expected.Count && actual.ToHashSet().SetEquals(expected);
 
     #endregion
 

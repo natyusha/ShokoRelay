@@ -222,7 +222,7 @@ public class DashboardController(
     #region Config Management
 
     /// <summary>Returns the current configuration payload used by the dashboard UI.</summary>
-    /// <returns>A JSON payload containing settings, VFS overrides, available WebUI themes, and Shoko users.</returns>
+    /// <returns>A JSON payload containing settings, VFS overrides, available WebUI themes, Shoko users, and schedule status.</returns>
     [HttpGet("config")]
     public IActionResult GetConfig()
     {
@@ -245,6 +245,7 @@ public class DashboardController(
                 isAdmin = user.IsAdmin,
             })
             .ToList();
+        var scheduleStatus = ActionScheduleHelper.GetScheduleStatus(ConfigProvider.GetSettings(), scheduledActionService);
         var path = Path.Combine(ConfigProvider.ConfigDirectory, ShokoRelayConstants.FileVfsOverrides);
         return Ok(
             new
@@ -253,6 +254,7 @@ public class DashboardController(
                 overrides = IoFile.Exists(path) ? VfsShared.ReadAllTextShared(path) : string.Empty,
                 themes,
                 shokoUsers,
+                scheduleStatus,
             }
         );
     }
@@ -272,7 +274,7 @@ public class DashboardController(
             ActionScheduleHelper.SyncTriggers(config, scheduledActionService);
             if (config.Advanced.RequireAuth == RequireAuthMode.Disabled)
                 RelayAuthSession.SignOut(HttpContext);
-            return Ok(new { status = "ok" });
+            return Ok(new { status = "ok", scheduleStatus = ActionScheduleHelper.GetScheduleStatus(config, scheduledActionService) });
         }
         catch (ArgumentException exception)
         {
