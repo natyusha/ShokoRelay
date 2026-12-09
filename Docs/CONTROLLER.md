@@ -261,8 +261,7 @@ POST /plex/webhook                                             -> PluginPlexWebh
 - Strict Validation:
   - Validates the `Server.uuid` against known servers to prevent leaks from shared libraries.
   - Distinguishes between the actual Admin account and managed users.
-  - Managed and regular Plex users (Plex Home or shared server) are permitted to scrobble if listed in `Automation.ExtraPlexUsers`.
-  - `Automation.AdvancedUserMappings` will also scrobble to specific Shoko/Plex users when configured.
+  - `Automation.UserMappings` allows managed and regular Plex users (Plex Home or shared server) to scrobble to specific Shoko users when `Sync Users` is set to `All` or `Mapped`.
 - Success logs use the format: `user='Name', series='Title', episode='S01E01'`.
 - Rating events update Shoko episode ratings via `IUserDataService.RateEpisode` (or remove them via `IUserDataService.UnrateEpisode` when cleared) if `Automation.ShokoSyncWatchedIncludeRatings` is enabled.
 - Progress events (`media.stop` / `media.pause`) update the VideoUserData ProgressPosition via `IUserDataService.SaveVideoUserData`.
@@ -360,7 +359,7 @@ GET  /sync-watched/start                                       -> StartWatchedSy
     - This is done to use the earliest recorded `viewedAt` timestamp for `LastPlayedAt`.
   - `import`: (default false) Direction: true for Plex←Shoko (Import to Plex), false for Plex→Shoko (Sync to Shoko). Ignored when `bidirectional` is true.
   - `bidirectional`: (default false) set to true to synchronize in both directions sequentially (Plex→Shoko followed by Plex←Shoko).
-  - `users`: (default to configuration) Restrict sync to specific user groups (`0: All`, `1: Admin`, `2: Extra`, `3: Advanced`, `4: None`). Defaults to configuration.
+  - `users`: (default to configuration) Restrict sync to specific user groups (`0: All`, `1: Admin`, `2: Mapped`, `3: None`). Defaults to configuration.
   - `libraryName`: (optional) restrict processing to a specific Plex library name (e.g. `Anime`).
     - If the library does not use Shoko Relay and it is a Plex to Shoko sync, a fallback mode which matches physical filenames instead of GUIDs will be used.
   - Direction and exclusion settings are read from `AutomationConfig`.

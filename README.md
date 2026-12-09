@@ -196,9 +196,9 @@ com.plexapp.agents.shokorelay
 - The webhook respects the **Include Ratings**, **Include Progress**, **Ignore Rewatches**, and **Sync Users** settings in the **Sync Watched States Menu**
   - When **Ignore Rewatches** is enabled, `media.scrobble` webhooks are skipped for episodes already marked watched in Shoko so original watch dates are not overwritten
   - **Sync Users** defaults to "None" and must be configured before the webhook will function
-  - For clarity "All" users means both the admin and the configured extra Plex users
-- Managed and regular Plex users must be added to **Extra Plex Users** or **Advanced User Mappings** if you wish them to be included
-  - **Advanced User Mappings** allows scrobbling to specific Shoko users when **Sync Users** is set to **All** or **Advanced** (available in the "Watch Sync Menu")
+  - For clarity "All" users means both the admin and all users configured under **User Mappings**
+- Managed and regular Plex users must be added to **User Mappings** if you wish them to be included (available in the "Watch Sync Menu")
+  - **User Mappings** allows scrobbling to specific Shoko users when **Sync Users** is set to **All** or **Mapped**
 - _Requires Plex authentication **and** a Plex Pass subscription_
 
 ### Scheduling
@@ -274,10 +274,9 @@ Applying a hyphenated suffix to the image that matches Plex's naming conventions
 - **Watch Sync Menu** A button which opens a modal (Sync Watched States Menu) allowing for watched state syncing from Plex to Shoko or Shoko to Plex
   - When **Ignore Rewatches** is enabled, `Plex → Shoko` syncs resolve the earliest recorded Plex play timestamp from `/status/sessions/history/all`
     - This applies to unwatched Shoko episodes and also causes `media.scrobble` webhooks to ignore episodes already watched in Shoko
-  - This includes any users configured under **Extra Plex Users** in the "Plex Authentication" section unless the **Sync Users** setting excludes them
-  - There is also an **Advanced User Mappings** section available in the modal itself, showing per-Shoko-user inputs and a **Detect Plex Users** picker
+  - There is also a **User Mappings** section available in the modal itself, showing per-Shoko-user inputs and a **Detect Plex Users** picker
     - This includes a raw-string toggle for `ShokoUser,PlexUser1;PIN,PlexUser2|ShokoUser2,PlexUser3` formatting
-    - The only time a PIN is needed is when a Plex home user has one set. Shared accounts do not require one
+    - The only time a PIN is needed is when a Plex home user has one set. Shared accounts do not require one.
   - When syncing from Plex to Shoko the **Temporary Library Filter** can also be used to import watched states from non-Shoko Relay libraries via physical filename matching
   - When syncing from Shoko to Plex with **Include Ratings** enabled, both watched and unwatched Plex items are queried so ratings on already-watched episodes can also be updated
     - This makes Shoko→Plex syncs significantly slower on large libraries

@@ -324,7 +324,7 @@ public class ShokoController(
     /// <param name="ignoreRewatches">Whether to ignore rewatches and resolve the earliest Plex watch date. Defaults to configuration.</param>
     /// <param name="import">Direction: <c>true</c> for Plex←Shoko (Import to Plex), <c>false</c> for Plex→Shoko (Sync to Shoko). Ignored when <paramref name="bidirectional"/> is <c>true</c>.</param>
     /// <param name="bidirectional">When <c>true</c>, synchronizes in both directions sequentially (Plex→Shoko followed by Plex←Shoko).</param>
-    /// <param name="users">Optional override for the sync users configuration (0: All, 1: Admin, 2: Extra, 3: Advanced, 4: None). Defaults to configuration.</param>
+    /// <param name="users">Optional override for the sync users configuration (0: All, 1: Admin, 2: Mapped, 3: None). Defaults to configuration.</param>
     /// <param name="libraryName">Optional filter to restrict sync to a specific Plex library by name.</param>
     /// <param name="queue">When <c>true</c>, enqueues the job in Shoko's queue and returns immediately.</param>
     /// <returns>A task representing the result of the synchronization.</returns>

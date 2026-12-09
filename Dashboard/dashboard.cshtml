@@ -108,8 +108,8 @@
           </div>
           <div class="full clear">
             <div>
-              <label for="extra-plex-users">Extra Plex Users <span id="plex-libraries-status" class="vfs-info">(No Libraries Detected)</span></label>
-              <input id="extra-plex-users" class="plex-auth" type="text" placeholder="user1;1234 (comma separated, optional PIN)" />
+              <label for="plex-webhook-url">Plex Webhook URL <small>Click to copy</small> <span id="plex-libraries-status" class="vfs-info">(No Libraries Detected)</span></label>
+              <input id="plex-webhook-url" class="copy-link" type="text" readonly />
             </div>
           </div>
         </section>
@@ -609,9 +609,8 @@
               <select id="sync-users">
                 <option value="0">All</option>
                 <option value="1">Admin</option>
-                <option value="2">Extra</option>
-                <option value="3">Advanced</option>
-                <option value="4">None</option>
+                <option value="2">Mapped</option>
+                <option value="3">None</option>
               </select>
             </div>
             <div>
@@ -622,7 +621,7 @@
           <hr class="divider" />
           <div class="sync-mappings-wrap">
             <div class="sync-mappings-header">
-              <label for="sync-user-mappings">Advanced User Mappings</label>
+              <label for="sync-user-mappings">User Mappings</label>
               <div class="sync-mappings-actions">
                 <button id="sync-detect-users" class="img-btn toggle plex-auth" title="Detect Plex Users" aria-pressed="false" type="button" aria-label="Detect Plex Users">
                   <svg class="icon-svg"><use href="img/icons.svg#account-search"></use></svg>
@@ -639,12 +638,12 @@
               <div id="sync-detected-users" class="sync-detected-users"></div>
             </div>
           </div>
+          <footer>
+            <button id="sync-cancel-button" class="cancel">Cancel</button>
+            <div class="dsbld-wrap"><button id="sync-dry-button" class="cancel sync-user">Dry Run</button></div>
+            <div class="dsbld-wrap"><button id="sync-start-button" class="sync-user">Start Sync</button></div>
+          </footer>
         </div>
-        <footer>
-          <button id="sync-cancel-button" class="cancel">Cancel</button>
-          <div class="dsbld-wrap"><button id="sync-dry-button" class="cancel sync-user">Dry Run</button></div>
-          <div class="dsbld-wrap"><button id="sync-start-button" class="sync-user">Start Sync</button></div>
-        </footer>
       </div>
     </div>
     <!-- #endregion -->

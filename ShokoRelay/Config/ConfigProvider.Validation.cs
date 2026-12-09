@@ -178,10 +178,12 @@ public partial class ConfigProvider
                     .Distinct(comparer)
             );
 
-        settings.Automation.ExtraPlexUsers = NormalizeList(settings.Automation.ExtraPlexUsers, [','], ", ", StringComparer.OrdinalIgnoreCase);
-        settings.Automation.AdvancedUserMappings = string.Join(
+        if (!Enum.IsDefined(settings.Automation.ShokoSyncWatchedUserType))
+            settings.Automation.ShokoSyncWatchedUserType = SyncUserType.None;
+
+        settings.Automation.UserMappings = string.Join(
             "|",
-            ParseAdvancedUserMappings(settings.Automation.AdvancedUserMappings)
+            ParseUserMappings(settings.Automation.UserMappings)
                 .Select(group => string.Join(",", group.PlexUsers.Select(plexEntry => plexEntry.Pin != null ? $"{plexEntry.PlexUser};{plexEntry.Pin}" : plexEntry.PlexUser).Prepend(group.ShokoUser)))
         );
 

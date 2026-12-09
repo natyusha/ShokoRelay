@@ -295,6 +295,33 @@
 
   // #region Helpers
   /**
+   * Copies text to the system clipboard, falling back to a temporary textarea when navigator.clipboard is unavailable over HTTP.
+   * @param {string} text - The text string to copy.
+   * @returns {Promise<boolean>} True if copying succeeded; otherwise false.
+   */
+  async function copyToClipboard(text) {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {}
+    }
+
+    const tempArea = document.createElement("textarea");
+    tempArea.value = text;
+    tempArea.style.position = "fixed";
+    tempArea.style.opacity = "0";
+    document.body.appendChild(tempArea);
+    tempArea.select();
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch {}
+    tempArea.remove();
+    return copied;
+  }
+
+  /**
    * Build a human-readable summary string and error count from common API response fields.
    * @param {Object} response - The normalized fetch response object.
    * @returns {{text: string, errorCount: number}} Summarized details.
@@ -512,6 +539,7 @@
     fetchJson,
     showToast,
     toastOperation,
+    copyToClipboard,
     openModal,
     updatePlaybackTooltip,
     getData,

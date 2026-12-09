@@ -484,7 +484,7 @@ public class PlexController(
             {
                 var userType = Settings.Automation.ShokoSyncWatchedUserType;
                 string? adminName = ConfigProvider.GetAdminUsername();
-                if (string.IsNullOrEmpty(adminName) && (webhookEvent.Owner == true || ConfigProvider.GetAdvancedUserMappingEntries().Count > 0))
+                if (string.IsNullOrEmpty(adminName) && (webhookEvent.Owner == true || ConfigProvider.GetUserMappingEntries().Count > 0))
                 {
                     try
                     {
@@ -497,22 +497,17 @@ public class PlexController(
                 string? accountIdText = webhookEvent.Account?.Id is > 0 ? webhookEvent.Account.Id.Value.ToString() : null;
                 mappedShokoUser = ConfigProvider.ResolveMappedShokoUsername(plexUser, adminName, webhookEvent.Owner == true)
                     ?? (accountIdText != null ? ConfigProvider.ResolveMappedShokoUsername(accountIdText, adminName, webhookEvent.Owner == true) : null);
-                bool isExtra = ConfigProvider
-                    .GetExtraPlexUserEntries()
-                    .Any(entry =>
-                        string.Equals(entry.Name, plexUser, StringComparison.OrdinalIgnoreCase) || (accountIdText != null && string.Equals(entry.Name, accountIdText, StringComparison.OrdinalIgnoreCase))
-                    );
-                bool isAdvanced = mappedShokoUser != null;
+                bool isMapped = mappedShokoUser != null;
 
                 if (userType == SyncUserType.None)
                     reason = "sync_users_set_to_none";
                 else if (webhookEvent.Owner == true && (string.IsNullOrEmpty(adminName) || string.Equals(plexUser, adminName, StringComparison.OrdinalIgnoreCase)))
                 {
-                    bool adminAllowed = userType is SyncUserType.All or SyncUserType.Admin || (userType == SyncUserType.Advanced && isAdvanced);
+                    bool adminAllowed = userType is SyncUserType.All or SyncUserType.Admin || (userType == SyncUserType.Mapped && isMapped);
                     allowed = adminAllowed;
                     reason = !adminAllowed ? "admin_excluded_by_config" : (string.IsNullOrEmpty(adminName) ? "allowed_owner_identity_assumed" : "allowed_admin");
                 }
-                else if ((userType is SyncUserType.All or SyncUserType.Extra && isExtra) || (userType is SyncUserType.All or SyncUserType.Advanced && isAdvanced))
+                else if (userType is SyncUserType.All or SyncUserType.Mapped && isMapped)
                     allowed = true;
                 else
                     reason = $"user_not_authorized ({plexUser})";

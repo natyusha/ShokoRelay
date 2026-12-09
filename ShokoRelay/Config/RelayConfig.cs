@@ -121,17 +121,13 @@ public enum SyncUserType
     [Display(Name = "Admin Only")]
     Admin = 1,
 
-    /// <summary>Sync only the extra users.</summary>
-    [Display(Name = "Extra Users Only")]
-    Extra = 2,
-
-    /// <summary>Sync only users configured under Advanced User Mappings.</summary>
-    [Display(Name = "Advanced")]
-    Advanced = 3,
+    /// <summary>Sync only users configured under User Mappings.</summary>
+    [Display(Name = "User Mappings")]
+    Mapped = 2,
 
     /// <summary>Disable sync for all users.</summary>
     [Display(Name = "None")]
-    None = 4,
+    None = 3,
 }
 
 /// <summary>Determines how AnimeThemes files are handled when a series resides in a different managed folder than the theme files.</summary>
@@ -370,12 +366,6 @@ public class RelayConfig
 /// <summary>Settings related to automated tasks and synchronization.</summary>
 public class AutomationConfig
 {
-    /// <summary>Additional Plex usernames for scrobble handling.</summary>
-    [Display(Name = "Extra Plex Users", Description = "Comma-separated Plex usernames (stored in preferences.json)")]
-    [Browsable(false)]
-    [DefaultValue("")]
-    public string ExtraPlexUsers { get; set; } = "";
-
     /// <summary>Whether to trigger Plex scans on VFS changes.</summary>
     [Display(Name = "Scan On VFS Refresh [Force Partial Scans]", Description = "Trigger partial library scans in Plex when the VFS is refreshed.")]
     [DefaultValue(false)]
@@ -441,10 +431,10 @@ public class AutomationConfig
     public SyncUserType ShokoSyncWatchedUserType { get; set; } = SyncUserType.None;
 
     /// <summary>Pipe-delimited Shoko-to-Plex user mappings (e.g., ShokoUser,PlexUser1;PIN,PlexUser2|ShokoUser2,PlexUser3).</summary>
-    [Display(Name = "Advanced User Mappings", Description = "Pipe-delimited Shoko to Plex user mappings")]
+    [Display(Name = "User Mappings", Description = "Pipe-delimited Shoko to Plex user mappings")]
     [DefaultValue("")]
     [Browsable(false)]
-    public string AdvancedUserMappings { get; set; } = "";
+    public string UserMappings { get; set; } = "";
 }
 
 #endregion

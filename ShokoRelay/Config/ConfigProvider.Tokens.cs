@@ -144,20 +144,14 @@ public partial class ConfigProvider
     /// <summary>Represents a configured mapping between a Shoko username and one or more Plex users.</summary>
     /// <param name="ShokoUser">The target Shoko username.</param>
     /// <param name="PlexUsers">The Plex usernames and optional 4-digit PINs assigned to this Shoko user.</param>
-    public sealed record AdvancedUserMappingEntry(string ShokoUser, List<(string PlexUser, string? Pin)> PlexUsers);
-
-    /// <summary>Parse a comma-separated string of Plex user entries, optionally containing 4-digit PINs.</summary>
-    /// <param name="rawInput">The raw configuration string to parse.</param>
-    /// <returns>A list of tuples containing the username and optional PIN.</returns>
-    public static List<(string Name, string? Pin)> ParseExtraPlexUsers(string? rawInput) =>
-        [.. (rawInput ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(ParseUserAndPin).Where(entry => !string.IsNullOrWhiteSpace(entry.Name))];
+    public sealed record UserMappingEntry(string ShokoUser, List<(string PlexUser, string? Pin)> PlexUsers);
 
     /// <summary>Parses a pipe-delimited string of Shoko-to-Plex user mappings (<c>ShokoUser,PlexUser1;PIN,PlexUser2|ShokoUser2,PlexUser3</c>).</summary>
     /// <param name="rawInput">The raw configuration string to parse.</param>
-    /// <returns>A list of parsed <see cref="AdvancedUserMappingEntry"/> records.</returns>
-    public static List<AdvancedUserMappingEntry> ParseAdvancedUserMappings(string? rawInput)
+    /// <returns>A list of parsed <see cref="UserMappingEntry"/> records.</returns>
+    public static List<UserMappingEntry> ParseUserMappings(string? rawInput)
     {
-        var entries = new List<AdvancedUserMappingEntry>();
+        var entries = new List<UserMappingEntry>();
         var seenPlexUsers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var segment in (rawInput ?? "").Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -178,26 +172,18 @@ public partial class ConfigProvider
             }
 
             if (plexUsers.Count > 0)
-                entries.Add(new AdvancedUserMappingEntry(shokoUser, plexUsers));
+                entries.Add(new UserMappingEntry(shokoUser, plexUsers));
         }
 
         return entries;
     }
 
-    /// <summary>Returns the parsed and cached list of extra Plex users configured in settings.</summary>
-    /// <returns>A list of extra user name and PIN tuples.</returns>
-    public List<(string Name, string? Pin)> GetExtraPlexUserEntries()
-    {
-        lock (_settingsLock)
-            return _cachedExtraUsers ??= ParseExtraPlexUsers(GetSettings().Automation.ExtraPlexUsers);
-    }
-
     /// <summary>Returns the parsed and cached list of Shoko-to-Plex user mappings configured in settings.</summary>
-    /// <returns>A list of <see cref="AdvancedUserMappingEntry"/> records.</returns>
-    public List<AdvancedUserMappingEntry> GetAdvancedUserMappingEntries()
+    /// <returns>A list of <see cref="UserMappingEntry"/> records.</returns>
+    public List<UserMappingEntry> GetUserMappingEntries()
     {
         lock (_settingsLock)
-            return _cachedAdvancedUserMappings ??= ParseAdvancedUserMappings(GetSettings().Automation.AdvancedUserMappings);
+            return _cachedUserMappings ??= ParseUserMappings(GetSettings().Automation.UserMappings);
     }
 
     /// <summary>Resolves the mapped Shoko username for a given Plex user, checking both literal names and the Plex admin alias.</summary>
@@ -207,7 +193,7 @@ public partial class ConfigProvider
     /// <returns>The mapped Shoko username, or <c>null</c> if unmapped.</returns>
     public string? ResolveMappedShokoUsername(string plexUser, string? adminUsername = null, bool isOwner = false)
     {
-        foreach (var group in GetAdvancedUserMappingEntries())
+        foreach (var group in GetUserMappingEntries())
         foreach (var (mappedPlex, _) in group.PlexUsers)
         {
             if ((isOwner || !string.Equals(mappedPlex, "admin", StringComparison.OrdinalIgnoreCase)) && string.Equals(mappedPlex, plexUser, StringComparison.OrdinalIgnoreCase))

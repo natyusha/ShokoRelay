@@ -65,7 +65,7 @@
   let activeMappingRowInput = null;
 
   /**
-   * Parses the pipe-delimited AdvancedUserMappings string into an ordered map keyed by lowercase Shoko username.
+   * Parses the pipe-delimited UserMappings string into an ordered map keyed by lowercase Shoko username.
    * @param {string} rawText - The raw pipe-delimited mappings string.
    * @returns {Map<string, {shokoUser: string, plexUsers: string}>} Map of lowercase Shoko usernames to display names and comma-separated Plex entries.
    */
@@ -83,20 +83,8 @@
   }
 
   /**
-   * Retrieves the normalized list of Plex usernames configured under Extra Plex Users.
-   * @returns {string[]} Array of raw Extra Plex User entries (including optional PINs).
-   */
-  function getExtraPlexUsersList() {
-    const rawExtra = element("extra-plex-users")?.value ?? window.relaySettings?.Automation?.ExtraPlexUsers ?? "";
-    return rawExtra
-      .split(",")
-      .map((entry) => entry.trim())
-      .filter(Boolean);
-  }
-
-  /**
-   * Serializes all visual mapping rows back into the pipe-delimited AdvancedUserMappings format.
-   * @returns {string} The serialized AdvancedUserMappings string.
+   * Serializes all visual mapping rows back into the pipe-delimited UserMappings format.
+   * @returns {string} The serialized UserMappings string.
    */
   function serializeUserMappingRows() {
     const rowsContainer = element("sync-user-rows");
@@ -141,13 +129,6 @@
       });
     });
 
-    if (syncUsersSelect?.value !== "3") {
-      getExtraPlexUsersList().forEach((token) => {
-        const nameOnly = token.split(";")[0].trim().toLowerCase();
-        if (nameOnly) assignedSet.add(nameOnly);
-      });
-    }
-
     wrap.hidden = false;
     container.innerHTML = "";
     detectedPlexUsers.forEach((plexUser) => {
@@ -173,13 +154,6 @@
     const targetInput = rawMode ? null : activeMappingRowInput && activeMappingRowInput.isConnected ? activeMappingRowInput : element("sync-user-rows")?.querySelector("input.sync-user-mapping-input");
 
     if (targetInput) {
-      const isDefaultRow = targetInput.closest(".sync-user-row")?.dataset.isDefaultUser === "true";
-      const inExtraUsers = getExtraPlexUsersList().some((token) => token.split(";")[0].trim().toLowerCase() === plexUserName.toLowerCase());
-      if (isDefaultRow && inExtraUsers && syncUsersSelect?.value !== "3") {
-        showToast(`${plexUserName} is already included via Extra Plex Users.`, "info", window._sr.TOAST_MS);
-        return;
-      }
-
       const tokens = targetInput.value
         .split(",")
         .map((token) => token.trim())
@@ -203,7 +177,7 @@
   }
 
   /**
-   * Builds the per-Shoko-user visual mapping rows from shokoUsers and existing AdvancedUserMappings.
+   * Builds the per-Shoko-user visual mapping rows from shokoUsers and existing UserMappings.
    * @returns {void}
    */
   function renderSyncUserMappings() {
@@ -212,19 +186,17 @@
     if (!rowsContainer || !rawInput) return;
 
     const existingMap = parseUserMappingsMap(rawInput.value);
-    const extraUsers = getExtraPlexUsersList();
     const shokoUsers = Array.isArray(window._sr.shokoUsers) ? window._sr.shokoUsers : [];
     const orderedEntries = [];
     const seen = new Set();
 
-    shokoUsers.forEach((user, userIndex) => {
+    shokoUsers.forEach((user) => {
       const lower = (user.username || "").toLowerCase();
       if (!lower || seen.has(lower)) return;
       seen.add(lower);
       orderedEntries.push({
         shokoUser: user.username,
         badge: user.isAdmin ? "Admin" : "",
-        isDefaultUser: userIndex === 0,
         plexUsers: existingMap.get(lower)?.plexUsers || "",
       });
     });
@@ -235,7 +207,6 @@
         orderedEntries.push({
           shokoUser: entry.shokoUser,
           badge: "Missing",
-          isDefaultUser: false,
           plexUsers: entry.plexUsers,
         });
       }
@@ -253,7 +224,6 @@
         const row = document.createElement("div");
         row.className = "sync-user-row";
         row.dataset.shokoUser = entry.shokoUser;
-        if (entry.isDefaultUser) row.dataset.isDefaultUser = "true";
 
         const nameSpan = document.createElement("span");
         nameSpan.className = "sync-user-name";
@@ -268,16 +238,6 @@
 
         const inputsWrap = document.createElement("div");
         inputsWrap.className = "sync-user-inputs";
-
-        if (entry.isDefaultUser && extraUsers.length > 0) {
-          const extraReadonlyInput = document.createElement("input");
-          extraReadonlyInput.type = "text";
-          extraReadonlyInput.className = "sync-user-extra";
-          extraReadonlyInput.value = extraUsers.join(", ");
-          extraReadonlyInput.disabled = true;
-          extraReadonlyInput.title = "Added via Extra Plex Users";
-          inputsWrap.appendChild(extraReadonlyInput);
-        }
 
         const input = document.createElement("input");
         input.type = "text";

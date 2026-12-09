@@ -84,11 +84,8 @@ public partial class ConfigProvider : IDisposable
     /// <summary>Cached in-memory instance of the relay configuration.</summary>
     private RelayConfig? _settings;
 
-    /// <summary>Cached list of extra Plex user entries parsed from settings.</summary>
-    private List<(string Name, string? Pin)>? _cachedExtraUsers;
-
     /// <summary>Cached list of Shoko-to-Plex user mappings parsed from settings.</summary>
-    private List<AdvancedUserMappingEntry>? _cachedAdvancedUserMappings;
+    private List<UserMappingEntry>? _cachedUserMappings;
 
     /// <summary>Cached list of discovered Plex servers.</summary>
     private List<PlexAvailableServer>? _cachedServers;
@@ -194,8 +191,7 @@ public partial class ConfigProvider : IDisposable
         lock (_settingsLock)
         {
             _settings = null;
-            _cachedExtraUsers = null;
-            _cachedAdvancedUserMappings = null;
+            _cachedUserMappings = null;
         }
         _logger?.LogInformation("Config: Settings invalidated due to external file change");
     }
@@ -378,8 +374,7 @@ public partial class ConfigProvider : IDisposable
             Volatile.Write(ref _suppressSettingsWatcherUntil, Environment.TickCount64 + 500);
             VfsShared.WriteTextAtomic(_filePath, JsonSerializer.Serialize(settings, s_options));
             _settings = settings;
-            _cachedExtraUsers = null; // Clear the cached extra users so they are re-parsed on the next sync after settings changes
-            _cachedAdvancedUserMappings = null;
+            _cachedUserMappings = null;
         }
     }
 
