@@ -111,7 +111,7 @@ public static partial class SyncHelper
     /// <param name="plexUserNames">Configured Plex usernames.</param>
     /// <param name="includeAdmin">Whether the admin bucket should be initialized.</param>
     /// <returns>A case-insensitive dictionary initialized with user result buckets.</returns>
-    public static Dictionary<string, PlexWatchedUserResult> CreatePerUserBuckets(IEnumerable<string> plexUserNames, bool includeAdmin = true)
+    private static Dictionary<string, PlexWatchedUserResult> CreatePerUserBuckets(IEnumerable<string> plexUserNames, bool includeAdmin = true)
     {
         var perUser = new Dictionary<string, PlexWatchedUserResult>(StringComparer.OrdinalIgnoreCase);
         if (includeAdmin)
@@ -200,7 +200,7 @@ public static partial class SyncHelper
     /// <param name="toShoko">The result from the Plex-to-Shoko pass.</param>
     /// <param name="toPlex">The result from the Shoko-to-Plex pass.</param>
     /// <returns>A unified <see cref="PlexWatchedSyncResult"/> covering both passes.</returns>
-    public static PlexWatchedSyncResult MergeSyncResults(PlexWatchedSyncResult toShoko, PlexWatchedSyncResult toPlex)
+    private static PlexWatchedSyncResult MergeSyncResults(PlexWatchedSyncResult toShoko, PlexWatchedSyncResult toPlex)
     {
         var mergedPerUser = new Dictionary<string, PlexWatchedUserResult>(StringComparer.OrdinalIgnoreCase);
         void AccumulateUsers(Dictionary<string, PlexWatchedUserResult> source)
@@ -274,14 +274,6 @@ public static partial class SyncHelper
             perUser[user] = userTransform(stats);
         return result;
     }
-
-    /// <summary>Increment processed count.</summary>
-    /// <param name="result">Current sync result.</param>
-    /// <param name="perUser">Per-user counter dictionary.</param>
-    /// <param name="user">Target Plex username.</param>
-    /// <returns>The updated <see cref="PlexWatchedSyncResult"/>.</returns>
-    public static PlexWatchedSyncResult IncProcessed(PlexWatchedSyncResult result, Dictionary<string, PlexWatchedUserResult>? perUser, string? user = null) =>
-        UpdateStat(result, perUser, user, entry => entry with { Processed = entry.Processed + 1 }, entry => entry with { Processed = entry.Processed + 1 });
 
     /// <summary>Increment marked count.</summary>
     /// <param name="result">Current sync result.</param>

@@ -69,7 +69,7 @@ public record ThemeMp3AuditResult(int Processed, int UpgradesFound, int MissingS
 /// <param name="ffmpegService">FFmpeg service.</param>
 /// <param name="plexClient">Plex client.</param>
 /// <param name="logger">Logger instance.</param>
-public class AnimeThemesMp3Generator(
+public partial class AnimeThemesMp3Generator(
     AnimeThemesApi apiClient,
     HttpClient httpClient,
     IMetadataService metadataService,
@@ -103,154 +103,6 @@ public class AnimeThemesMp3Generator(
 
     #endregion
 
-    #region Cache Management
-
-    /// <summary>Returns the cached dictionary of folders and slugs containing Theme.mp3 files.</summary>
-    /// <returns>A read-only dictionary of folder paths to slugs.</returns>
-    public IReadOnlyDictionary<string, string> GetCachedThemeMp3s()
-    {
-        lock (_cacheLock)
-        {
-            if (_themeMp3Cache == null)
-                LoadCacheFromFile();
-            return _themeMp3Cache ?? new(VfsShared.PathComparer);
-        }
-    }
-
-    /// <summary>Forces a re-scan of all managed folder roots and rebuilds the cache.</summary>
-    public void RefreshThemeMp3Cache()
-    {
-        lock (_cacheLock)
-            RefreshThemeMp3CacheInternal();
-    }
-
-    /// <summary>Adds or updates a folder path in the Theme.mp3 cache.</summary>
-    /// <param name="folderPath">Absolute path of the folder to add.</param>
-    /// <param name="slug">The theme slug (e.g. OP1).</param>
-    public void AddToThemeMp3Cache(string folderPath, string slug = "")
-    {
-        if (string.IsNullOrWhiteSpace(folderPath))
-            return;
-        lock (_cacheLock)
-        {
-            if (_themeMp3Cache == null)
-                LoadCacheFromFile();
-            _themeMp3Cache ??= new(VfsShared.PathComparer);
-            _themeMp3Cache[folderPath] = $"{slug}|"; // clear any upgrade on new generation!
-            SaveCacheToFile();
-        }
-    }
-
-    /// <summary>Adds or updates multiple folder paths in the Theme.mp3 cache and persists once.</summary>
-    /// <param name="entries">Collection of folder paths and standardized slugs to store.</param>
-    public void AddBatchToThemeMp3Cache(IEnumerable<(string Folder, string Slug)> entries)
-    {
-        var list = entries.Where(entry => !string.IsNullOrWhiteSpace(entry.Folder)).ToList();
-        if (list.Count == 0)
-            return;
-
-        lock (_cacheLock)
-        {
-            if (_themeMp3Cache == null)
-                LoadCacheFromFile();
-            _themeMp3Cache ??= new(VfsShared.PathComparer);
-            foreach (var (folderPath, slug) in list)
-                _themeMp3Cache[folderPath] = $"{slug}|";
-            SaveCacheToFile();
-        }
-    }
-
-    /// <summary>Forces a re-scan of all managed folder roots and rebuilds the dictionary cache.</summary>
-    private void RefreshThemeMp3CacheInternal()
-    {
-        logger.LogInformation("AnimeThemes MP3: Building Theme.mp3 cache -> scanning all managed folders...");
-        var excluded = VfsShared.GetIgnoredFolderNames(Settings);
-        try
-        {
-            var roots = VfsShared.GetManagedFolderPaths(videoService, requireExists: true, fileSystem: fileSystem).Select(path => VfsShared.TrimRoot(path)!).ToList();
-
-            var previousCache = _themeMp3Cache;
-            var newCache = new ConcurrentDictionary<string, string>(VfsShared.PathComparer);
-
-            Parallel.ForEach(roots, root =>
-            {
-                var listingOptions = new FileSystemListingOptions
-                {
-                    Recursive = true,
-                    Extensions = [".mp3"],
-                    Filter = entry =>
-                        (entry.IsDirectory || entry.Name.Equals("Theme.mp3", StringComparison.OrdinalIgnoreCase))
-                        && !VfsShared.IsPathIgnored(entry.Path, videoService, Settings, excluded, relativeTo: root, isDirectory: entry.IsDirectory, fileSystem: fileSystem),
-                };
-
-                foreach (var file in fileSystem.GetFilePaths(root!, listingOptions))
-                {
-                    string directory = Path.GetDirectoryName(file)!;
-                    string cachedValue = previousCache != null && previousCache.TryGetValue(directory, out var existingValue) ? existingValue : "|";
-                    newCache.TryAdd(directory, cachedValue);
-                }
-            });
-
-            _themeMp3Cache = newCache;
-            SaveCacheToFile();
-            logger.LogInformation("AnimeThemes MP3: Theme.mp3 cache refreshed -> {FolderCount} folders found across {RootCount} roots", _themeMp3Cache.Count, roots.Count);
-        }
-        catch (Exception exception)
-        {
-            logger.LogWarning(exception, "AnimeThemes MP3: RefreshThemeMp3Cache -> Repositories not ready");
-            _themeMp3Cache ??= new(VfsShared.PathComparer);
-        }
-    }
-
-    /// <summary>Loads the Theme.mp3 folder paths from the local cache file, constructing a dictionary.</summary>
-    private void LoadCacheFromFile()
-    {
-        if (File.Exists(ThemeCacheFilePath))
-            try
-            {
-                var dict = new ConcurrentDictionary<string, string>(
-                    File.ReadLines(ThemeCacheFilePath)
-                        .Where(line => !string.IsNullOrWhiteSpace(line))
-                        .Select(line => line.Split('|', 3))
-                        .Where(parts => parts.Length > 0 && !string.IsNullOrWhiteSpace(parts[0]))
-                        .ToDictionary(parts => parts[0], parts => $"{(parts.Length > 1 ? parts[1] : "")}|{(parts.Length > 2 ? parts[2] : "")}", VfsShared.PathComparer)
-                );
-                if (!dict.IsEmpty)
-                {
-                    _themeMp3Cache = dict;
-                    return;
-                }
-            }
-            catch
-            {
-                logger.LogWarning("AnimeThemes MP3: Failed to read {FileName} -> Attempting full scan", ShokoRelayConstants.FileAtMp3Cache);
-            }
-        RefreshThemeMp3CacheInternal();
-    }
-
-    /// <summary>Save the current cached Theme.mp3 dictionary to the local cache file.</summary>
-    private void SaveCacheToFile()
-    {
-        try
-        {
-            if (_themeMp3Cache == null)
-                return;
-            VfsShared.WriteLinesAtomic(ThemeCacheFilePath, _themeMp3Cache.Select(entry => string.IsNullOrEmpty(entry.Value) ? entry.Key : $"{entry.Key}|{entry.Value}"));
-        }
-        catch { }
-    }
-
-    /// <summary>Updates a folder entry in the Theme.mp3 cache under the cache lock.</summary>
-    /// <param name="folderPath">Absolute path of the folder to update.</param>
-    /// <param name="value">The serialized slug and upgrade metadata value.</param>
-    private void SetCacheEntry(string folderPath, string value)
-    {
-        lock (_cacheLock)
-            _themeMp3Cache?[folderPath] = value;
-    }
-
-    #endregion
-
     #region MP3 Generation
 
     /// <summary>Processes a folder (and optionally subfolders) to generate MP3s for anime themes.</summary>
@@ -276,6 +128,71 @@ public class AnimeThemesMp3Generator(
 
         var folders = DiscoverEligibleFolders(root, cancellationToken);
         return ExecuteFoldersBatchAsync(folders, query, root, cancellationToken, progress);
+    }
+
+    /// <summary>Runs batch MP3 generation across all scheduled target folders, deduplicating series across directories.</summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="progress">Optional progress reporter (0 to 100).</param>
+    /// <returns>An aggregated <see cref="ThemeMp3BatchResult"/> covering all scanned folders.</returns>
+    public Task<ThemeMp3BatchResult> ProcessScheduledBatchAsync(CancellationToken cancellationToken, IProgress<decimal>? progress = null)
+    {
+        var roots = ResolveScheduledTargetFolders();
+        if (roots.Count == 0)
+            return Task.FromResult(new ThemeMp3BatchResult(string.Empty, [new(string.Empty, "error", "No eligible folders found.")], 0, 0, 1));
+
+        string reportRoot = roots.Count == 1 ? roots[0] : string.Join(", ", roots);
+        var folders = roots.SelectMany(root => DiscoverEligibleFolders(root, cancellationToken)).Distinct(VfsShared.PathComparer).ToList();
+        return ExecuteFoldersBatchAsync(folders, new AnimeThemesMp3Query(null, null, 0, Batch: true, Force: false, Seasonal: false), reportRoot, cancellationToken, progress);
+    }
+
+    /// <summary>Resolves the physical directories targeted by the scheduled AnimeThemes MP3 generation action.</summary>
+    /// <returns>A deduplicated list of existing, non-VFS target directory paths.</returns>
+    public List<string> ResolveScheduledTargetFolders()
+    {
+        var configured = Settings.Advanced.AnimeThemesMp3Folders;
+        var vfsFolders = (videoService.GetAllManagedFolders() ?? []).Where(VfsShared.IsVfsEnabledFolder).ToList();
+        if (configured is not { Count: > 0 })
+            return [.. vfsFolders.Select(folder => VfsShared.TrimRoot(folder.Path)).OfType<string>().Where(fileSystem.DirectoryExists).Distinct(VfsShared.PathComparer)];
+
+        var resolved = new List<string>();
+        foreach (var rawEntry in configured)
+        {
+            string entry = (rawEntry ?? string.Empty).Trim();
+            if (entry.Length == 0)
+                continue;
+
+            var matchedManaged = vfsFolders.FirstOrDefault(folder =>
+                string.Equals(folder.Name, entry, StringComparison.OrdinalIgnoreCase) || string.Equals(folder.ID.ToString(), entry, StringComparison.OrdinalIgnoreCase)
+            );
+            if (matchedManaged?.Path is { Length: > 0 } managedPath && VfsShared.TrimRoot(managedPath) is { Length: > 0 } normalizedManaged && fileSystem.DirectoryExists(normalizedManaged))
+            {
+                resolved.Add(normalizedManaged);
+                continue;
+            }
+
+            if (Path.IsPathRooted(entry))
+            {
+                string fullPath = VfsShared.TrimRoot(entry, fullPath: true)!;
+                if (!VfsHelper.IsInVfsRoot(fullPath, out _) && fileSystem.DirectoryExists(fullPath))
+                    resolved.Add(fullPath);
+                else
+                    logger.LogWarning("AnimeThemes MP3: Ignoring scheduled folder '{Path}' (missing or inside VFS root).", entry);
+                continue;
+            }
+
+            string normalizedRelative = VfsShared.NormalizeSeparators(entry).TrimLeadingSlashes();
+            foreach (var folder in vfsFolders)
+            {
+                if (string.IsNullOrWhiteSpace(folder.Path))
+                    continue;
+
+                string candidate = Path.GetFullPath(Path.Combine(folder.Path, normalizedRelative));
+                if (VfsShared.IsPathUnderDirectory(candidate, folder.Path) && !VfsHelper.IsInVfsRoot(candidate, out _) && fileSystem.DirectoryExists(candidate))
+                    resolved.Add(VfsShared.TrimRoot(candidate)!);
+            }
+        }
+
+        return [.. resolved.Distinct(VfsShared.PathComparer)];
     }
 
     /// <summary>Handles a single folder request, downloading and converting the selected theme to an MP3.</summary>
@@ -365,7 +282,7 @@ public class AnimeThemesMp3Generator(
                     .Animethemes.Where(theme =>
                     {
                         if (string.IsNullOrEmpty(query.Slug))
-                            return theme.Slug != null && (AnimeThemesHelper.IsOp(theme.Slug) || AnimeThemesHelper.IsEd(theme.Slug));
+                            return theme.Slug != null && (IsOp(theme.Slug) || IsEd(theme.Slug));
                         var (baseSlug, _) = AnimeThemesHelper.ParseSlug(theme.Slug ?? "");
                         var (queryBase, _) = AnimeThemesHelper.ParseSlug(query.Slug);
                         return string.Equals(baseSlug, queryBase, StringComparison.OrdinalIgnoreCase)
@@ -383,9 +300,9 @@ public class AnimeThemesMp3Generator(
                             {
                                 string slug = theme.Slug ?? "";
                                 var (baseSlug, _) = AnimeThemesHelper.ParseSlug(slug);
-                                int numberValue = AnimeThemesHelper.ExtractSlugNumber(baseSlug);
+                                int numberValue = ExtractSlugNumber(baseSlug);
 
-                                int group = AnimeThemesHelper.IsOp(baseSlug) ? 1 : (AnimeThemesHelper.IsEd(baseSlug) ? 2 : 3);
+                                int group = IsOp(baseSlug) ? 1 : (IsEd(baseSlug) ? 2 : 3);
                                 return (Theme: theme, OriginalIndex: themeIndex, Group: group, Number: numberValue);
                             }
                         )
@@ -476,7 +393,7 @@ public class AnimeThemesMp3Generator(
                 RefreshGeneratedSeriesInPlex([series.LocalID]);
 
             if (!query.Batch)
-                AddToThemeMp3Cache(folder, AnimeThemesHelper.StandardizeSlug(slugRaw));
+                AddToThemeMp3Cache(folder, StandardizeSlug(slugRaw));
 
             logger.LogInformation("AnimeThemes MP3: Successfully generated Theme.mp3 -> {Title} [{LocalId}] ({Slug})", series.GetDisplayTitle(), series.LocalID, slugDisplay);
             return new(folder, "ok", null, themePath, vfsLink, animeTitle, animeSlug, series.LocalID, slugRaw, duration.TotalSeconds);
@@ -509,257 +426,9 @@ public class AnimeThemesMp3Generator(
         }
     }
 
-    /// <summary>Audits the cache for non-OP themes, querying the AnimeThemes API to identify available OP upgrades, and rectifying missing local slugs via ID3 tags.</summary>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <param name="progress">Optional progress reporter (0 to 100).</param>
-    /// <returns>An audit result summary.</returns>
-    public async Task<ThemeMp3AuditResult> AuditAsync(CancellationToken cancellationToken, IProgress<decimal>? progress = null)
-    {
-        var upgrades = new ConcurrentBag<string>();
-        var overriddenOps = new ConcurrentBag<string>();
-        var overriddenEds = new ConcurrentBag<string>();
-        var errors = new ConcurrentBag<string>();
-        var (processed, fixedCount) = (0, 0);
-        int cacheUpdated = 0;
-
-        var cache = GetCachedThemeMp3s();
-        var itemProgress = progress.Throttle().ForItems(cache.Count);
-        itemProgress.Report(0);
-        var videoFileLookup = new Lazy<Dictionary<string, IShokoSeries>>(() =>
-        {
-            var dict = new Dictionary<string, IShokoSeries>(VfsShared.PathComparer);
-            foreach (var videoFile in videoService.GetAllVideoFiles() ?? [])
-                if (!string.IsNullOrWhiteSpace(videoFile.Path) && videoFile.Video?.Episodes?.FirstOrDefault()?.Series is { } series)
-                    dict.TryAdd(videoFile.Path, series);
-            return dict;
-        });
-
-        logger.LogInformation("AnimeThemes MP3: Starting audit of {Count} cached themes...", cache.Count);
-
-        try
-        {
-            await Parallel.ForEachAsync(cache, DefaultParallelOptions(cancellationToken), async (entry, token) =>
-            {
-                try
-                {
-                    string folder = entry.Key;
-                    var parts = (entry.Value ?? "").Split('|', 2);
-                    string slug = parts[0];
-                    string upgrade = parts.Length > 1 ? parts[1] : "";
-
-                    string themePath = Path.Combine(folder, "Theme.mp3");
-                    if (!fileSystem.FileExists(themePath))
-                        return;
-
-                    if (string.IsNullOrEmpty(slug))
-                        try
-                        {
-                            var tags = AnimeThemesHelper.ReadId3v2Tags(themePath, fileSystem);
-                            if (tags.TryGetValue("Slug", out var rawSlug) && !string.IsNullOrEmpty(rawSlug))
-                            {
-                                slug = AnimeThemesHelper.StandardizeSlug(rawSlug);
-                                SetCacheEntry(folder, $"{slug}|{upgrade}");
-                                Interlocked.Increment(ref fixedCount);
-                                Interlocked.Exchange(ref cacheUpdated, 1);
-                            }
-                        }
-                        catch { }
-
-                    logger.LogDebug("AnimeThemes MP3: Auditing file -> {ThemePath} (Slug: {Slug})", themePath, string.IsNullOrEmpty(slug) ? "Unknown" : slug);
-
-                    if (!string.IsNullOrEmpty(slug))
-                    {
-                        bool isOp = AnimeThemesHelper.IsOp(slug);
-                        bool isOp1 = AnimeThemesHelper.IsOp1(slug);
-                        bool isEd = AnimeThemesHelper.IsEd(slug);
-                        bool isEd1 = AnimeThemesHelper.IsEd1(slug);
-                        int currentSlugNumber = AnimeThemesHelper.ExtractSlugNumber(slug);
-
-                        if (isOp && !isOp1)
-                            overriddenOps.Add($"{folder} | {slug}");
-                        else if (isEd && !isEd1)
-                            overriddenEds.Add($"{folder} | {slug}");
-
-                        if (!isOp1)
-                        {
-                            Interlocked.Increment(ref processed);
-                            try
-                            {
-                                string? videoPath = FindFirstVideoInFolder(folder, recursive: true, token);
-                                if (videoPath == null || !videoFileLookup.Value.TryGetValue(videoPath, out var series))
-                                    return;
-
-                                var anime = await _apiClient.FetchAnimeThemesAsync(series.AnidbAnimeID, token).ConfigureAwait(false);
-                                var animethemes = anime?.FirstOrDefault()?.Animethemes ?? [];
-                                var firstOpTheme = animethemes
-                                    .Where(theme => theme.Slug != null && AnimeThemesHelper.IsOp(theme.Slug))
-                                    .OrderBy(theme => AnimeThemesHelper.ExtractSlugNumber(theme.Slug!))
-                                    .FirstOrDefault();
-                                var firstEdTheme = animethemes
-                                    .Where(theme => theme.Slug != null && AnimeThemesHelper.IsEd(theme.Slug))
-                                    .OrderBy(theme => AnimeThemesHelper.ExtractSlugNumber(theme.Slug!))
-                                    .FirstOrDefault();
-
-                                int? firstOpNumber = firstOpTheme?.Slug != null ? AnimeThemesHelper.ExtractSlugNumber(firstOpTheme.Slug) : null;
-                                int? firstEdNumber = firstEdTheme?.Slug != null ? AnimeThemesHelper.ExtractSlugNumber(firstEdTheme.Slug) : null;
-
-                                bool hasOpUpgrade = firstOpTheme != null && (isEd || (isOp && firstOpNumber.HasValue && firstOpNumber.Value < currentSlugNumber));
-                                bool hasEdUpgrade = !isOp && isEd && !isEd1 && firstOpTheme == null && firstEdTheme != null && firstEdNumber.HasValue && firstEdNumber.Value < currentSlugNumber;
-
-                                if (hasOpUpgrade || hasEdUpgrade)
-                                {
-                                    string newUpgrade = (hasOpUpgrade ? firstOpTheme!.Slug : firstEdTheme!.Slug)!;
-                                    if (newUpgrade != upgrade)
-                                    {
-                                        upgrade = newUpgrade;
-                                        SetCacheEntry(folder, $"{slug}|{upgrade}");
-                                        Interlocked.Exchange(ref cacheUpdated, 1);
-                                    }
-                                    upgrades.Add($"{series.GetDisplayTitle() ?? series.LocalID.ToString()} [{series.LocalID}] (Currently: {slug}, Available: {newUpgrade})");
-                                }
-                                else if (!string.IsNullOrEmpty(upgrade))
-                                {
-                                    upgrade = "";
-                                    SetCacheEntry(folder, $"{slug}|");
-                                    Interlocked.Exchange(ref cacheUpdated, 1);
-                                }
-                            }
-                            catch (Exception exception) when (exception is not OperationCanceledException || !token.IsCancellationRequested)
-                            {
-                                errors.Add($"Failed to audit {folder}: {exception.Message}");
-                                logger.LogWarning(exception, "AnimeThemes MP3: Failed to audit -> {Folder}", folder);
-                            }
-                        }
-                    }
-                }
-                finally
-                {
-                    itemProgress.Increment();
-                }
-            });
-        }
-        finally
-        {
-            if (cacheUpdated != 0)
-                lock (_cacheLock)
-                    SaveCacheToFile();
-        }
-
-        logger.LogInformation("AnimeThemes MP3: Audit complete -> {Processed} non-default themes checked, {Upgrades} upgrades found, {Fixes} missing slugs fixed", processed, upgrades.Count, fixedCount);
-        return new ThemeMp3AuditResult(processed, upgrades.Count, fixedCount, [.. upgrades], [.. overriddenOps], [.. overriddenEds], [.. errors]);
-    }
-
     #endregion
 
     #region Internal Helpers
-
-    /// <summary>Finds the first allowed, non-ignored video file inside the specified folder.</summary>
-    /// <param name="folder">The folder path to search.</param>
-    /// <param name="recursive">Whether to search subdirectories recursively.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>The resolved physical video path, or <c>null</c> if none was found.</returns>
-    private string? FindFirstVideoInFolder(string folder, bool recursive, CancellationToken cancellationToken)
-    {
-        var listingOptions = new FileSystemListingOptions
-        {
-            Recursive = recursive,
-            Filter = entry => !VfsShared.IsPathIgnored(entry.Path, videoService, Settings, relativeTo: folder, isDirectory: entry.IsDirectory, fileSystem: fileSystem),
-        };
-        return fileSystem
-            .GetFilePaths(folder, listingOptions, cancellationToken)
-            .FirstOrDefault(file => videoService.IsAllowedVideoExtension(file) && !VfsShared.IsPathIgnored(file, videoService, Settings, fileSystem: fileSystem));
-    }
-
-    /// <summary>Schedules a single detached Plex metadata refresh pass after <see cref="AdvancedConfig.PlexScanDelay"/> for newly generated themes.</summary>
-    /// <param name="seriesIds">The distinct Shoko series IDs whose Plex metadata should be refreshed.</param>
-    private void RefreshGeneratedSeriesInPlex(IReadOnlyCollection<int> seriesIds)
-    {
-        if (seriesIds.Count == 0)
-            return;
-
-        VfsShared.RunDetached(async () =>
-        {
-            int bufferSeconds = Settings.Advanced.PlexScanDelay;
-            if (bufferSeconds > 0)
-                await Task.Delay(TimeSpan.FromSeconds(bufferSeconds)).ConfigureAwait(false);
-
-            foreach (int seriesId in seriesIds)
-                try
-                {
-                    logger.LogDebug("AnimeThemes MP3: Refreshing Plex metadata for series [{LocalId}]", seriesId);
-                    await plexClient.RefreshSeriesMetadataAsync(seriesId, metadataService).ConfigureAwait(false);
-                }
-                catch (Exception exception)
-                {
-                    logger.LogWarning(exception, "AnimeThemes MP3: Failed to trigger Plex refresh for series [{LocalId}]", seriesId);
-                }
-        });
-    }
-
-    /// <summary>Resolves the physical directories targeted by the scheduled AnimeThemes MP3 generation action.</summary>
-    /// <returns>A deduplicated list of existing, non-VFS target directory paths.</returns>
-    public List<string> ResolveScheduledTargetFolders()
-    {
-        var configured = Settings.Advanced.AnimeThemesMp3Folders;
-        var vfsFolders = (videoService.GetAllManagedFolders() ?? []).Where(VfsShared.IsVfsEnabledFolder).ToList();
-        if (configured is not { Count: > 0 })
-            return [.. vfsFolders.Select(folder => VfsShared.TrimRoot(folder.Path)).OfType<string>().Where(fileSystem.DirectoryExists).Distinct(VfsShared.PathComparer)];
-
-        var resolved = new List<string>();
-        foreach (var rawEntry in configured)
-        {
-            string entry = (rawEntry ?? string.Empty).Trim();
-            if (entry.Length == 0)
-                continue;
-
-            var matchedManaged = vfsFolders.FirstOrDefault(folder =>
-                string.Equals(folder.Name, entry, StringComparison.OrdinalIgnoreCase) || string.Equals(folder.ID.ToString(), entry, StringComparison.OrdinalIgnoreCase)
-            );
-            if (matchedManaged?.Path is { Length: > 0 } managedPath && VfsShared.TrimRoot(managedPath) is { Length: > 0 } normalizedManaged && fileSystem.DirectoryExists(normalizedManaged))
-            {
-                resolved.Add(normalizedManaged);
-                continue;
-            }
-
-            if (Path.IsPathRooted(entry))
-            {
-                string fullPath = VfsShared.TrimRoot(entry, fullPath: true)!;
-                if (!VfsHelper.IsInVfsRoot(fullPath, out _) && fileSystem.DirectoryExists(fullPath))
-                    resolved.Add(fullPath);
-                else
-                    logger.LogWarning("AnimeThemes MP3: Ignoring scheduled folder '{Path}' (missing or inside VFS root).", entry);
-                continue;
-            }
-
-            string normalizedRelative = VfsShared.NormalizeSeparators(entry).TrimLeadingSlashes();
-            foreach (var folder in vfsFolders)
-            {
-                if (string.IsNullOrWhiteSpace(folder.Path))
-                    continue;
-
-                string candidate = Path.GetFullPath(Path.Combine(folder.Path, normalizedRelative));
-                if (VfsShared.IsPathUnderDirectory(candidate, folder.Path) && !VfsHelper.IsInVfsRoot(candidate, out _) && fileSystem.DirectoryExists(candidate))
-                    resolved.Add(VfsShared.TrimRoot(candidate)!);
-            }
-        }
-
-        return [.. resolved.Distinct(VfsShared.PathComparer)];
-    }
-
-    /// <summary>Runs batch MP3 generation across all scheduled target folders, deduplicating series across directories.</summary>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <param name="progress">Optional progress reporter (0 to 100).</param>
-    /// <returns>An aggregated <see cref="ThemeMp3BatchResult"/> covering all scanned folders.</returns>
-    public Task<ThemeMp3BatchResult> ProcessScheduledBatchAsync(CancellationToken cancellationToken, IProgress<decimal>? progress = null)
-    {
-        var roots = ResolveScheduledTargetFolders();
-        if (roots.Count == 0)
-            return Task.FromResult(new ThemeMp3BatchResult(string.Empty, [new(string.Empty, "error", "No eligible folders found.")], 0, 0, 1));
-
-        string reportRoot = roots.Count == 1 ? roots[0] : string.Join(", ", roots);
-        var folders = roots.SelectMany(root => DiscoverEligibleFolders(root, cancellationToken)).Distinct(VfsShared.PathComparer).ToList();
-        return ExecuteFoldersBatchAsync(folders, new AnimeThemesMp3Query(null, null, 0, Batch: true, Force: false, Seasonal: false), reportRoot, cancellationToken, progress);
-    }
 
     /// <summary>Discovers directories under <paramref name="root"/> that hold eligible non-ignored video files directly or via Season/Specials subfolders.</summary>
     /// <param name="root">The physical directory root to scan.</param>
@@ -849,7 +518,7 @@ public class AnimeThemesMp3Generator(
                         {
                             processed++;
                             if (!string.IsNullOrWhiteSpace(processResult.Folder))
-                                newlyGenerated.Add((processResult.Folder, AnimeThemesHelper.StandardizeSlug(processResult.Slug)));
+                                newlyGenerated.Add((processResult.Folder, StandardizeSlug(processResult.Slug)));
                             if (!string.IsNullOrEmpty(processResult.VfsLinkPath) && processResult.SeriesId is > 0)
                                 seriesIdsToRefresh.Add(processResult.SeriesId.Value);
                         }
@@ -884,6 +553,82 @@ public class AnimeThemesMp3Generator(
         logger.LogInformation("AnimeThemes MP3: Batch generation {Status} -> {Processed} processed, {Skipped} skipped, {Errors} errors", wasCancelled ? "cancelled" : "finished", processed, skipped, errors);
         return new ThemeMp3BatchResult(reportRoot, results, processed, skipped, errors);
     }
+
+    /// <summary>Standardizes a raw or display theme slug into the canonical 'OP#' or 'ED#' format.</summary>
+    /// <param name="slug">The slug string to parse.</param>
+    /// <returns>The standardized slug (e.g. OP1, ED2), or the original slug if unparseable.</returns>
+    private static string StandardizeSlug(string? slug)
+    {
+        if (string.IsNullOrWhiteSpace(slug))
+            return "";
+        string rawSlug = slug.Trim();
+        var match = AnimeThemesHelper.SlugStandardizeRegex().Match(rawSlug);
+        if (match.Success)
+        {
+            string type = match.Groups[1].Value.StartsWith("O", StringComparison.OrdinalIgnoreCase) ? "OP" : "ED";
+            string numberValue = string.IsNullOrEmpty(match.Groups[2].Value) ? "1" : match.Groups[2].Value;
+            return type + numberValue;
+        }
+        return rawSlug;
+    }
+
+    /// <summary>Schedules a single detached Plex metadata refresh pass after <see cref="AdvancedConfig.PlexScanDelay"/> for newly generated themes.</summary>
+    /// <param name="seriesIds">The distinct Shoko series IDs whose Plex metadata should be refreshed.</param>
+    private void RefreshGeneratedSeriesInPlex(IReadOnlyCollection<int> seriesIds)
+    {
+        if (seriesIds.Count == 0)
+            return;
+
+        VfsShared.RunDetached(async () =>
+        {
+            int bufferSeconds = Settings.Advanced.PlexScanDelay;
+            if (bufferSeconds > 0)
+                await Task.Delay(TimeSpan.FromSeconds(bufferSeconds)).ConfigureAwait(false);
+
+            foreach (int seriesId in seriesIds)
+                try
+                {
+                    logger.LogDebug("AnimeThemes MP3: Refreshing Plex metadata for series [{LocalId}]", seriesId);
+                    await plexClient.RefreshSeriesMetadataAsync(seriesId, metadataService).ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    logger.LogWarning(exception, "AnimeThemes MP3: Failed to trigger Plex refresh for series [{LocalId}]", seriesId);
+                }
+        });
+    }
+
+    /// <summary>Finds the first allowed, non-ignored video file inside the specified folder.</summary>
+    /// <param name="folder">The folder path to search.</param>
+    /// <param name="recursive">Whether to search subdirectories recursively.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The resolved physical video path, or <c>null</c> if none was found.</returns>
+    private string? FindFirstVideoInFolder(string folder, bool recursive, CancellationToken cancellationToken)
+    {
+        var listingOptions = new FileSystemListingOptions
+        {
+            Recursive = recursive,
+            Filter = entry => !VfsShared.IsPathIgnored(entry.Path, videoService, Settings, relativeTo: folder, isDirectory: entry.IsDirectory, fileSystem: fileSystem),
+        };
+        return fileSystem
+            .GetFilePaths(folder, listingOptions, cancellationToken)
+            .FirstOrDefault(file => videoService.IsAllowedVideoExtension(file) && !VfsShared.IsPathIgnored(file, videoService, Settings, fileSystem: fileSystem));
+    }
+
+    /// <summary>Checks if a slug corresponds to an Opening theme.</summary>
+    /// <param name="slug">The theme slug string.</param>
+    /// <returns>True if the slug represents an Opening theme.</returns>
+    private static bool IsOp(string slug) => AnimeThemesHelper.OpRegex().IsMatch(slug);
+
+    /// <summary>Checks if a slug corresponds to an Ending theme.</summary>
+    /// <param name="slug">The theme slug string.</param>
+    /// <returns>True if the slug represents an Ending theme.</returns>
+    private static bool IsEd(string slug) => AnimeThemesHelper.EdRegex().IsMatch(slug);
+
+    /// <summary>Extracts the numeric suffix from a theme slug, defaulting to 1 if unnumbered or unparseable.</summary>
+    /// <param name="baseSlug">The base slug to extract numbers from.</param>
+    /// <returns>The extracted number, or 1 if unnumbered.</returns>
+    private static int ExtractSlugNumber(string baseSlug) => AnimeThemesHelper.NumberRegex().Match(baseSlug) is { Success: true } match && int.TryParse(match.Value, out var numberValue) ? numberValue : 1;
 
     #endregion
 }

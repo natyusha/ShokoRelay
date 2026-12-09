@@ -106,7 +106,7 @@ public class CollectionService(
             if (targets.Count == 0 || allowedIds is { Count: 0 })
                 return new BuildCollectionsResult(0, 0, 0, 0, 0, 0, 0, createdList, uploadedDetails, [], errorsList, stopwatch.Elapsed, dryRun);
 
-            var excludedKeywords = (Settings.Advanced.CollectionExclusions ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var excludedKeywords = PlexHelper.GetExcludedCollectionKeywords();
             List<string> globalRoots = VfsShared.GetManagedFolderPaths(videoService);
             var seriesRootsCache = new Dictionary<int, IReadOnlyList<string>>();
             var directoryFilesCache = new Dictionary<string, string[]>(VfsShared.PathComparer);
@@ -305,15 +305,13 @@ public class CollectionService(
                                         continue;
 
                                     var fallback = defaultFallback && Settings.CollectionImages;
-                                    var imagePath = PlexHelper.GetCollectionImage(
+                                    var imagePath = GetCollectionImage(
                                         series!,
                                         collectionName,
                                         collectionId,
                                         suffix,
                                         suffixes,
-                                        metadataService,
                                         fallback,
-                                        fileSystem,
                                         allowGroupPreferred: defaultFallback,
                                         seriesRootsCache: seriesRootsCache,
                                         directoryFilesCache: directoryFilesCache
@@ -604,6 +602,72 @@ public class CollectionService(
         foreach (var key in staleKeys)
             cache.Remove(key);
         return staleKeys.Count > 0;
+    }
+
+    /// <summary>Build a filesystem path for a collection image (poster, logo, or backdrop).</summary>
+    /// <param name="series">The Shoko series metadata.</param>
+    /// <param name="collectionName">Collection name.</param>
+    /// <param name="collectionId">Collection ID.</param>
+    /// <param name="suffix">Optional image type suffix (e.g. -logo, -backdrop, -square).</param>
+    /// <param name="suffixes">The prioritized array of all allowed local filename suffixes.</param>
+    /// <param name="allowPrimarySeriesFallback">Whether to use primary series poster as fallback.</param>
+    /// <param name="allowGroupPreferred">Whether to use a preferred image explicitly configured on the Shoko group before falling back to the primary series.</param>
+    /// <param name="seriesRootsCache">Optional per-run cache mapping series IDs to their resolved import roots.</param>
+    /// <param name="directoryFilesCache">Optional per-run cache mapping collection image directories to their file paths.</param>
+    /// <returns>Local filesystem path string or null.</returns>
+    private string? GetCollectionImage(
+        IShokoSeries series,
+        string collectionName,
+        int collectionId,
+        string suffix,
+        string[] suffixes,
+        bool allowPrimarySeriesFallback = true,
+        bool allowGroupPreferred = true,
+        IDictionary<int, IReadOnlyList<string>>? seriesRootsCache = null,
+        IDictionary<string, string[]>? directoryFilesCache = null
+    )
+    {
+        if (series == null)
+            return null;
+        var posterPath = PlexHelper.FindCollectionImagePath(
+            series,
+            collectionName,
+            collectionId,
+            suffixes,
+            metadataService,
+            fileSystem: fileSystem,
+            seriesRootsCache: seriesRootsCache,
+            directoryFilesCache: directoryFilesCache
+        );
+        if (!string.IsNullOrWhiteSpace(posterPath))
+            return posterPath;
+
+        ImageEntityType? imageType =
+            suffix is "-logo" or "-clearlogo" ? ImageEntityType.Logo
+            : suffix is "-art" or "-backdrop" or "-background" or "-fanart" ? ImageEntityType.Backdrop
+            : suffix is "" or "-folder" or "-poster" or "-show" ? ImageEntityType.Primary
+            : null;
+
+        if (!imageType.HasValue || (!allowGroupPreferred && !allowPrimarySeriesFallback))
+            return null;
+
+        var group = metadataService.GetShokoGroupByID(series.TopLevelGroupID);
+        if (allowGroupPreferred && group.GetPreferredOwnImage(imageType.Value) is { LocalPath: { Length: > 0 } groupImagePath })
+            return groupImagePath;
+
+        if (allowPrimarySeriesFallback)
+        {
+            var primarySeries = TextHelper.ResolvePrimarySeries(group) ?? series;
+
+            var image = ImageHelper.FilterImagesByLanguage(primarySeries.GetAvailableImages(imageType.Value), Settings.TmdbImageLanguage, false).FirstOrDefault()
+                ?? ImageHelper
+                    .FilterImagesByLanguage(primarySeries.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault()?.GetAvailableImages(imageType.Value) ?? [], Settings.TmdbImageLanguage, false)
+                    .FirstOrDefault();
+
+            if (image != null && !string.IsNullOrWhiteSpace(image.LocalPath))
+                return image.LocalPath;
+        }
+        return null;
     }
 
     /// <summary>Uploads a local collection artwork file to Plex unless an identical cached upload already exists on the collection.</summary>

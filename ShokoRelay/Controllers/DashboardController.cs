@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Net;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -335,11 +336,11 @@ public class DashboardController(
                 {
                     int braceIndex = rawCss.IndexOf('{');
                     string prefix = braceIndex < 0 ? rawCss : rawCss[..braceIndex];
-                    int lastSemicolon = TextHelper.FindLastTopLevelSemicolon(prefix);
+                    int lastSemicolon = FindLastTopLevelSemicolon(prefix);
 
                     if (braceIndex < 0 || lastSemicolon >= 0)
                     {
-                        int splitIndex = TextHelper.FindTopLevelAtRuleEnd(prefix);
+                        int splitIndex = FindTopLevelAtRuleEnd(prefix);
                         string atRules = splitIndex > 0 ? prefix[..splitIndex].TrimEnd() : string.Empty;
                         string declarations = (braceIndex < 0 ? prefix[splitIndex..] : prefix[splitIndex..(lastSemicolon + 1)]).Trim();
                         string remainder = braceIndex < 0 ? string.Empty : rawCss[(lastSemicolon + 1)..].TrimStart();
@@ -575,6 +576,45 @@ public class DashboardController(
                 props.AddRange(BuildConfigSchema(propType, path, isAdvanced));
         }
         return props;
+    }
+
+    /// <summary>Finds the last semicolon in a CSS prefix while ignoring block comments and quoted string literals.</summary>
+    /// <param name="cssPrefix">The CSS text preceding the first opening brace.</param>
+    /// <returns>The zero-based index of the last top-level semicolon, or <c>-1</c> if none exists.</returns>
+    private static int FindLastTopLevelSemicolon(string cssPrefix)
+    {
+        int lastSemicolon = -1;
+        foreach (Match match in TextHelper.CssTopLevelSemicolonRegex().Matches(cssPrefix))
+            if (match.Groups["semi"].Success)
+                lastSemicolon = match.Index;
+        return lastSemicolon;
+    }
+
+    /// <summary>Finds the end index of leading top-level CSS at-rules (such as <c>@import</c> or <c>@charset</c>) in a CSS prefix while ignoring comments and string literals.</summary>
+    /// <param name="cssPrefix">The CSS text preceding the first opening brace.</param>
+    /// <returns>The character index immediately following the last leading top-level at-rule semicolon, or <c>0</c> if none exist.</returns>
+    private static int FindTopLevelAtRuleEnd(string cssPrefix)
+    {
+        int atRuleEnd = 0;
+        int statementStart = 0;
+
+        foreach (Match match in TextHelper.CssTopLevelSemicolonRegex().Matches(cssPrefix))
+        {
+            if (!match.Groups["semi"].Success)
+                continue;
+
+            string statement = cssPrefix[statementStart..(match.Index + 1)].TrimStart();
+            while (statement.StartsWith("/*", StringComparison.Ordinal) && statement.IndexOf("*/", 2, StringComparison.Ordinal) is int commentEnd && commentEnd >= 0)
+                statement = statement[(commentEnd + 2)..].TrimStart();
+
+            if (!statement.StartsWith('@'))
+                break;
+
+            atRuleEnd = match.Index + 1;
+            statementStart = atRuleEnd;
+        }
+
+        return atRuleEnd;
     }
 
     #endregion

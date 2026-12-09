@@ -1,3 +1,6 @@
+using Shoko.Abstractions.Video;
+using Shoko.Abstractions.Video.Enums;
+
 namespace ShokoRelay.Vfs;
 
 public partial class VfsBuilder
@@ -33,7 +36,7 @@ public partial class VfsBuilder
                 (string Folder, string Subtype) extraSeason = PlexMapping.TryGetExtraSeason(mapping.Coords.Season, out var extraMatch) ? extraMatch : ("Featurettes", "featurette");
 
                 string fileName = PlexMapping.TryGetExtraSeason(mapping.Coords.Season, out _)
-                    ? VfsHelper.BuildExtrasFileName(
+                    ? BuildExtrasFileName(
                         mapping,
                         extraSeason,
                         state.ExtraPad.GetValueOrDefault(mapping.Coords.Season, 1),
@@ -42,8 +45,7 @@ public partial class VfsBuilder
                         isMultiPart ? mapping.PartIndex : null,
                         isMultiPart ? mapping.PartCount : 1,
                         versionIndex,
-                        mapping.IsVariation,
-                        metadataService
+                        mapping.IsVariation
                     )
                     : VfsHelper.SanitizeName(
                         VfsHelper.BuildStandardFileName(
@@ -135,7 +137,8 @@ public partial class VfsBuilder
             bool isMultiPart = hasPeer && mapping.PartCount > 1 && mapping.PartIndex.HasValue;
 
             string fileName = VfsHelper.SanitizeName(
-                VfsHelper.BuildMovieFileName(
+                VfsHelper.FormatVfsFileName(
+                    "Movie",
                     mapping,
                     Path.GetExtension(sourceInfo.SourcePath),
                     mapping.Video.LocalID,
@@ -165,7 +168,7 @@ public partial class VfsBuilder
 
                 int? extraVersionIndex = GetNextVersionIndex(state, movieVersionCounters, mapping, out bool hasExtraPeer);
                 (string Folder, string Subtype) extraSeason = PlexMapping.TryGetExtraSeason(mapping.Coords.Season, out var extraMatch) ? extraMatch : ("Featurettes", "featurette");
-                string fileName = VfsHelper.BuildExtrasFileName(
+                string fileName = BuildExtrasFileName(
                     mapping,
                     extraSeason,
                     state.ExtraPad.GetValueOrDefault(mapping.Coords.Season, 1),
@@ -174,8 +177,7 @@ public partial class VfsBuilder
                     hasExtraPeer ? mapping.PartIndex : null,
                     hasExtraPeer ? mapping.PartCount : 1,
                     extraVersionIndex,
-                    mapping.IsVariation,
-                    metadataService
+                    mapping.IsVariation
                 );
 
                 foreach (var (moviePath, (rootPath, folderName)) in movieDirs)
@@ -197,6 +199,267 @@ public partial class VfsBuilder
                     }
                 }
             }
+    }
+
+    #endregion
+
+    #region Internal Helpers
+
+    /// <summary>Dictionary mapping local extra subtypes to their filename prefixes.</summary>
+    private static readonly IReadOnlyDictionary<string, string> s_extraTypePrefixes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["trailer"] = "T",
+        ["sceneOrSample"] = "P",
+        ["featurette"] = "O",
+        ["short"] = "C",
+        ["other"] = "U",
+    };
+
+    /// <summary>Resolves the physical source location and target VFS base path for a mapping and validates that it is not ignored by exclusions.</summary>
+    /// <param name="state">The active series build state.</param>
+    /// <param name="mapping">The file mapping to resolve.</param>
+    /// <param name="locationInfo">Outputs the resolved physical import root, target VFS base path, and physical source path.</param>
+    /// <returns>True if the physical file exists and is eligible for linking; otherwise, false.</returns>
+    private bool TryResolveAndValidate(SeriesBuildState state, MapHelper.FileMapping mapping, out (string ImportRoot, string VfsBasePath, string SourcePath) locationInfo)
+    {
+        (string ImportRoot, string VfsBasePath, string SourcePath)? resolvedLocation = null;
+        foreach (var file in mapping.Video.Files ?? [])
+        {
+            if (!VfsShared.IsVfsEnabledFolder(file.ManagedFolder))
+                continue;
+            var importRoot = VfsShared.ResolveImportRootPath(file);
+            if (importRoot != null && ResolveSourcePath(file, importRoot) is { } sourcePath)
+            {
+                string vfsBase = VfsShared.ResolveVfsBasePath(file.ManagedFolder, importRoot) ?? importRoot;
+                resolvedLocation = (importRoot, vfsBase, sourcePath);
+                break;
+            }
+        }
+
+        if (resolvedLocation == null)
+        {
+            state.Skipped++;
+            var files = mapping.Video.Files ?? [];
+            var sourceOnlyFolders = files
+                .Where(file => file.ManagedFolder != null && file.ManagedFolder.DropFolderType.HasFlag(DropFolderType.Source) && !file.ManagedFolder.DropFolderType.HasFlag(DropFolderType.Destination))
+                .Select(file => $"'{file.ManagedFolder.Name}'")
+                .Distinct()
+                .ToList();
+            var excludedFolders = files.Where(file => file.ManagedFolder != null && !VfsShared.IsVfsEnabledFolder(file.ManagedFolder)).Select(file => $"'{file.ManagedFolder.Name}'").Distinct().ToList();
+
+            string skipReason =
+                files.Count == 0 ? "[No Video Files]"
+                : sourceOnlyFolders.Count > 0 ? $"[Source-Only Folder: {string.Join(", ", sourceOnlyFolders)}]"
+                : excludedFolders.Count > 0 ? $"[Excluded Managed Folder: {string.Join(", ", excludedFolders)}]"
+                : "[Missing File]";
+            state.SkippedDetails.Add($"{skipReason} {state.Series.GetDisplayTitle()} [{state.Series.LocalID}] S{mapping.Coords.Season}E{mapping.Coords.Episode} - {mapping.FileName}");
+            locationInfo = default;
+            return false;
+        }
+        if (VfsShared.IsPathIgnored(resolvedLocation.Value.SourcePath, videoService, Settings, state.IgnoredFolders, relativeTo: resolvedLocation.Value.ImportRoot, fileSystem: fileSystem))
+        {
+            state.Skipped++;
+            state.SkippedDetails.Add($"[Excluded Path] {state.Series.GetDisplayTitle()} [{state.Series.LocalID}] S{mapping.Coords.Season}E{mapping.Coords.Episode} - {mapping.FileName}");
+            locationInfo = default;
+            return false;
+        }
+        locationInfo = resolvedLocation.Value;
+        return true;
+    }
+
+    /// <summary>Resolves the physical source file path for a video file location.</summary>
+    /// <param name="location">The video file location.</param>
+    /// <param name="importRoot">The resolved import root path.</param>
+    /// <returns>The existing physical file path, or <c>null</c> if not found.</returns>
+    private string? ResolveSourcePath(IVideoFile location, string importRoot)
+    {
+        string original = location.Path;
+        if (!string.IsNullOrWhiteSpace(original) && fileSystem.FileExists(original))
+            return original;
+        string relative = location.RelativePath.TrimLeadingSlashes();
+        if (!string.IsNullOrWhiteSpace(relative))
+        {
+            string candidate = Path.Combine(importRoot, VfsShared.NormalizeSeparators(relative));
+            if (fileSystem.FileExists(candidate))
+                return candidate;
+        }
+        return null;
+    }
+
+    /// <summary>Safely ensures the existence of a target directory and marks it as ignored by Shoko if it is a VFS root.</summary>
+    /// <param name="path">The absolute path of the directory to ensure.</param>
+    /// <param name="session">The active build session tracking created directories.</param>
+    /// <param name="isRoot">Whether this directory is a top-level VFS root.</param>
+    private void EnsureDirectory(string path, VfsBuildSession session, bool isRoot = false)
+    {
+        if (session.CreatedDirs.TryAdd(path, 0) && !Settings.Advanced.DisableVfsGeneration)
+        {
+            fileSystem.CreateDirectory(path);
+            if (isRoot)
+                WriteIgnoreMarker(path);
+        }
+    }
+
+    /// <summary>Computes the collision version index and peer flag for a file mapping within its coordinate/variation bucket.</summary>
+    /// <param name="state">The active series build state.</param>
+    /// <param name="versionCounters">Mutable version counter dictionary keyed by coordinate and variation state.</param>
+    /// <param name="mapping">The file mapping being evaluated.</param>
+    /// <param name="hasPeer">Outputs <c>true</c> if multiple mappings share the same coordinate and variation bucket.</param>
+    /// <returns>The 1-based duplicate version index, or <c>null</c> if not applicable.</returns>
+    private static int? GetNextVersionIndex(SeriesBuildState state, Dictionary<(int Season, int Episode, bool IsVariation), int> versionCounters, MapHelper.FileMapping mapping, out bool hasPeer)
+    {
+        var key = (mapping.Coords.Season, mapping.Coords.Episode, mapping.IsVariation);
+        hasPeer = state.CoordCounts.TryGetValue(key, out var count) && count > 1;
+        return (hasPeer && !mapping.PartIndex.HasValue && versionCounters.TryGetValue(key, out var version)) ? (versionCounters[key] = version + 1) - 1 : null;
+    }
+
+    /// <summary>Builds a filename for extra content (trailers, credits, etc.) using special type prefixes and title metadata.</summary>
+    /// <param name="mapping">The mapping containing coordinates and metadata.</param>
+    /// <param name="extra">A tuple containing the target folder and the Plex extra subtype.</param>
+    /// <param name="padding">The number of digits to pad the extra number with.</param>
+    /// <param name="extension">The file extension (including the dot).</param>
+    /// <param name="seriesTitle">The display title of the parent series used for name resolution.</param>
+    /// <param name="partIndex">Optional 1-based index for multi-part extras.</param>
+    /// <param name="partCount">Optional total number of parts for multi-part extras.</param>
+    /// <param name="versionIndex">Optional version index for duplicate extras.</param>
+    /// <param name="isVariation">Whether the file is marked as a variation in Shoko.</param>
+    /// <returns>A sanitized and formatted filename string for Plex extras (e.g., "C01 ❯ Episode Title [variation].mkv").</returns>
+    private string BuildExtrasFileName(
+        MapHelper.FileMapping mapping,
+        (string Folder, string Subtype) extra,
+        int padding,
+        string extension,
+        string seriesTitle,
+        int? partIndex = null,
+        int? partCount = null,
+        int? versionIndex = null,
+        bool isVariation = false
+    )
+    {
+        string episode = s_extraTypePrefixes.TryGetValue(extra.Subtype, out var prefix) ? prefix + mapping.Coords.Episode.ToString($"D{padding}") : mapping.Coords.Episode.ToString($"D{padding}");
+        int totalParts = partCount ?? mapping.PartCount;
+        string part = totalParts > 1 ? $"-pt{partIndex ?? mapping.PartIndex}" : (versionIndex.HasValue ? $"-dup{versionIndex}" : "");
+
+        string name = $"{episode}{part} ❯ {VfsHelper.CleanEpisodeTitleForFilename(TextHelper.ResolveEpisodeTitle(mapping.PrimaryEpisode, seriesTitle, metadataService: metadataService))}";
+        if (isVariation)
+            name += "[variation]";
+        return VfsHelper.SanitizeName(name + extension);
+    }
+
+    /// <summary>Validates destination uniqueness, creates the VFS symlink, and updates build counters and blueprint callbacks.</summary>
+    /// <param name="state">The active series build state.</param>
+    /// <param name="sourcePath">Physical source video path.</param>
+    /// <param name="destinationFilePath">Target VFS symlink path.</param>
+    /// <param name="rootPath">The VFS root path for blueprint registration.</param>
+    /// <param name="seasonLabel">The blueprint season label.</param>
+    /// <param name="fileName">The symlink filename.</param>
+    /// <returns><c>true</c> if the link exists or was created successfully; otherwise, <c>false</c>.</returns>
+    private bool TryCreateMappedVideoLink(SeriesBuildState state, string sourcePath, string destinationFilePath, string rootPath, string seasonLabel, string fileName)
+    {
+        if (state.ExpectedFiles.Contains(destinationFilePath))
+        {
+            state.Skipped++;
+            state.SkippedDetails.Add($"[Duplicate Destination] {state.Series.GetDisplayTitle()} [{state.Series.LocalID}] -> {destinationFilePath}");
+            return false;
+        }
+
+        string? linkError = null;
+        if (VfsShared.TryCreateLink(sourcePath, destinationFilePath, logger, fileSystem, skipExistenceCheck: state.SkipCheck, onError: reason => linkError = reason))
+        {
+            state.Created++;
+            state.Planned++;
+            state.ExpectedFiles.Add(destinationFilePath);
+            state.OnLink?.Invoke(rootPath, seasonLabel, fileName, sourcePath);
+            return true;
+        }
+
+        state.Skipped++;
+        state.Errors.Add(linkError != null ? $"Link failed: {sourcePath} -> {destinationFilePath} ({linkError})" : $"Link failed: {sourcePath} -> {destinationFilePath}");
+        return false;
+    }
+
+    /// <summary>Queues series-level metadata directories (including season-subfolder parents) and links episode-level sidecar metadata for a newly created video symlink.</summary>
+    /// <param name="state">The active series build state.</param>
+    /// <param name="sourcePath">Absolute path to the physical source video file.</param>
+    /// <param name="destinationSeriesDir">Target VFS series or movie root folder.</param>
+    /// <param name="destinationEpisodeDir">Target VFS season or movie folder for episode sidecars.</param>
+    /// <param name="destinationFilePath">Target VFS video symlink path.</param>
+    /// <param name="importRoot">The physical import root path.</param>
+    /// <param name="physicalImportRoot">The physical managed folder root used to guard parent-folder traversal.</param>
+    /// <param name="seriesSeasonLabel">Blueprint season label for series-level metadata.</param>
+    /// <param name="episodeSeasonLabel">Blueprint season label for episode-level sidecars.</param>
+    /// <param name="isPrimary">Whether this file belongs to the primary series in the override group.</param>
+    private void LinkLocalMetadataForFile(
+        SeriesBuildState state,
+        string sourcePath,
+        string destinationSeriesDir,
+        string destinationEpisodeDir,
+        string destinationFilePath,
+        string importRoot,
+        string physicalImportRoot,
+        string seriesSeasonLabel,
+        string episodeSeasonLabel,
+        bool isPrimary
+    )
+    {
+        string sourceDir = Path.GetDirectoryName(sourcePath)!;
+        if (state.LinkedSeriesMetaDirs.Add($"{sourceDir}\0{destinationSeriesDir}"))
+            state.PendingSeriesMetaDirs.Add((sourceDir, destinationSeriesDir, importRoot, seriesSeasonLabel, isPrimary));
+
+        // When episodes sit inside a Season/Specials subfolder, also queue the series root folder one level above
+        if (
+            VfsHelper.IsSeasonSubfolder(Path.GetFileName(sourceDir))
+            && Path.GetDirectoryName(sourceDir) is { Length: > 0 } parentDir
+            && !string.Equals(
+                parentDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                physicalImportRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                VfsShared.PathComparison
+            )
+            && state.LinkedSeriesMetaDirs.Add($"{parentDir}\0{destinationSeriesDir}")
+        )
+            state.PendingSeriesMetaDirs.Add((parentDir, destinationSeriesDir, importRoot, seriesSeasonLabel, isPrimary));
+
+        assetLinker.LinkEpisodeMetadata(
+            sourcePath,
+            sourceDir,
+            Path.GetFileNameWithoutExtension(destinationFilePath),
+            destinationEpisodeDir,
+            state.Session.SubtitleFileCache,
+            state.Session.AttachmentDirCache,
+            ref state.Planned,
+            ref state.Skipped,
+            state.Errors,
+            ref state.Created,
+            (name, source) =>
+            {
+                state.ExpectedFiles.Add(Path.Combine(destinationEpisodeDir, name));
+                state.OnLink?.Invoke(importRoot, episodeSeasonLabel, name, source);
+            },
+            state.SkipCheck
+        );
+    }
+
+    /// <summary>Links queued series-level metadata directories, prioritizing primary series folders ahead of secondary override folders.</summary>
+    /// <param name="state">The active series build state.</param>
+    private void FlushSeriesMetadataLinks(SeriesBuildState state)
+    {
+        foreach (var (sourceDir, destinationSeriesDir, importRoot, seriesSeasonLabel, _) in state.PendingSeriesMetaDirs.OrderByDescending(item => item.IsPrimary))
+            assetLinker.LinkSeriesMetadata(
+                sourceDir,
+                destinationSeriesDir,
+                state.VideoBaseNames,
+                state.Session.MetadataFileCache,
+                ref state.Planned,
+                ref state.Created,
+                state.ExpectedFiles,
+                (name, source) =>
+                {
+                    state.ExpectedFiles.Add(Path.Combine(destinationSeriesDir, name));
+                    state.OnLink?.Invoke(importRoot, seriesSeasonLabel, name, source);
+                },
+                state.SkipCheck
+            );
+        state.PendingSeriesMetaDirs.Clear();
     }
 
     #endregion

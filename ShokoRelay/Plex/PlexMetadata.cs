@@ -72,7 +72,7 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
     /// <returns>A SeriesContext containing resolved series data and mappings, or null if not found.</returns>
     public SeriesContext? GetSeriesContext(string ratingKey)
     {
-        int seriesId = PlexHelper.ExtractShokoSeriesIdFromRatingKey(ratingKey, metadataService);
+        int seriesId = ExtractShokoSeriesIdFromRatingKey(ratingKey, metadataService);
         if (metadataService.GetShokoSeriesByID(seriesId) is not { } series)
             return null;
 
@@ -81,7 +81,7 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
         SeriesContext CreateSeriesContext()
         {
             var primarySeries = metadataService.GetShokoSeriesByID(primaryId) ?? series;
-            var tmdbSeries = primarySeries.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault() ?? primarySeries.AsTmdb();
+            var tmdbSeries = primarySeries.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault() ?? AsTmdb(primarySeries);
             var tmdbMovie = primarySeries.GetLinkedMovies(MetadataSource.TMDB)?.FirstOrDefault() ?? primarySeries.Episodes.FirstOrDefault()?.GetLinkedMovies(MetadataSource.TMDB)?.FirstOrDefault();
             var fileData = MapHelper.GetConsolidatedSeriesFileData(primarySeries, metadataService);
             var shokoOrdering = MapHelper.GetPreferredShokoOrdering(primarySeries);
@@ -129,17 +129,17 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
         // csharpier-ignore
         return new()
         {
-            ["ratingKey"]             = group.GetPlexRatingKey(),
-            ["guid"]                  = group.GetPlexGuid(agentScheme),
+            ["ratingKey"]             = GetCollectionPlexRatingKey(group),
+            ["guid"]                  = GetCollectionPlexGuid(group, agentScheme),
             ["key"]                   = $"/collections/{group.LocalID}",
             ["type"]                  = "collection",
             ["subtype"]               = "show",
             ["title"]                 = title,
-            ["thumb"]                 = ImageHelper.GetCollectionImageUrl(group, primarySeries, ImageEntityType.Primary, Settings.TmdbImageLanguage),
-            ["art"]                   = ImageHelper.GetCollectionImageUrl(group, primarySeries, ImageEntityType.Backdrop, Settings.TmdbImageLanguage),
+            ["thumb"]                 = GetCollectionImageUrl(group, primarySeries, ImageEntityType.Primary, Settings.TmdbImageLanguage),
+            ["art"]                   = GetCollectionImageUrl(group, primarySeries, ImageEntityType.Backdrop, Settings.TmdbImageLanguage),
             ["titleSort"]             = title,
             ["summary"]               = TextHelper.ResolveCollectionDescription(group, primarySeries),
-            ["Image"]                 = ImageHelper.GenerateCollectionImageArray(group, primarySeries, title, Settings.AddEveryImage, Settings.TmdbImageLanguage), // This is not part of Plex's OpenAPI spec and is a placeholder
+            ["Image"]                 = GenerateCollectionImageArray(group, primarySeries, title, Settings.AddEveryImage, Settings.TmdbImageLanguage), // This is not part of Plex's OpenAPI spec and is a placeholder
         };
     }
 
@@ -222,8 +222,8 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
         // csharpier-ignore
         return new()
         {
-            ["ratingKey"]             = series.GetPlexRatingKey(),
-            ["key"]                   = $"/metadata/{series.GetPlexRatingKey()}/children",
+            ["ratingKey"]             = series.ID.ID,
+            ["key"]                   = $"/metadata/{series.ID.ID}/children",
             ["guid"]                  = series.GetPlexGuid(agentScheme),
             ["type"]                  = "show",
             ["title"]                 = context.Titles.DisplayTitle,
@@ -290,7 +290,7 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
         bool isMultiEpisodeMovie = fileMainEpisodes.Count > 1;
 
         var (movieDisplayTitle, _, movieOriginalTitle) = tmdbMovie != null && tmdbMovie.ID != context.TmdbMovie?.ID ? TextHelper.ResolveFullSeriesTitles(series, tmdbMovie) : context.Titles;
-        string title = TextHelper.ResolveMovieTitle(episode, series, tmdbMovie, isStandaloneMovie: true, seriesTitle: movieDisplayTitle, isMultiEpisodeFile: isMultiEpisodeMovie);
+        string title = ResolveMovieTitle(episode, series, tmdbMovie, isStandaloneMovie: true, seriesTitle: movieDisplayTitle, isMultiEpisodeFile: isMultiEpisodeMovie);
         string? originallyAvailableAt = episode.AirDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             ?? tmdbMovie?.ReleaseDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             ?? series.AirDate?.ToDateOnly().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -298,7 +298,7 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
             episodeTmdbMovie != null && episodeTmdbMovie.ID != context.TmdbMovie?.ID ? ContentRatingHelper.GetContentRatingAndAdult(series, episodeTmdbMovie) : (context.ContentRating, context.IsAdult);
         var studios = CastHelper.GetStudioTags(series, metadataService);
 
-        var imagesArray = ImageHelper.GenerateMovieImageArray(series, tmdbMovie, episode.EpisodeNumber, title, Settings.AddEveryImage, Settings.TmdbImageLanguage, out string? thumbUrl);
+        var imagesArray = GenerateMovieImageArray(series, tmdbMovie, episode.EpisodeNumber, title, Settings.AddEveryImage, Settings.TmdbImageLanguage, out string? thumbUrl);
         string? artUrl = series.GetPreferredImageUrl(ImageEntityType.Backdrop, Settings.TmdbImageLanguage) ?? tmdbMovie?.GetPreferredImageUrl(ImageEntityType.Backdrop, Settings.TmdbImageLanguage);
         double? movieTmdbRating =
             tmdbMovie?.Rating > 0 ? tmdbMovie.Rating
@@ -307,11 +307,12 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
             : null;
         double? movieAnidbRating = episode.Rating > 0 ? episode.Rating : series.Rating;
         double? movieAnilistRating = ResolveAniListRating(series);
+        string movieRatingKey = GetMoviePlexRatingKey(episode);
         // csharpier-ignore
         return new()
         {
-            ["ratingKey"]             = episode.GetPlexMovieRatingKey(),
-            ["key"]                   = $"/metadata/{episode.GetPlexMovieRatingKey()}",
+            ["ratingKey"]             = movieRatingKey,
+            ["key"]                   = $"/metadata/{movieRatingKey}",
             ["guid"]                  = episode.GetPlexMovieGuid(movieScheme),
             ["type"]                  = "movie",
             ["title"]                 = title,
@@ -382,12 +383,13 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
                 : null;
 
         string? thumb = activeSeason != null && useSeasonArt ? activeSeason.GetPreferredImageUrl(ImageEntityType.Primary, Settings.TmdbImageLanguage) : null;
+        string seasonRatingKey = GetSeasonPlexRatingKey(series, seasonNumber);
         // csharpier-ignore
         return new()
         {
-            ["ratingKey"]             = series.GetPlexRatingKey(seasonNumber),
-            ["key"]                   = $"/metadata/{series.GetPlexRatingKey(seasonNumber)}/children",
-            ["guid"]                  = series.GetPlexGuid(seasonNumber, agentScheme),
+            ["ratingKey"]             = seasonRatingKey,
+            ["key"]                   = $"/metadata/{seasonRatingKey}/children",
+            ["guid"]                  = GetSeasonPlexGuid(series, seasonNumber, agentScheme),
             ["type"]                  = "season",
             ["title"]                 = seasonTitle,
             ["originallyAvailableAt"] = seasonDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
@@ -399,7 +401,7 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
             ["summary"]               = seasonSummary ?? string.Empty,
             ["isAdult"]               = context.IsAdult,
 
-            ["parentRatingKey"]       = series.GetPlexRatingKey(),
+            ["parentRatingKey"]       = series.ID.ID,
             ["parentKey"]             = $"/metadata/{series.ID.ID}",
             ["parentGuid"]            = series.GetPlexGuid(agentScheme),
             ["parentType"]            = "show",
@@ -409,7 +411,7 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
             ["index"]                 = seasonNumber,
 
             // Force addEveryImage to true if TMDB season posters are present, otherwise fallback to the configuration. (Remove this once Shoko's WebUI supports selecting the preferred poster)
-            ["Image"]                 = ImageHelper.BuildCoverPosterArray(series, seasonTitle, posters is { Count: > 0 } || Settings.AddEveryImage, Settings.TmdbImageLanguage, posters),
+            ["Image"]                 = BuildCoverPosterArray(series, seasonTitle, posters is { Count: > 0 } || Settings.AddEveryImage, Settings.TmdbImageLanguage, posters),
             ["Guid"]                  = BuildSeasonXrefGuidArray(tmdbSeason),
             //["OriginalImage"]       = Should be able to implement this but might make more sense to leave it to Shoko
         };
@@ -433,14 +435,14 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
         var actualSeries = (episode as IShokoEpisode)?.Series ?? series;
 
         var tmdbEpisodes = (episode as IShokoEpisode)?.GetLinkedEpisodes(MetadataSource.TMDB);
-        var resolvedTmdbEpisode = tmdbEpisode ?? tmdbEpisodes?.FirstOrDefault() ?? episode.AsTmdb();
+        var resolvedTmdbEpisode = tmdbEpisode ?? tmdbEpisodes?.FirstOrDefault() ?? AsTmdb(episode);
         var tmdbMovie = (episode as IShokoEpisode)?.GetLinkedMovies(MetadataSource.TMDB)?.FirstOrDefault() ?? actualSeries.GetLinkedMovies(MetadataSource.TMDB)?.FirstOrDefault();
 
         bool isMovieOverride = episode.Type == EpisodeType.Episode && (tmdbMovie != null || actualSeries.Type == AnimeType.Movie);
 
         string? inheritedTitle = actualSeries.LocalID == series.LocalID && (tmdbMovie == null || tmdbMovie.ID == context.TmdbMovie?.ID) ? context.Titles.DisplayTitle : null;
         string episodeTitle = isMovieOverride
-            ? TextHelper.ResolveMovieTitle(episode, actualSeries, tmdbMovie, seriesTitle: inheritedTitle)
+            ? ResolveMovieTitle(episode, actualSeries, tmdbMovie, seriesTitle: inheritedTitle)
             : TextHelper.ResolveEpisodeTitle(episode, inheritedTitle ?? actualSeries.GetDisplayTitle() ?? context.Titles.DisplayTitle, resolvedTmdbEpisode, metadataService);
 
         string episodeSummary =
@@ -475,11 +477,13 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
             : series.Rating > 0 ? series.Rating
             : null;
         double? episodeAnilistRating = isMovieOverride ? ResolveAniListRating(actualSeries) : null;
+        string episodeRatingKey = GetEpisodePlexRatingKey(episode, partIndex);
+        string seasonRatingKey = GetSeasonPlexRatingKey(series, mapped.Season);
         // csharpier-ignore
         return new()
         {
-            ["ratingKey"]             = episode.GetPlexRatingKey(partIndex),
-            ["key"]                   = $"/metadata/{episode.GetPlexRatingKey(partIndex)}",
+            ["ratingKey"]             = episodeRatingKey,
+            ["key"]                   = $"/metadata/{episodeRatingKey}",
             ["guid"]                  = episode.GetPlexGuid(partIndex, agentScheme),
             ["type"]                  = "episode",
             ["subtype"]               = (mapped.Season < 0 && TryGetExtraSeason(mapped.Season, out var extraSeason)) ? extraSeason.Subtype : null,
@@ -495,16 +499,16 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
             ["isAdult"]               = isAdult,
             ["duration"]              = (int)Math.Min(int.MaxValue, episode.Runtime.TotalMilliseconds),
 
-            ["parentRatingKey"]       = series.GetPlexRatingKey(mapped.Season),
-            ["parentKey"]             = $"/metadata/{series.GetPlexRatingKey(mapped.Season)}",
-            ["parentGuid"]            = series.GetPlexGuid(mapped.Season, agentScheme),
+            ["parentRatingKey"]       = seasonRatingKey,
+            ["parentKey"]             = $"/metadata/{seasonRatingKey}",
+            ["parentGuid"]            = GetSeasonPlexGuid(series, mapped.Season, agentScheme),
             ["parentType"]            = "season",
             ["parentTitle"]           = parentTitle,
             ["parentThumb"]           = parentThumb ?? series.GetPreferredImageUrl(ImageEntityType.Primary, Settings.TmdbImageLanguage),
             ["parentArt"]             = series.GetPreferredImageUrl(ImageEntityType.Backdrop, Settings.TmdbImageLanguage),
             ["index"]                 = mapped.Episode,
 
-            ["grandparentRatingKey"]  = series.GetPlexRatingKey(),
+            ["grandparentRatingKey"]  = series.ID.ID,
             ["grandparentKey"]        = $"/metadata/{series.ID.ID}",
             ["grandparentGuid"]       = series.GetPlexGuid(agentScheme),
             ["grandparentType"]       = "show",
@@ -513,7 +517,7 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
             ["grandparentArt"]        = series.GetPreferredImageUrl(ImageEntityType.Backdrop, Settings.TmdbImageLanguage),
             ["parentIndex"]           = mapped.Season,
 
-            ["Image"]                 = Settings.TmdbThumbnails ? ImageHelper.BuildSnapshotArray(episode, episodeTitle, Settings.AddEveryImage, Settings.TmdbImageLanguage) : [],
+            ["Image"]                 = Settings.TmdbThumbnails ? BuildSnapshotArray(episode, episodeTitle, Settings.AddEveryImage, Settings.TmdbImageLanguage) : [],
             ["Guid"]                  = BuildEpisodeXrefGuidArray(episode, resolvedTmdbEpisode, tmdbMovie, tmdbEpisodes),
             //["OriginalImage"]       = Should be able to implement this but might make more sense to leave it to Shoko
             //["Role"]                = CastHelper.GetCastAndCrew(episode, metadataService), // Large array not used by Plex clients and present in grandparent

@@ -35,7 +35,7 @@ internal static partial class VfsShared
     /// <param name="cancellationToken">Optional cancellation token.</param>
     /// <param name="fileSystem">Optional Shoko file system service for long-path-safe moves and deletions.</param>
     /// <returns>A task representing the asynchronous write operation.</returns>
-    public static async Task WriteAtomicAsync(string path, Func<string, CancellationToken, Task> writeTemp, CancellationToken cancellationToken = default, IFileSystem? fileSystem = null)
+    private static async Task WriteAtomicAsync(string path, Func<string, CancellationToken, Task> writeTemp, CancellationToken cancellationToken = default, IFileSystem? fileSystem = null)
     {
         string tempPath = $"{path}.{Guid.NewGuid():N}.tmp";
         try

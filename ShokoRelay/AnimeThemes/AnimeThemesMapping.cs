@@ -1,3 +1,4 @@
+using System.Text;
 using Shoko.Abstractions.FileSystem;
 using Shoko.Abstractions.Video.Services;
 
@@ -165,7 +166,7 @@ public partial class AnimeThemesMapping(
                     {
                         try
                         {
-                            int year = AnimeThemesHelper.GetYearForSort(item.RelativePath);
+                            int year = GetYearForSort(item.RelativePath);
                             var (lookup, idMissing) = await FetchMetadataAsync(Path.GetFileName(item.File), null, token).ConfigureAwait(false);
                             if (lookup == null)
                             {
@@ -197,7 +198,7 @@ public partial class AnimeThemesMapping(
                         }
                         catch (Exception exception)
                         {
-                            int year = AnimeThemesHelper.GetYearForSort(item.RelativePath);
+                            int year = GetYearForSort(item.RelativePath);
                             string errorMessage = $"{item.RelativePath}: {exception.Message}";
                             errorsBag.Add((year, item.RelativePath, errorMessage));
                             logger.LogWarning(exception, "AnimeThemes Map: Exception mapping '{Path}' -> {Error}", item.RelativePath, exception.Message);
@@ -571,6 +572,23 @@ public partial class AnimeThemesMapping(
         }
     }
 
+    /// <summary>Extracts the numeric year or decade from a file path for chronological sorting.</summary>
+    /// <param name="path">The relative file path.</param>
+    /// <returns>An integer representing the chronological year.</returns>
+    private static int GetYearForSort(string path)
+    {
+        var parts = path.TrimLeadingSlashes().Split(['/', '\\']);
+        if (parts.Length > 0)
+        {
+            string yearPart = parts[0];
+            if (yearPart.EndsWith("s", StringComparison.OrdinalIgnoreCase) && int.TryParse(yearPart[..^1], out int decade))
+                return 1900 + decade;
+            if (int.TryParse(yearPart, out int year))
+                return year;
+        }
+        return 9999;
+    }
+
     /// <summary>Deduplicates, sorts, and atomically writes mapping entries to disk.</summary>
     /// <param name="mapPath">The full path to the mapping CSV file.</param>
     /// <param name="comments">Preserved header comment lines.</param>
@@ -579,9 +597,36 @@ public partial class AnimeThemesMapping(
     /// <returns>The deduplicated and sorted list of entries written to disk.</returns>
     private static async Task<List<AnimeThemesMappingEntry>> SaveMappingFileAsync(string mapPath, List<string> comments, IEnumerable<AnimeThemesMappingEntry> entries, CancellationToken cancellationToken)
     {
-        var finalEntries = entries.DistinctBy(entry => entry.FilePath).OrderBy(entry => AnimeThemesHelper.GetYearForSort(entry.FilePath)).ThenBy(entry => entry.FilePath).ToList();
-        await VfsShared.WriteTextAtomicAsync(mapPath, AnimeThemesHelper.SerializeMapping(comments, finalEntries), cancellationToken).ConfigureAwait(false);
+        var finalEntries = entries.DistinctBy(entry => entry.FilePath).OrderBy(entry => GetYearForSort(entry.FilePath)).ThenBy(entry => entry.FilePath).ToList();
+        await VfsShared.WriteTextAtomicAsync(mapPath, SerializeMapping(comments, finalEntries), cancellationToken).ConfigureAwait(false);
         return finalEntries;
+    }
+
+    /// <summary>Serializes a list of mapping entries and optional comments into a CSV string with a standard header.</summary>
+    /// <param name="comments">Optional list of preserved comment lines.</param>
+    /// <param name="entries">The list of entries to serialize.</param>
+    /// <returns>A formatted CSV string.</returns>
+    private static string SerializeMapping(List<string>? comments, List<AnimeThemesMappingEntry> entries)
+    {
+        var stringBuilder = new StringBuilder();
+        if (comments != null && comments.Count > 0)
+        {
+            int lastIndex = comments.Count - 1;
+            while (lastIndex >= 0 && string.IsNullOrWhiteSpace(comments[lastIndex]))
+                lastIndex--;
+
+            for (int index = 0; index <= lastIndex; index++)
+                stringBuilder.AppendLine(comments[index]);
+            stringBuilder.AppendLine();
+        }
+        else
+            stringBuilder.AppendLine("## Shoko Relay AniDB AnimeThemes Xrefs ##\n");
+
+        stringBuilder.AppendLine("# filepath, videoId, anidbId, nc, slug, version, songTitle, artistName, lyrics, subbed, uncen, nsfw, spoiler, source, resolution, episodes, overlap");
+
+        foreach (var entry in entries)
+            stringBuilder.AppendLine(AnimeThemesHelper.SerializeEntry(entry));
+        return stringBuilder.ToString();
     }
 
     #endregion

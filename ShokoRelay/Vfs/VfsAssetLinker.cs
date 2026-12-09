@@ -295,7 +295,7 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
             // Show and Season-Level Extras (Subdirectory pattern matching)
             foreach (var subDir in fileSystem.GetDirectoryPaths(sourceDir!))
             {
-                var match = VfsHelper.MatchLocalExtraDir(Path.GetFileName(subDir));
+                var match = VfsHelper.LocalExtraDirRegex().Match(Path.GetFileName(subDir));
                 if (!match.Success)
                     continue;
 

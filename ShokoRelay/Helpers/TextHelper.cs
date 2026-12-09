@@ -19,11 +19,11 @@ public static partial class TextHelper
 
     /// <summary>Regex for removing redundant movie descriptors from titles.</summary>
     [GeneratedRegex(@"(:? The)?( Movie| Motion Picture)", RegexOptions.IgnoreCase)]
-    private static partial Regex MovieDescriptorRegex();
+    internal static partial Regex MovieDescriptorRegex();
 
     /// <summary>Regex for identifying default or ambiguous episode titles.</summary>
     [GeneratedRegex(@"^(Episode|Volume|Special|Short|(Short )?Movie) [S0]?[1-9][0-9]*$")]
-    private static partial Regex DefaultTitleRegex();
+    internal static partial Regex DefaultTitleRegex();
 
     /// <summary>Regex for isolating and removing source notes from summaries.</summary>
     [GeneratedRegex(@"^\(?\b((Modified )?Sour?ces?|Note( [1-9])?|Summ?ary|From|See Also):(?!$| a daikon)([^\r\n]+|$)", RegexOptions.IgnoreCase | RegexOptions.Multiline)]
@@ -71,7 +71,7 @@ public static partial class TextHelper
 
     /// <summary>Regex matching CSS block comments, quoted strings, or top-level semicolons.</summary>
     [GeneratedRegex(@"/\*[\s\S]*?\*/|""(?:\\[\s\S]|[^""\\])*""|'(?:\\[\s\S]|[^'\\])*'|(?<semi>;)")]
-    private static partial Regex CssTopLevelSemicolonRegex();
+    internal static partial Regex CssTopLevelSemicolonRegex();
 
     /// <summary>Regex matching <c>{{ConstantName}}</c> placeholders in dashboard HTML templates.</summary>
     [GeneratedRegex(@"\{\{\s?(?<name>[A-Za-z0-9_]+)\s?\}\}")]
@@ -182,45 +182,6 @@ public static partial class TextHelper
         return (blacklist, merges, mergeMentioned);
     }
 
-    /// <summary>Finds the end index of leading top-level CSS at-rules (such as <c>@import</c> or <c>@charset</c>) in a CSS prefix while ignoring comments and string literals.</summary>
-    /// <param name="cssPrefix">The CSS text preceding the first opening brace.</param>
-    /// <returns>The character index immediately following the last leading top-level at-rule semicolon, or <c>0</c> if none exist.</returns>
-    public static int FindTopLevelAtRuleEnd(string cssPrefix)
-    {
-        int atRuleEnd = 0;
-        int statementStart = 0;
-
-        foreach (Match match in CssTopLevelSemicolonRegex().Matches(cssPrefix))
-        {
-            if (!match.Groups["semi"].Success)
-                continue;
-
-            string statement = cssPrefix[statementStart..(match.Index + 1)].TrimStart();
-            while (statement.StartsWith("/*", StringComparison.Ordinal) && statement.IndexOf("*/", 2, StringComparison.Ordinal) is int commentEnd && commentEnd >= 0)
-                statement = statement[(commentEnd + 2)..].TrimStart();
-
-            if (!statement.StartsWith('@'))
-                break;
-
-            atRuleEnd = match.Index + 1;
-            statementStart = atRuleEnd;
-        }
-
-        return atRuleEnd;
-    }
-
-    /// <summary>Finds the last semicolon in a CSS prefix while ignoring block comments and quoted string literals.</summary>
-    /// <param name="cssPrefix">The CSS text preceding the first opening brace.</param>
-    /// <returns>The zero-based index of the last top-level semicolon, or <c>-1</c> if none exists.</returns>
-    public static int FindLastTopLevelSemicolon(string cssPrefix)
-    {
-        int lastSemicolon = -1;
-        foreach (Match match in CssTopLevelSemicolonRegex().Matches(cssPrefix))
-            if (match.Groups["semi"].Success)
-                lastSemicolon = match.Index;
-        return lastSemicolon;
-    }
-
     #endregion
 
     #region Metadata Resolution
@@ -229,6 +190,11 @@ public static partial class TextHelper
     private static readonly FrozenSet<string> s_ambiguousTitles = new[] { "Complete Movie", "Music Video", "OAD", "OVA", "Short Movie", "Special", "TV Special", "Web" }.ToFrozenSet(
         StringComparer.OrdinalIgnoreCase
     );
+
+    /// <summary>Determines whether a raw episode title matches the set of ambiguous AniDB release descriptors.</summary>
+    /// <param name="title">The episode title to evaluate.</param>
+    /// <returns><c>true</c> if the title is considered ambiguous; otherwise, <c>false</c>.</returns>
+    internal static bool IsAmbiguousTitle(string title) => s_ambiguousTitles.Contains(title);
 
     /// <summary>Return an item's title according to preferred language codes, excluding short titles and respecting Shoko's source priorities.</summary>
     /// <param name="item">Object that exposes a Titles collection.</param>
@@ -628,60 +594,11 @@ public static partial class TextHelper
         return (!isUserPickedTitle && !string.IsNullOrEmpty(tmdbTitle) && DefaultTitleRegex().IsMatch(raw) && !DefaultTitleRegex().IsMatch(tmdbTitle)) ? tmdbTitle : raw;
     }
 
-    /// <summary>Determines if a movie episode shares its physical video file with multiple non-hidden main episodes of the same series.</summary>
-    /// <param name="episode">The movie episode to inspect.</param>
-    /// <returns>True if at least one video file linked to this episode also contains other main episodes from the same series.</returns>
-    private static bool IsMultiEpisodeMovieFile(IEpisode episode) =>
-        episode is IShokoEpisode { Videos: { Count: > 0 } videos } shokoEpisode
-        && videos.Any(video =>
-            video
-                .Episodes.Where(linkedEpisode => linkedEpisode.Type == EpisodeType.Episode && linkedEpisode.ShokoSeriesID == shokoEpisode.ShokoSeriesID && !MapHelper.IsHidden(linkedEpisode))
-                .Select(linkedEpisode => linkedEpisode.LocalID)
-                .Distinct()
-                .Skip(1)
-                .Any()
-        );
-
-    /// <summary>Compute the best title to display for a standalone movie, omitting the episode title if the series only contains one main episode, the file spans multiple episodes, or the episode title is ambiguous.</summary>
-    /// <param name="episode">The movie episode metadata.</param>
-    /// <param name="series">The parent series metadata.</param>
-    /// <param name="tmdbMovie">The optional TMDB movie metadata.</param>
-    /// <param name="isStandaloneMovie">True when resolving for a standalone Movie library entry where multi-episode files collapse into one item.</param>
-    /// <param name="seriesTitle">Optional pre-resolved series display title to avoid redundant lookups.</param>
-    /// <param name="isMultiEpisodeFile">Optional pre-computed flag indicating whether the file spans multiple main episodes.</param>
-    /// <returns>The resolved movie title string.</returns>
-    public static string ResolveMovieTitle(IEpisode episode, ISeries series, IMovie? tmdbMovie, bool isStandaloneMovie = false, string? seriesTitle = null, bool? isMultiEpisodeFile = null)
-    {
-        string resolvedSeriesTitle = !string.IsNullOrWhiteSpace(seriesTitle) ? seriesTitle : ResolveFullSeriesTitles(series, tmdbMovie).DisplayTitle;
-        if (string.IsNullOrWhiteSpace(resolvedSeriesTitle))
-            resolvedSeriesTitle = "Unknown";
-
-        // Fast-path: Check if there is more than 1 main episode by skipping the first match. This avoids iterating over the entire episode list.
-        bool hasMultipleMainEpisodes = series.Episodes.Where(seriesEpisode => seriesEpisode.Type == EpisodeType.Episode).Skip(1).Any();
-        if (!hasMultipleMainEpisodes)
-            return resolvedSeriesTitle;
-
-        // In standalone movie libraries, omit the episode subtitle when a single video file spans multiple main episodes
-        if (isStandaloneMovie && (isMultiEpisodeFile ?? IsMultiEpisodeMovieFile(episode)))
-            return resolvedSeriesTitle;
-
-        string raw = GetTitleByLanguage(episode, Settings.EpisodeTitleLanguage);
-        if (
-            tmdbMovie != null
-            && (string.IsNullOrWhiteSpace(raw) || s_ambiguousTitles.Contains(raw) || DefaultTitleRegex().IsMatch(raw))
-            && GetTitleByLanguage(tmdbMovie, Settings.SeriesTitleLanguage) is { Length: > 0 } tmdbMovieTitle
-        )
-            return tmdbMovieTitle;
-
-        // Append non-ambiguous episode title to series/movie title if not already present
-        return !string.IsNullOrWhiteSpace(raw) && !s_ambiguousTitles.Contains(raw) && resolvedSeriesTitle != raw && !resolvedSeriesTitle.Contains(raw) ? $"{resolvedSeriesTitle} — {raw}" : resolvedSeriesTitle;
-    }
-
     /// <summary>Clean up a summary string according to the configured sanitization mode (stripping notes, indicators, etc).</summary>
     /// <param name="result">The string to sanitize.</param>
     /// <param name="mode">The sanitization mode.</param>
     /// <returns>A sanitized summary string.</returns>
-    public static string SummarySanitizer(string? result, SummaryMode mode)
+    private static string SummarySanitizer(string? result, SummaryMode mode)
     {
         if (string.IsNullOrWhiteSpace(result))
             return "";

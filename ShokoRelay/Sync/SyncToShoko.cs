@@ -235,7 +235,9 @@ public class SyncToShoko(
                         if (!isLegacyFallback && string.IsNullOrWhiteSpace(item.Guid))
                             continue;
 
-                        result = SyncHelper.IncProcessed(result, result.PerUser, userName);
+                        result = result with { Processed = result.Processed + 1 };
+                        if (result.PerUser.TryGetValue(userName, out var processedStats))
+                            result.PerUser[userName] = processedStats with { Processed = processedStats.Processed + 1 };
 
                         if (GetCachedEpisode(item) is not { } episode)
                         {
@@ -271,7 +273,7 @@ public class SyncToShoko(
                         {
                             if (!accountIdResolved)
                             {
-                                resolvedAccountId = await SyncHelper.ResolvePlexAccountIdAsync(plexClient, target, userName, tokenCache, cancellationToken).ConfigureAwait(false);
+                                resolvedAccountId = await ResolvePlexAccountIdAsync(plexClient, target, userName, tokenCache, cancellationToken).ConfigureAwait(false);
                                 accountIdResolved = true;
                             }
 
@@ -424,6 +426,71 @@ public class SyncToShoko(
         }
         targetStages.Complete();
         return result;
+    }
+
+    #endregion
+
+    #region Internal Helpers
+
+    /// <summary>Resolves the Plex Media Server numeric <c>accountID</c> for a configured Plex user to scope session history queries.</summary>
+    /// <param name="plexClient">Plex Client service.</param>
+    /// <param name="target">Target Plex library.</param>
+    /// <param name="userName">Plex username, title, email, or ID.</param>
+    /// <param name="tokenCache">Per-sync-run token and account cache.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The resolved PMS account ID, or <c>null</c> if unavailable.</returns>
+    private static async Task<int?> ResolvePlexAccountIdAsync(
+        PlexClient plexClient,
+        PlexLibraryTarget target,
+        string userName,
+        SyncHelper.PlexUserTokenCache tokenCache,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (string.Equals(userName, "admin", StringComparison.OrdinalIgnoreCase))
+            return 1;
+
+        var cacheKey = (target.ServerId, userName);
+        if (tokenCache.ResolvedAccountIds.TryGetValue(cacheKey, out var cachedId))
+            return cachedId;
+
+        var homeUser = SyncHelper.FindHomeUser(tokenCache.HomeUsers, userName);
+        var matchedFriend = SyncHelper.FindFriendUser(tokenCache.Friends, userName);
+
+        int? resolvedId = null;
+        if (!string.IsNullOrWhiteSpace(target.ServerUrl))
+        {
+            if (!tokenCache.SystemAccountsByServer.TryGetValue(target.ServerUrl, out var systemAccounts))
+                tokenCache.SystemAccountsByServer[target.ServerUrl] = systemAccounts = await plexClient.GetSystemAccountsAsync(target, cancellationToken).ConfigureAwait(false);
+
+            var candidateNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { userName };
+            if (!string.IsNullOrWhiteSpace(homeUser?.Title))
+                candidateNames.Add(homeUser.Title.Trim());
+            if (!string.IsNullOrWhiteSpace(homeUser?.Username))
+                candidateNames.Add(homeUser.Username.Trim());
+            if (!string.IsNullOrWhiteSpace(matchedFriend?.Username))
+                candidateNames.Add(matchedFriend.Username.Trim());
+            if (!string.IsNullOrWhiteSpace(matchedFriend?.Title))
+                candidateNames.Add(matchedFriend.Title.Trim());
+
+            if (systemAccounts.FirstOrDefault(account => !string.IsNullOrWhiteSpace(account.Name) && candidateNames.Contains(account.Name.Trim())) is { Id: > 0 } matchedAccount)
+                resolvedId = matchedAccount.Id;
+        }
+
+        if (!resolvedId.HasValue && homeUser is { Id: > 0 })
+            resolvedId = homeUser.Id;
+
+        if (
+            !resolvedId.HasValue
+            && !string.IsNullOrWhiteSpace(target.ServerId)
+            && tokenCache.SharedServersByServer.TryGetValue(target.ServerId, out var sharedUsers)
+            && SyncHelper.FindSharedServerUser(sharedUsers, userName, matchedFriend) is { } sharedMatch
+            && int.TryParse(sharedMatch.UserId, out int sharedUserId)
+            && sharedUserId > 0
+        )
+            resolvedId = sharedUserId;
+
+        return tokenCache.ResolvedAccountIds[cacheKey] = resolvedId;
     }
 
     #endregion

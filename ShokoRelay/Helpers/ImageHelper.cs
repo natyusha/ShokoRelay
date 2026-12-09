@@ -111,16 +111,6 @@ public static class ImageHelper
     public static string? GetPreferredImageUrl(this IWithImages entity, ImageEntityType type, string languageSetting, bool forceRemote = false) =>
         FilterImagesByLanguage(entity.GetAvailableImages(type), languageSetting, false).FirstOrDefault() is { } image ? GetImageUrl(image, forceRemote) : null;
 
-    /// <summary>Resolves the preferred image URL for a collection, checking the Shoko group's own preferred image before falling back to its primary series.</summary>
-    /// <param name="group">The Shoko group metadata.</param>
-    /// <param name="primarySeries">The fallback primary series metadata.</param>
-    /// <param name="type">The image type to retrieve.</param>
-    /// <param name="languageSetting">The prioritized language setting string for series fallback.</param>
-    /// <param name="forceRemote">If true, forces the returned URL to point to the remote CDN.</param>
-    /// <returns>The resolved image URL, or <c>null</c> if none exists.</returns>
-    public static string? GetCollectionImageUrl(IShokoGroup? group, ISeries primarySeries, ImageEntityType type, string languageSetting, bool forceRemote = false) =>
-        group.GetPreferredOwnImage(type) is { } groupImage ? GetImageUrl(groupImage, forceRemote) : primarySeries.GetPreferredImageUrl(type, languageSetting, forceRemote);
-
     /// <summary>Filters and orders images based on a prioritized list of language codes.</summary>
     /// <param name="images">The collection of images to filter.</param>
     /// <param name="imageLanguage">The prioritized language setting string.</param>
@@ -195,130 +185,19 @@ public static class ImageHelper
         return [.. Project(ImageEntityType.Backdrop, "background"), .. Project(ImageEntityType.Logo, "clearLogo"), .. Project(ImageEntityType.Primary, "coverPoster")];
     }
 
-    /// <summary>Build an array of ImageInfo records for a collection, prioritizing any preferred image set on the Shoko group before falling back to its primary series.</summary>
-    /// <param name="group">The Shoko group metadata.</param>
-    /// <param name="primarySeries">The fallback primary series metadata.</param>
-    /// <param name="title">Alt text for entries.</param>
-    /// <param name="addEveryImage">Whether to include all images or only preferred ones.</param>
-    /// <param name="imageLanguage">The prioritized language setting string.</param>
-    /// <returns>An array of ImageInfo objects.</returns>
-    public static ImageInfo[] GenerateCollectionImageArray(IShokoGroup? group, ISeries primarySeries, string title, bool addEveryImage, string imageLanguage)
-    {
-        IEnumerable<ImageInfo> Project(ImageEntityType type, string kind)
-        {
-            var groupImage = group.GetPreferredOwnImage(type);
-            if (groupImage != null && !addEveryImage)
-                return [CreateImageInfo(groupImage, title, kind, forceRemote: false)];
-
-            var seriesImages = FilterImagesByLanguage(primarySeries.GetAvailableImages(type), imageLanguage, addEveryImage)
-                .Where(image => groupImage == null || image.ID != groupImage.ID)
-                .Select(image => CreateImageInfo(image, title, kind, forceRemote: addEveryImage));
-
-            return groupImage != null ? seriesImages.Prepend(CreateImageInfo(groupImage, title, kind, forceRemote: addEveryImage)) : seriesImages;
-        }
-
-        return [.. Project(ImageEntityType.Backdrop, "background"), .. Project(ImageEntityType.Logo, "clearLogo"), .. Project(ImageEntityType.Primary, "coverPoster")];
-    }
-
     /// <summary>Creates an <see cref="ImageInfo"/> entry for the specified image.</summary>
     /// <param name="image">The Shoko image entity.</param>
     /// <param name="title">Alt text for the image.</param>
     /// <param name="kind">The Plex image type key.</param>
     /// <param name="forceRemote">If true, forces the URL to point to the remote CDN.</param>
     /// <returns>A populated <see cref="ImageInfo"/> instance.</returns>
-    private static ImageInfo CreateImageInfo(IImage image, string title, string kind, bool forceRemote) =>
+    internal static ImageInfo CreateImageInfo(IImage image, string title, string kind, bool forceRemote) =>
         new()
         {
             Alt = title,
             Type = kind,
             Url = GetImageUrl(image, forceRemote),
         };
-
-    /// <summary>Build an array of ImageInfo records for a standalone movie, utilizing unique TMDB posters for multi-part movies.</summary>
-    /// <param name="seriesImages">The series providing fallback images.</param>
-    /// <param name="movieImages">The specific movie providing images.</param>
-    /// <param name="episodeNumber">The episode number to determine if unique posters are needed.</param>
-    /// <param name="title">Alt text for entries.</param>
-    /// <param name="addEveryImage">Whether to include all images or only preferred ones.</param>
-    /// <param name="imageLanguage">The prioritized language setting string.</param>
-    /// <param name="thumbUrl">Outputs the resolved primary thumbnail URL.</param>
-    /// <returns>An array of ImageInfo objects.</returns>
-    public static ImageInfo[] GenerateMovieImageArray(IWithImages seriesImages, IWithImages? movieImages, int episodeNumber, string title, bool addEveryImage, string imageLanguage, out string? thumbUrl)
-    {
-        string? defaultThumb = seriesImages.GetPreferredImageUrl(ImageEntityType.Primary, imageLanguage) ?? movieImages?.GetPreferredImageUrl(ImageEntityType.Primary, imageLanguage);
-        thumbUrl = defaultThumb;
-
-        var imagesArray = GenerateImageArray(seriesImages, title, addEveryImage, imageLanguage).ToList();
-
-        // For multi-part movies, attempt to fetch a unique TMDB poster matching the language setting instead of repeating the default series poster
-        if (episodeNumber > 1 && movieImages != null)
-        {
-            var tmdbImages = FilterImagesByLanguage(movieImages.GetAvailableImages(ImageEntityType.Primary), imageLanguage, true).ToList();
-            var uniqueImage = tmdbImages.FirstOrDefault(image => GetImageUrl(image) != defaultThumb);
-
-            if (uniqueImage != null)
-            {
-                thumbUrl = GetImageUrl(uniqueImage);
-                imagesArray.RemoveAll(image => image.Type == "coverPoster");
-
-                var uniqueImages = tmdbImages.Where(image => GetImageUrl(image) != defaultThumb).ToList();
-                var selectedImages = addEveryImage ? uniqueImages : uniqueImages.Take(1);
-
-                imagesArray.AddRange(selectedImages.Select(image => CreateImageInfo(image, title, "coverPoster", forceRemote: addEveryImage)));
-            }
-        }
-
-        return [.. imagesArray];
-    }
-
-    /// <summary>Create a set of cover poster images specifically for a season entry.</summary>
-    /// <remarks>
-    ///   - Season posters are hardcoded by the caller to always use direct CDN routing when TMDB season posters are present.
-    ///   - This forces 'addEveryImage' to true to bypass local metadata limitations until Shoko's WebUI supports selecting the preferred poster.
-    /// </remarks>
-    /// <param name="seriesImages">Fallback series images.</param>
-    /// <param name="alt">Alt text for entries.</param>
-    /// <param name="addEveryImage">Whether to include all images.</param>
-    /// <param name="imageLanguage">The prioritized language setting string.</param>
-    /// <param name="seasonPosters">Optional pre-resolved URLs.</param>
-    /// <returns>An array of ImageInfo objects.</returns>
-    public static ImageInfo[] BuildCoverPosterArray(IWithImages seriesImages, string alt, bool addEveryImage, string imageLanguage, IEnumerable<string>? seasonPosters = null) =>
-        seasonPosters != null && seasonPosters.Any()
-            ? (
-                addEveryImage
-                    ?
-                    [
-                        .. seasonPosters.Select(url => new ImageInfo
-                        {
-                            Alt = alt,
-                            Type = "coverPoster",
-                            Url = url,
-                        }),
-                    ]
-                    :
-                    [
-                        new ImageInfo
-                        {
-                            Alt = alt,
-                            Type = "coverPoster",
-                            Url = seasonPosters.First(),
-                        },
-                    ]
-            )
-            :
-            [
-                .. FilterImagesByLanguage(seriesImages.GetAvailableImages(ImageEntityType.Primary), imageLanguage, addEveryImage)
-                    .Select(image => CreateImageInfo(image, alt, "coverPoster", forceRemote: addEveryImage)),
-            ];
-
-    /// <summary>Create a set of snapshot images specifically for an episode entry.</summary>
-    /// <param name="images">The object providing images.</param>
-    /// <param name="alt">Alt text for entries.</param>
-    /// <param name="addEveryImage">Whether to include all images.</param>
-    /// <param name="imageLanguage">The prioritized language setting string.</param>
-    /// <returns>An array of ImageInfo objects.</returns>
-    public static ImageInfo[] BuildSnapshotArray(IWithImages images, string alt, bool addEveryImage, string imageLanguage) =>
-        [.. FilterImagesByLanguage(images.GetAvailableImages(ImageEntityType.Backdrop), imageLanguage, addEveryImage).Select(image => CreateImageInfo(image, alt, "snapshot", forceRemote: addEveryImage))];
 
     #endregion
 }

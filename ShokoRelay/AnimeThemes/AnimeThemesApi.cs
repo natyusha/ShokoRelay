@@ -12,6 +12,7 @@ public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesAp
 {
     #region Setup & State
 
+    private const string AtApiBase = "https://graphql.animethemes.moe/";
     private static readonly TimeSpan s_minRequestInterval = TimeSpan.FromSeconds(0.7);
     private static readonly JsonSerializerOptions s_jsonOptions = new() { PropertyNameCaseInsensitive = true };
 
@@ -188,7 +189,7 @@ public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesAp
             await RateLimitAsync(cancellationToken).ConfigureAwait(false);
 
             using var content = new StringContent(json, Encoding.UTF8, "application/json");
-            using var response = await _http.PostAsync(AnimeThemesHelper.AtApiBase, content, cancellationToken).ConfigureAwait(false);
+            using var response = await _http.PostAsync(AtApiBase, content, cancellationToken).ConfigureAwait(false);
 
             UpdateRateLimits(response);
 

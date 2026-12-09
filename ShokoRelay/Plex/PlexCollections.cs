@@ -198,7 +198,8 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
                 return false;
             }
 
-        return await ExecuteActionAsync(
+        return await plexClient
+            .SendActionAsync(
                 HttpMethod.Put,
                 $"/library/metadata/{ratingKey}?collection%5B{Math.Max(0, tagIndex)}%5D.tag.tag={Uri.EscapeDataString(collectionName)}",
                 target,
@@ -215,7 +216,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True on success.</returns>
     public Task<bool> RemoveCollectionFromItemAsync(int ratingKey, string collectionName, PlexLibraryTarget target, CancellationToken cancellationToken = default) =>
-        ExecuteActionAsync(
+        plexClient.SendActionAsync(
             HttpMethod.Put,
             $"/library/metadata/{ratingKey}?collection%5B%5D.tag.tag-={Uri.EscapeDataString(collectionName)}",
             target,
@@ -236,7 +237,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
         if (!IsEnabled)
             return deleted;
 
-        var excludedKeywords = (Settings.Advanced.CollectionExclusions ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var excludedKeywords = PlexHelper.GetExcludedCollectionKeywords();
 
         foreach (var target in plexClient.GetConfiguredTargets())
         {
@@ -280,7 +281,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
                         continue;
                     }
 
-                    if (await ExecuteActionAsync(HttpMethod.Delete, $"/library/collections/{id}", target, $"Delete collection {id}", cancellationToken).ConfigureAwait(false))
+                    if (await plexClient.SendActionAsync(HttpMethod.Delete, $"/library/collections/{id}", target, $"Delete collection {id}", cancellationToken).ConfigureAwait(false))
                     {
                         logger.LogInformation("PlexCollections: Deleted empty collection '{Title}' (RatingKey: {RatingKey}) in section {SectionId}", collectionItem.Title ?? "Unknown", id, target.SectionId);
                         deleted.Add(new CollectionDeletionDetail(target.Title, isMovie, collectionItem.Title ?? "Unknown", id, target.SectionId));
@@ -303,54 +304,13 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True on success.</returns>
     public Task<bool> UpdateCollectionMetadataAsync(int collectionId, string title, string summary, PlexLibraryTarget target, CancellationToken cancellationToken = default) =>
-        ExecuteActionAsync(
+        plexClient.SendActionAsync(
             HttpMethod.Put,
             $"/library/metadata/{collectionId}?title={Uri.EscapeDataString(title)}&title.locked=1&titleSort={Uri.EscapeDataString(title)}&titleSort.locked=1&summary={Uri.EscapeDataString(summary)}&summary.locked=1",
             target,
             $"Update metadata for {collectionId}",
             cancellationToken
         );
-
-    #endregion
-
-    #region Internal Helpers
-
-    /// <summary>Executes a generic Plex API action and handles response logging.</summary>
-    /// <param name="method">HTTP method.</param>
-    /// <param name="path">API path.</param>
-    /// <param name="target">The target Plex library.</param>
-    /// <param name="actionName">Display name for logging.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>True if the request returned a success status code.</returns>
-    private async Task<bool> ExecuteActionAsync(HttpMethod method, string path, PlexLibraryTarget target, string actionName, CancellationToken cancellationToken)
-    {
-        try
-        {
-            using var request = plexClient.CreateRequest(method, path, target.ServerUrl);
-            using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            if (response.IsSuccessStatusCode)
-                return true;
-
-            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            logger.LogWarning(
-                "PlexCollections: {Action} failed with status {StatusCode} on {ServerUrl}/{SectionId} -> Response {Response}",
-                actionName,
-                response.StatusCode,
-                target.ServerUrl,
-                target.SectionId,
-                body?.Length > 1024 ? body[..1024] + "..." : body
-            );
-        }
-        catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
-        {
-            logger.LogWarning("PlexCollections: {Action} failed on {ServerUrl}:{SectionId} -> {Message}", actionName, target.ServerUrl, target.SectionId, PlexClient.FormatNetworkError(exception));
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            logger.LogWarning(exception, "PlexCollections: {Action} failed for {ServerUrl}:{SectionId}", actionName, target.ServerUrl, target.SectionId);
-        }
-        return false;
-    }
 
     #endregion
 }

@@ -49,7 +49,7 @@ public static partial class SyncHelper
     /// <param name="plexAuth">Plex authentication service.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The resolved Plex admin username, or <c>null</c> if unavailable.</returns>
-    public static async Task<string?> GetOrRefreshAdminUsernameAsync(ConfigProvider configProvider, PlexAuth plexAuth, CancellationToken cancellationToken = default)
+    private static async Task<string?> GetOrRefreshAdminUsernameAsync(ConfigProvider configProvider, PlexAuth plexAuth, CancellationToken cancellationToken = default)
     {
         string? adminUsername = configProvider.GetAdminUsername();
         if (string.IsNullOrWhiteSpace(adminUsername) && configProvider.GetAdvancedUserMappingEntries().Count > 0)
@@ -106,7 +106,7 @@ public static partial class SyncHelper
     /// <param name="userType">Active sync user mode.</param>
     /// <param name="adminUsername">Optional resolved Plex admin username.</param>
     /// <returns>A tuple indicating whether admin is included and the list of extra Plex users to fetch.</returns>
-    public static (bool IncludeAdmin, string? AdminShokoUser, List<(string Name, string? Pin, string? ShokoUser)> ExtraUsers) ResolveActiveSyncUsers(
+    private static (bool IncludeAdmin, string? AdminShokoUser, List<(string Name, string? Pin, string? ShokoUser)> ExtraUsers) ResolveActiveSyncUsers(
         ConfigProvider configProvider,
         SyncUserType userType,
         string? adminUsername
@@ -175,7 +175,7 @@ public static partial class SyncHelper
     /// <param name="logger">Optional logger.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The resolved access token and whether it originated from a shared server entry.</returns>
-    public static async Task<(string? Token, bool IsSharedFriend)> ResolvePlexUserTokenAsync(
+    private static async Task<(string? Token, bool IsSharedFriend)> ResolvePlexUserTokenAsync(
         PlexAuth plexAuth,
         ConfigProvider configProvider,
         PlexLibraryTarget target,
@@ -487,7 +487,7 @@ public static partial class SyncHelper
     /// <param name="homeUsers">The cached Plex Home users.</param>
     /// <param name="userName">The configured username, display title, UUID, or numeric ID.</param>
     /// <returns>The matching <see cref="PlexHomeUser"/>, or <c>null</c> if none matched.</returns>
-    private static PlexHomeUser? FindHomeUser(IEnumerable<PlexHomeUser>? homeUsers, string userName) =>
+    internal static PlexHomeUser? FindHomeUser(IEnumerable<PlexHomeUser>? homeUsers, string userName) =>
         homeUsers?.FirstOrDefault(user =>
             string.Equals(user.Title?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
             || string.Equals(user.Username?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
@@ -499,7 +499,7 @@ public static partial class SyncHelper
     /// <param name="friends">The cached Plex friend entries.</param>
     /// <param name="userName">The configured username, display title, email, or user ID.</param>
     /// <returns>The matching <see cref="PlexFriendUser"/>, or <c>null</c> if none matched.</returns>
-    private static PlexFriendUser? FindFriendUser(IEnumerable<PlexFriendUser>? friends, string userName) =>
+    internal static PlexFriendUser? FindFriendUser(IEnumerable<PlexFriendUser>? friends, string userName) =>
         friends?.FirstOrDefault(friend =>
             string.Equals(friend.Title?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
             || string.Equals(friend.Username?.Trim(), userName, StringComparison.OrdinalIgnoreCase)
@@ -514,7 +514,7 @@ public static partial class SyncHelper
     /// <param name="matchedHome">Optional matching Plex Home entry.</param>
     /// <param name="requireAccessToken">When <c>true</c>, ignores entries without a non-empty access token.</param>
     /// <returns>The matching <see cref="PlexSharedServerUser"/>, or <c>null</c> if none matched.</returns>
-    private static PlexSharedServerUser? FindSharedServerUser(
+    internal static PlexSharedServerUser? FindSharedServerUser(
         IEnumerable<PlexSharedServerUser>? sharedUsers,
         string userName,
         PlexFriendUser? matchedFriend = null,

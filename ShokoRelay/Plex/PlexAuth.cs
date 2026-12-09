@@ -215,7 +215,7 @@ public class PlexAuth(HttpClient httpClient, ConfigProvider configProvider, ILog
                     timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
 
                     var libraries = await GetPlexLibrariesAsync(token, clientIdentifier, uri, timeoutCts.Token).ConfigureAwait(false);
-                    var matched = libraries.Where(library => PlexHelper.IsShokoAgent(library.Agent)).ToList();
+                    var matched = libraries.Where(library => IsShokoAgent(library.Agent)).ToList();
                     foreach (var library in matched)
                         list.Add((library, server with { PreferredUri = uri }));
 
@@ -599,6 +599,13 @@ public class PlexAuth(HttpClient httpClient, ConfigProvider configProvider, ILog
             return default;
         }
     }
+
+    /// <summary>Determines whether the specified Plex library agent identifier belongs to Shoko Relay (base or custom-named options provider).</summary>
+    /// <param name="agent">The Plex library agent identifier string.</param>
+    /// <returns><c>true</c> if the agent belongs to Shoko Relay; otherwise, <c>false</c>.</returns>
+    private static bool IsShokoAgent(string? agent) =>
+        !string.IsNullOrWhiteSpace(agent)
+        && (agent.Equals(ShokoRelayConstants.AgentScheme, StringComparison.OrdinalIgnoreCase) || agent.StartsWith(ShokoRelayConstants.AgentScheme + ".", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Extracts a property from a JSON element as a string regardless of whether it is encoded as a string or number.</summary>
     /// <param name="element">The JSON object element.</param>

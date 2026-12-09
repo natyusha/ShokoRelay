@@ -115,47 +115,6 @@ public static class PlexMapping
         return new PlexCoords { Season = seasonNum, Episode = episode.EpisodeNumber };
     }
 
-    /// <summary>Determine Plex coordinates for episodes sharing a file.</summary>
-    /// <param name="episodes">The collection of episodes.</param>
-    /// <param name="metadataService">Optional metadata service used to verify manual override primary series presence.</param>
-    /// <returns>Resolved coordinates.</returns>
-    public static PlexCoords GetPlexCoordinatesForFile(IEnumerable<IEpisode> episodes, IMetadataService? metadataService = null)
-    {
-        var episodeList = (episodes ?? []).ToList();
-        if (episodeList.Count == 0)
-            return new PlexCoords
-            {
-                Season = 1,
-                Episode = 1,
-                EndEpisode = null,
-            };
-
-        bool hasShokoOrdering = episodeList.OfType<IShokoEpisode>().Any(shokoEpisode => shokoEpisode.PreferredOrdering is { IsDefault: false, SeasonNumber: not null });
-        string? preferredOrderingId =
-            !hasShokoOrdering && episodeList.OfType<IShokoEpisode>().Select(shokoEpisode => shokoEpisode.Series).FirstOrDefault() is { } series ? MapHelper.GetPreferredTmdbOrderingId(series) : null;
-        bool hasCustomOverride = episodeList.Any(episode =>
-            episode is IShokoEpisode { Series: { AnidbAnimeID: > 0 } shokoSeries } && OverrideHelper.GetCustomCoords(shokoSeries.AnidbAnimeID, episode.Type, episode.EpisodeNumber, metadataService).HasValue
-        );
-
-        if (!hasCustomOverride && !hasShokoOrdering && EnforceTmdbNumbering && episodeList.Select(episode => episode.Type).Distinct().Count() == 1)
-        {
-            var rawTmdbEpisodes = episodeList.OfType<IShokoEpisode>().SelectMany(shokoEpisode => shokoEpisode.GetLinkedEpisodes(MetadataSource.TMDB) ?? []).ToList();
-            if (ResolveTmdbCoordinates(rawTmdbEpisodes, preferredOrderingId) is { } resolvedTmdbCoords)
-                return resolvedTmdbCoords;
-        }
-        if (episodeList.Count == 1)
-            return GetPlexCoordinates(episodeList[0], preferredOrderingId, metadataService: metadataService);
-        var start = GetPlexCoordinates(episodeList[0], preferredOrderingId, metadataService: metadataService);
-        var end = GetPlexCoordinates(episodeList[^1], preferredOrderingId, metadataService: metadataService);
-        int? endEpisodeFinal = start.Season == end.Season ? end.Episode : null;
-        return new PlexCoords
-        {
-            Season = start.Season,
-            Episode = start.Episode,
-            EndEpisode = endEpisodeFinal,
-        };
-    }
-
     #endregion
 
     #region TMDB Order
@@ -164,7 +123,7 @@ public static class PlexMapping
     /// <param name="rawTmdbEpisodes">Linked TMDB episode entries.</param>
     /// <param name="preferredOrderingId">Optional preferred TMDB ordering identifier.</param>
     /// <returns>Resolved <see cref="PlexCoords"/> when valid; otherwise, <c>null</c>.</returns>
-    private static PlexCoords? ResolveTmdbCoordinates(IReadOnlyList<IEpisode> rawTmdbEpisodes, string? preferredOrderingId)
+    internal static PlexCoords? ResolveTmdbCoordinates(IReadOnlyList<IEpisode> rawTmdbEpisodes, string? preferredOrderingId)
     {
         if (rawTmdbEpisodes.Count == 0)
             return null;

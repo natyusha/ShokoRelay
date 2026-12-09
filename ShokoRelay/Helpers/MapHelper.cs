@@ -67,7 +67,7 @@ public static class MapHelper
     /// <param name="metadataService">Metadata service used for override resolution.</param>
     /// <returns>A SeriesFileData object.</returns>
     public static SeriesFileData GetConsolidatedSeriesFileData(ISeries series, IMetadataService metadataService) =>
-        series.GetOverrideGroup(metadataService).Select(metadataService.GetShokoSeriesByID).OfType<IShokoSeries>().ToList() is var group && group.Count > 1
+        OverrideHelper.GetGroup(series.ID.GetNumericID<int>(), metadataService).Select(metadataService.GetShokoSeriesByID).OfType<IShokoSeries>().ToList() is var group && group.Count > 1
             ? GetSeriesFileDataMerged(group[0], group.Skip(1).Cast<ISeries>(), metadataService)
             : GetSeriesFileData(group.FirstOrDefault() ?? series, metadataService);
 
@@ -130,7 +130,7 @@ public static class MapHelper
     /// <returns>An enumerable collection of active <see cref="IVideo"/> files.</returns>
     public static IEnumerable<IVideo> GetActiveVideos(ISeries series, IMetadataService metadataService)
     {
-        var seriesList = series.GetOverrideGroup(metadataService).Select(metadataService.GetShokoSeriesByID).OfType<ISeries>();
+        var seriesList = OverrideHelper.GetGroup(series.ID.GetNumericID<int>(), metadataService).Select(metadataService.GetShokoSeriesByID).OfType<ISeries>();
         var seenVideoIds = new HashSet<int>();
         foreach (var seriesItem in seriesList)
         foreach (var episode in seriesItem.Episodes)
@@ -306,7 +306,7 @@ public static class MapHelper
                 continue;
 
             string fileName = videoFileNameCache.GetValueOrDefault(video.LocalID, string.Empty);
-            if (!VfsHelper.HasPlexSplitTag(fileName))
+            if (!HasPlexSplitTag(fileName))
                 continue;
 
             var key = (info.Coords.Season, info.Coords.Episode, video.IsVariation);
@@ -325,7 +325,7 @@ public static class MapHelper
             var (coords, deduped) = info;
             var firstEpisode = deduped[0].Episode;
             string fileName = Path.GetFileName(video.Files?.FirstOrDefault()?.Path ?? "");
-            bool hasSplitTag = VfsHelper.HasPlexSplitTag(fileName);
+            bool hasSplitTag = HasPlexSplitTag(fileName);
             var splitList = hasSplitTag ? splitPartGroups.GetValueOrDefault((coords.Season, coords.Episode, video.IsVariation)) : null;
             var (fileIndex, fileCount) = hasSplitTag && splitList != null ? (splitList.FindIndex(item => item.LocalID == video.LocalID), splitList.Count) : (0, 1);
             bool allowPart = fileCount > 1 && fileIndex >= 0 && hasSplitTag && deduped.Select(entry => entry.Episode.Type).Distinct().Count() <= 1;
@@ -412,6 +412,53 @@ public static class MapHelper
         }
         return deduped;
     }
+
+    /// <summary>Determine Plex coordinates for episodes sharing a file.</summary>
+    /// <param name="episodes">The collection of episodes.</param>
+    /// <param name="metadataService">Optional metadata service used to verify manual override primary series presence.</param>
+    /// <returns>Resolved coordinates.</returns>
+    private static PlexCoords GetPlexCoordinatesForFile(IEnumerable<IEpisode> episodes, IMetadataService? metadataService = null)
+    {
+        var episodeList = (episodes ?? []).ToList();
+        if (episodeList.Count == 0)
+            return new PlexCoords
+            {
+                Season = 1,
+                Episode = 1,
+                EndEpisode = null,
+            };
+
+        bool hasShokoOrdering = episodeList.OfType<IShokoEpisode>().Any(shokoEpisode => shokoEpisode.PreferredOrdering is { IsDefault: false, SeasonNumber: not null });
+        string? preferredOrderingId =
+            !hasShokoOrdering && episodeList.OfType<IShokoEpisode>().Select(shokoEpisode => shokoEpisode.Series).FirstOrDefault() is { } series ? GetPreferredTmdbOrderingId(series) : null;
+        bool hasCustomOverride = episodeList.Any(episode =>
+            episode is IShokoEpisode { Series: { AnidbAnimeID: > 0 } shokoSeries } && OverrideHelper.GetCustomCoords(shokoSeries.AnidbAnimeID, episode.Type, episode.EpisodeNumber, metadataService).HasValue
+        );
+
+        if (!hasCustomOverride && !hasShokoOrdering && EnforceTmdbNumbering && episodeList.Select(episode => episode.Type).Distinct().Count() == 1)
+        {
+            var rawTmdbEpisodes = episodeList.OfType<IShokoEpisode>().SelectMany(shokoEpisode => shokoEpisode.GetLinkedEpisodes(MetadataSource.TMDB) ?? []).ToList();
+            if (ResolveTmdbCoordinates(rawTmdbEpisodes, preferredOrderingId) is { } resolvedTmdbCoords)
+                return resolvedTmdbCoords;
+        }
+        if (episodeList.Count == 1)
+            return GetPlexCoordinates(episodeList[0], preferredOrderingId, metadataService: metadataService);
+        var start = GetPlexCoordinates(episodeList[0], preferredOrderingId, metadataService: metadataService);
+        var end = GetPlexCoordinates(episodeList[^1], preferredOrderingId, metadataService: metadataService);
+        int? endEpisodeFinal = start.Season == end.Season ? end.Episode : null;
+        return new PlexCoords
+        {
+            Season = start.Season,
+            Episode = start.Episode,
+            EndEpisode = endEpisodeFinal,
+        };
+    }
+
+    /// <summary>Determines whether a filename contains a Plex-style split tag (e.g. "pt1").</summary>
+    /// <param name="fileName">The filename to inspect.</param>
+    /// <returns><c>true</c> if a split tag is present; otherwise, <c>false</c>.</returns>
+    private static bool HasPlexSplitTag(string fileName) =>
+        !string.IsNullOrWhiteSpace(fileName) && VfsHelper.PlexSplitTagRegex().IsMatch(Path.GetFileNameWithoutExtension(fileName).Replace('[', ' ').Replace(']', ' '));
 
     #endregion
 }

@@ -565,69 +565,6 @@ public static class CastHelper
         }
     }
 
-    /// <summary>Resolves the preferred portrait or studio logo URL for a cast or crew credit.</summary>
-    /// <param name="creator">Primary creator metadata.</param>
-    /// <param name="tmdbMatch">Optional matched TMDB creator for image preference overrides.</param>
-    /// <param name="otherMatch">Optional matched secondary creator (e.g. AniList) used when primary lacks a portrait.</param>
-    /// <param name="resolvedTag">Resolved credit display name.</param>
-    /// <param name="isPerson">Whether the credit represents an individual person rather than a company.</param>
-    /// <param name="priority">Source priority (1 = AniDB, 2 = TMDB, 3 = other sources).</param>
-    /// <returns>The resolved thumbnail URL, or <c>null</c> if unavailable.</returns>
-    private static string? ResolveCreditThumbUrl(ICreator creator, ICreator? tmdbMatch, ICreator? otherMatch, string resolvedTag, bool isPerson, int priority)
-    {
-        if (priority == 1 && Settings.TmdbCastImages && !isPerson && s_globalStudioThumbs.TryGetValue(NormalizeCreditKey(resolvedTag), out var cachedLogo))
-            return cachedLogo;
-
-        var thumbImage = priority < 2 && Settings.TmdbCastImages && tmdbMatch?.PrimaryImage is { } tmdbImage ? tmdbImage : (creator.PrimaryImage ?? tmdbMatch?.PrimaryImage ?? otherMatch?.PrimaryImage);
-        return thumbImage != null ? ImageHelper.GetImageUrl(thumbImage, forceRemote: true) : null;
-    }
-
-    /// <summary>Strips known TMDB department prefixes (e.g., <c>"Directing: "</c>) from crew role strings.</summary>
-    /// <param name="role">The raw crew role string.</param>
-    /// <returns>The cleaned role string.</returns>
-    private static string CleanCrewRole(string? role)
-    {
-        if (string.IsNullOrWhiteSpace(role))
-            return string.Empty;
-
-        int colonIndex = role.IndexOf(':');
-        return colonIndex > 0 && s_tmdbDepartments.Contains(role[..colonIndex].Trim()) ? role[(colonIndex + 1)..].Trim() : role.Trim();
-    }
-
-    /// <summary>Filters the crew by a specific predicate and returns a formatted array of tags with optional creator thumbnails.</summary>
-    /// <param name="item">The media item containing cast and crew.</param>
-    /// <param name="predicate">Filter predicate to evaluate each crew member against.</param>
-    /// <param name="metadataService">Optional metadata service used to pre-warm cross-series deduplication.</param>
-    /// <returns>An array of anonymous objects containing crew tags and thumbnail URLs.</returns>
-    private static object[] FilterCrew(IWithCastAndCrew item, Func<ICrew, bool> predicate, IMetadataService? metadataService = null)
-    {
-        EnsureWarmed(metadataService);
-
-        return item.Crew == null
-            ? []
-            :
-            [
-                .. item
-                    .Crew.Where(predicate)
-                    .GroupBy(crew => crew.RoleType)
-                    .SelectMany(group => OrderAndDeduplicateRoles(group, crew => crew.Creator, crew => crew.Source))
-                    .Select(entry =>
-                    {
-                        var creator = entry.Role.Creator!;
-                        string? rawName = creator.Title;
-                        if (string.IsNullOrWhiteSpace(rawName) || IsCreditBlacklisted(rawName))
-                            return null;
-
-                        bool isPerson = creator.Type == CreatorType.Person;
-                        string tag = ResolvePreferredCreditName(rawName, isPerson, entry.Priority);
-                        return IsCreditBlacklisted(tag) ? null : (new { Tag = tag, Thumb = ResolveCreditThumbUrl(creator, entry.TmdbMatch, entry.OtherMatch, tag, isPerson, entry.Priority) });
-                    })
-                    .Where(entry => entry != null)
-                    .DistinctBy(entry => NormalizeCreditKey(entry!.Tag))
-                    .Select(entry => (object)new { tag = entry!.Tag, thumb = entry.Thumb }),
-            ];
-    }
-
     /// <summary>High-performance lookup index for matching AniDB cast and crew against secondary-source records.</summary>
     private sealed class RoleIndex<T>
         where T : class
@@ -727,6 +664,69 @@ public static class CastHelper
     /// <returns>The flipped name string if the input has exactly two space-separated words; otherwise, <c>null</c>.</returns>
     private static string? GetFlippedName(string? name) =>
         !string.IsNullOrWhiteSpace(name) && name.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries) is { Length: 2 } parts ? $"{parts[1]} {parts[0]}" : null;
+
+    /// <summary>Resolves the preferred portrait or studio logo URL for a cast or crew credit.</summary>
+    /// <param name="creator">Primary creator metadata.</param>
+    /// <param name="tmdbMatch">Optional matched TMDB creator for image preference overrides.</param>
+    /// <param name="otherMatch">Optional matched secondary creator (e.g. AniList) used when primary lacks a portrait.</param>
+    /// <param name="resolvedTag">Resolved credit display name.</param>
+    /// <param name="isPerson">Whether the credit represents an individual person rather than a company.</param>
+    /// <param name="priority">Source priority (1 = AniDB, 2 = TMDB, 3 = other sources).</param>
+    /// <returns>The resolved thumbnail URL, or <c>null</c> if unavailable.</returns>
+    private static string? ResolveCreditThumbUrl(ICreator creator, ICreator? tmdbMatch, ICreator? otherMatch, string resolvedTag, bool isPerson, int priority)
+    {
+        if (priority == 1 && Settings.TmdbCastImages && !isPerson && s_globalStudioThumbs.TryGetValue(NormalizeCreditKey(resolvedTag), out var cachedLogo))
+            return cachedLogo;
+
+        var thumbImage = priority < 2 && Settings.TmdbCastImages && tmdbMatch?.PrimaryImage is { } tmdbImage ? tmdbImage : (creator.PrimaryImage ?? tmdbMatch?.PrimaryImage ?? otherMatch?.PrimaryImage);
+        return thumbImage != null ? ImageHelper.GetImageUrl(thumbImage, forceRemote: true) : null;
+    }
+
+    /// <summary>Strips known TMDB department prefixes (e.g., <c>"Directing: "</c>) from crew role strings.</summary>
+    /// <param name="role">The raw crew role string.</param>
+    /// <returns>The cleaned role string.</returns>
+    private static string CleanCrewRole(string? role)
+    {
+        if (string.IsNullOrWhiteSpace(role))
+            return string.Empty;
+
+        int colonIndex = role.IndexOf(':');
+        return colonIndex > 0 && s_tmdbDepartments.Contains(role[..colonIndex].Trim()) ? role[(colonIndex + 1)..].Trim() : role.Trim();
+    }
+
+    /// <summary>Filters the crew by a specific predicate and returns a formatted array of tags with optional creator thumbnails.</summary>
+    /// <param name="item">The media item containing cast and crew.</param>
+    /// <param name="predicate">Filter predicate to evaluate each crew member against.</param>
+    /// <param name="metadataService">Optional metadata service used to pre-warm cross-series deduplication.</param>
+    /// <returns>An array of anonymous objects containing crew tags and thumbnail URLs.</returns>
+    private static object[] FilterCrew(IWithCastAndCrew item, Func<ICrew, bool> predicate, IMetadataService? metadataService = null)
+    {
+        EnsureWarmed(metadataService);
+
+        return item.Crew == null
+            ? []
+            :
+            [
+                .. item
+                    .Crew.Where(predicate)
+                    .GroupBy(crew => crew.RoleType)
+                    .SelectMany(group => OrderAndDeduplicateRoles(group, crew => crew.Creator, crew => crew.Source))
+                    .Select(entry =>
+                    {
+                        var creator = entry.Role.Creator!;
+                        string? rawName = creator.Title;
+                        if (string.IsNullOrWhiteSpace(rawName) || IsCreditBlacklisted(rawName))
+                            return null;
+
+                        bool isPerson = creator.Type == CreatorType.Person;
+                        string tag = ResolvePreferredCreditName(rawName, isPerson, entry.Priority);
+                        return IsCreditBlacklisted(tag) ? null : (new { Tag = tag, Thumb = ResolveCreditThumbUrl(creator, entry.TmdbMatch, entry.OtherMatch, tag, isPerson, entry.Priority) });
+                    })
+                    .Where(entry => entry != null)
+                    .DistinctBy(entry => NormalizeCreditKey(entry!.Tag))
+                    .Select(entry => (object)new { tag = entry!.Tag, thumb = entry.Thumb }),
+            ];
+    }
 
     #endregion
 }

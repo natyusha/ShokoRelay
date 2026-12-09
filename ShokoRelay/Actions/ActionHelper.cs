@@ -87,7 +87,7 @@ public static class ActionScheduleHelper
     /// <param name="action">The asynchronous work to execute.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task representing the synchronized execution.</returns>
-    public static async Task RunWithTaskLockAsync(string taskName, SemaphoreSlim semaphore, Func<Task> action, CancellationToken cancellationToken = default)
+    private static async Task RunWithTaskLockAsync(string taskName, SemaphoreSlim semaphore, Func<Task> action, CancellationToken cancellationToken = default)
     {
         await semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
         bool startedTask = false;

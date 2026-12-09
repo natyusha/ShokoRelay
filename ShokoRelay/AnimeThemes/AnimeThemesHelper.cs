@@ -168,12 +168,6 @@ internal static partial class AnimeThemesHelper
 {
     #region Constants & Fields
 
-    /// <summary>The base URL for the AnimeThemes GraphQL API.</summary>
-    internal const string AtApiBase = "https://graphql.animethemes.moe/";
-
-    /// <summary>The raw URL to the curated AnimeThemes mapping CSV on GitHub.</summary>
-    internal const string AtRawMapUrl = "https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Data/anidb_animethemes_xrefs.csv";
-
     /// <summary>Regex for Plex Extra Credits which always start with a <c>C# ❯</c> prefix.</summary>
     [GeneratedRegex(@"^C\d+\s❯")]
     internal static partial Regex CreditsFileRegex();
@@ -208,11 +202,11 @@ internal static partial class AnimeThemesHelper
 
     /// <summary>Regex for extracting digits from a theme slug.</summary>
     [GeneratedRegex(@"\d+")]
-    private static partial Regex NumberRegex();
+    internal static partial Regex NumberRegex();
 
     /// <summary>Regex for standardizing Opening and Ending slugs.</summary>
     [GeneratedRegex(@"^(Opening|Ending|OP|ED)\s*(\d*)", RegexOptions.IgnoreCase)]
-    private static partial Regex SlugStandardizeRegex();
+    internal static partial Regex SlugStandardizeRegex();
 
     /// <summary>Dictionary mapping slug suffixes to their formatted display strings.</summary>
     private static readonly FrozenDictionary<string, string> s_slugFormatting = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -362,33 +356,6 @@ internal static partial class AnimeThemesHelper
         return (comments, entries);
     }
 
-    /// <summary>Serializes a list of mapping entries and optional comments into a CSV string with a standard header.</summary>
-    /// <param name="comments">Optional list of preserved comment lines.</param>
-    /// <param name="entries">The list of entries to serialize.</param>
-    /// <returns>A formatted CSV string.</returns>
-    internal static string SerializeMapping(List<string>? comments, List<AnimeThemesMappingEntry> entries)
-    {
-        var stringBuilder = new StringBuilder();
-        if (comments != null && comments.Count > 0)
-        {
-            int lastIndex = comments.Count - 1;
-            while (lastIndex >= 0 && string.IsNullOrWhiteSpace(comments[lastIndex]))
-                lastIndex--;
-
-            for (int index = 0; index <= lastIndex; index++)
-                stringBuilder.AppendLine(comments[index]);
-            stringBuilder.AppendLine();
-        }
-        else
-            stringBuilder.AppendLine("## Shoko Relay AniDB AnimeThemes Xrefs ##\n");
-
-        stringBuilder.AppendLine("# filepath, videoId, anidbId, nc, slug, version, songTitle, artistName, lyrics, subbed, uncen, nsfw, spoiler, source, resolution, episodes, overlap");
-
-        foreach (var entry in entries)
-            stringBuilder.AppendLine(SerializeEntry(entry));
-        return stringBuilder.ToString();
-    }
-
     /// <summary>Serialize a single AnimeThemesMappingEntry to a comma-separated line.</summary>
     /// <param name="entry">The entry to serialize.</param>
     /// <returns>A CSV formatted string line.</returns>
@@ -402,66 +369,6 @@ internal static partial class AnimeThemesHelper
     #endregion
 
     #region Naming & Path Logic
-
-    /// <summary>Checks if a slug corresponds to an Opening theme.</summary>
-    /// <param name="slug">The theme slug string.</param>
-    /// <returns>True if the slug represents an Opening theme.</returns>
-    internal static bool IsOp(string slug) => OpRegex().IsMatch(slug);
-
-    /// <summary>Checks if a slug corresponds to the primary/first Opening theme.</summary>
-    /// <param name="slug">The theme slug string.</param>
-    /// <returns>True if the slug represents Opening 1.</returns>
-    internal static bool IsOp1(string slug) => Op1Regex().IsMatch(slug);
-
-    /// <summary>Checks if a slug corresponds to an Ending theme.</summary>
-    /// <param name="slug">The theme slug string.</param>
-    /// <returns>True if the slug represents an Ending theme.</returns>
-    internal static bool IsEd(string slug) => EdRegex().IsMatch(slug);
-
-    /// <summary>Checks if a slug corresponds to the primary/first Ending theme.</summary>
-    /// <param name="slug">The theme slug string.</param>
-    /// <returns>True if the slug represents Ending 1.</returns>
-    internal static bool IsEd1(string slug) => Ed1Regex().IsMatch(slug);
-
-    /// <summary>Extracts the numeric suffix from a theme slug, defaulting to 1 if unnumbered or unparseable.</summary>
-    /// <param name="baseSlug">The base slug to extract numbers from.</param>
-    /// <returns>The extracted number, or 1 if unnumbered.</returns>
-    internal static int ExtractSlugNumber(string baseSlug) => NumberRegex().Match(baseSlug) is { Success: true } match && int.TryParse(match.Value, out var numberValue) ? numberValue : 1;
-
-    /// <summary>Standardizes a raw or display theme slug into the canonical 'OP#' or 'ED#' format.</summary>
-    /// <param name="slug">The slug string to parse.</param>
-    /// <returns>The standardized slug (e.g. OP1, ED2), or the original slug if unparseable.</returns>
-    internal static string StandardizeSlug(string? slug)
-    {
-        if (string.IsNullOrWhiteSpace(slug))
-            return "";
-        string rawSlug = slug.Trim();
-        var match = SlugStandardizeRegex().Match(rawSlug);
-        if (match.Success)
-        {
-            string type = match.Groups[1].Value.StartsWith("O", StringComparison.OrdinalIgnoreCase) ? "OP" : "ED";
-            string numberValue = string.IsNullOrEmpty(match.Groups[2].Value) ? "1" : match.Groups[2].Value;
-            return type + numberValue;
-        }
-        return rawSlug;
-    }
-
-    /// <summary>Extracts the numeric year or decade from a file path for chronological sorting.</summary>
-    /// <param name="path">The relative file path.</param>
-    /// <returns>An integer representing the chronological year.</returns>
-    internal static int GetYearForSort(string path)
-    {
-        var parts = path.TrimLeadingSlashes().Split(['/', '\\']);
-        if (parts.Length > 0)
-        {
-            string yearPart = parts[0];
-            if (yearPart.EndsWith("s", StringComparison.OrdinalIgnoreCase) && int.TryParse(yearPart[..^1], out int decade))
-                return 1900 + decade;
-            if (int.TryParse(yearPart, out int year))
-                return year;
-        }
-        return 9999;
-    }
 
     /// <summary>Resolves, deduplicates, and formats VFS theme links for an override group of series against a target root.</summary>
     /// <param name="overrideSeries">The ordered list of Shoko series in the override group (primary first).</param>

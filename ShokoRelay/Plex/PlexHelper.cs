@@ -63,55 +63,6 @@ public static partial class PlexHelper
     /// <returns>True if the key represents a movie.</returns>
     public static bool IsMovieKey(string ratingKey) => ratingKey.StartsWith(PlexConstants.MoviePrefix, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Determines whether the specified Plex library agent identifier belongs to Shoko Relay (base or custom-named options provider).</summary>
-    /// <param name="agent">The Plex library agent identifier string.</param>
-    /// <returns><c>true</c> if the agent belongs to Shoko Relay; otherwise, <c>false</c>.</returns>
-    public static bool IsShokoAgent(string? agent) =>
-        !string.IsNullOrWhiteSpace(agent)
-        && (agent.Equals(ShokoRelayConstants.AgentScheme, StringComparison.OrdinalIgnoreCase) || agent.StartsWith(ShokoRelayConstants.AgentScheme + ".", StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>Extracts the corresponding Shoko Series ID from any valid Plex Rating Key.</summary>
-    /// <remarks>
-    ///   <b>Supported RatingKey Formats:</b>
-    ///   - <c>123</c>    (Shoko Series ID)       / <c>a123</c>    (AniDB Series ID)
-    ///   - <c>123s4</c>  (Shoko Series Season 4) / <c>a123s4</c>  (AniDB Series Season 4)
-    ///   - <c>e567</c>   (Shoko Episode ID)      / <c>ae567</c>   (AniDB Episode ID)
-    ///   - <c>e567p2</c> (Shoko Episode Part 2)  / <c>ae567p2</c> (AniDB Episode Part 2)
-    ///   - <c>m890</c>   (Shoko Episode ID mapped as a Movie)
-    ///   - <i>AniDB IDs resolve to Shoko IDs and must be known to Shoko</i>
-    /// </remarks>
-    /// <param name="ratingKey">Plex rating key representing a show, season, episode, or movie.</param>
-    /// <param name="metadataService">The metadata service used to look up episodes/series.</param>
-    /// <returns>The resolved Shoko Series ID, or 0 if not found.</returns>
-    public static int ExtractShokoSeriesIdFromRatingKey(string ratingKey, IMetadataService metadataService)
-    {
-        if (string.IsNullOrWhiteSpace(ratingKey))
-            return 0;
-
-        bool isMovie = IsMovieKey(ratingKey);
-        if (isMovie || IsEpisodeKey(ratingKey))
-        {
-            bool isAniDb = !isMovie && ratingKey.StartsWith(PlexConstants.AniDbPrefix, StringComparison.OrdinalIgnoreCase);
-            int prefixLength = isMovie ? PlexConstants.MoviePrefix.Length : (isAniDb ? PlexConstants.AniDbPrefix.Length + PlexConstants.EpisodePrefix.Length : PlexConstants.EpisodePrefix.Length);
-            var episodeIdPart = ratingKey[prefixLength..];
-            int partIndex = episodeIdPart.IndexOf(PlexConstants.PartPrefix, StringComparison.OrdinalIgnoreCase);
-            if (partIndex >= 0)
-                episodeIdPart = episodeIdPart[..partIndex];
-            return int.TryParse(episodeIdPart, out var id) ? (isAniDb ? metadataService.GetShokoEpisodeByAnidbID(id) : metadataService.GetShokoEpisodeByID(id))?.Series?.LocalID ?? 0 : 0;
-        }
-
-        // Isolate the show component (supports {ID}, a{AniDB}, {ID}s{Season}, or a{AniDB}s{Season})
-        int seasonIndex = ratingKey.IndexOf(PlexConstants.SeasonPrefix, StringComparison.OrdinalIgnoreCase);
-        var seriesPart = seasonIndex >= 0 ? ratingKey[..seasonIndex] : ratingKey;
-        return seriesPart.StartsWith(PlexConstants.AniDbPrefix, StringComparison.OrdinalIgnoreCase)
-            ? int.TryParse(seriesPart[PlexConstants.AniDbPrefix.Length..], out var anidb)
-                ? metadataService.GetShokoSeriesByAnidbID(anidb)?.LocalID ?? 0
-                : 0
-            : int.TryParse(seriesPart, out var seriesId)
-                ? seriesId
-                : 0;
-    }
-
     #endregion
 
     #region Path & String Utils
@@ -126,6 +77,10 @@ public static partial class PlexHelper
     /// <returns>True if the string equals "1"; otherwise, false.</returns>
     public static bool IsPlexTrue(string? value) => string.Equals(value, "1", StringComparison.Ordinal);
 
+    /// <summary>Splits the configured newline-delimited <see cref="AdvancedConfig.CollectionExclusions"/> into trimmed keyword entries.</summary>
+    /// <returns>An array of non-empty collection exclusion keywords.</returns>
+    public static string[] GetExcludedCollectionKeywords() => (Settings.Advanced.CollectionExclusions ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
     /// <summary>Determines if a collection title matches any user-configured exclusion keywords.</summary>
     /// <param name="collectionTitle">The collection title to evaluate.</param>
     /// <param name="excludedKeywords">Optional pre-split array of exclusion keywords.</param>
@@ -135,7 +90,7 @@ public static partial class PlexHelper
         if (string.IsNullOrWhiteSpace(collectionTitle))
             return false;
 
-        var keywords = excludedKeywords ?? (Settings.Advanced.CollectionExclusions ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var keywords = excludedKeywords ?? GetExcludedCollectionKeywords();
         if (keywords.Length == 0)
             return false;
 
@@ -258,76 +213,6 @@ public static partial class PlexHelper
                 metadataService,
                 fileSystem: fileSystem
             );
-
-    /// <summary>Build a filesystem path for a collection image (poster, logo, or backdrop).</summary>
-    /// <param name="series">The Shoko series metadata.</param>
-    /// <param name="collectionName">Collection name.</param>
-    /// <param name="collectionId">Collection ID.</param>
-    /// <param name="suffix">Optional image type suffix (e.g. -logo, -backdrop, -square).</param>
-    /// <param name="suffixes">The prioritized array of all allowed local filename suffixes.</param>
-    /// <param name="metadataService">Metadata service used for root and override resolution.</param>
-    /// <param name="allowPrimarySeriesFallback">Whether to use primary series poster as fallback.</param>
-    /// <param name="fileSystem">Optional Shoko file system service for long-path-safe directory lookups.</param>
-    /// <param name="allowGroupPreferred">Whether to use a preferred image explicitly configured on the Shoko group before falling back to the primary series.</param>
-    /// <param name="seriesRootsCache">Optional per-run cache mapping series IDs to their resolved import roots.</param>
-    /// <param name="directoryFilesCache">Optional per-run cache mapping collection image directories to their file paths.</param>
-    /// <returns>Local filesystem path string or null.</returns>
-    public static string? GetCollectionImage(
-        IShokoSeries series,
-        string collectionName,
-        int collectionId,
-        string suffix,
-        string[] suffixes,
-        IMetadataService metadataService,
-        bool allowPrimarySeriesFallback = true,
-        IFileSystem? fileSystem = null,
-        bool allowGroupPreferred = true,
-        IDictionary<int, IReadOnlyList<string>>? seriesRootsCache = null,
-        IDictionary<string, string[]>? directoryFilesCache = null
-    )
-    {
-        if (series == null || metadataService == null)
-            return null;
-        var posterPath = FindCollectionImagePath(
-            series,
-            collectionName,
-            collectionId,
-            suffixes,
-            metadataService,
-            fileSystem: fileSystem,
-            seriesRootsCache: seriesRootsCache,
-            directoryFilesCache: directoryFilesCache
-        );
-        if (!string.IsNullOrWhiteSpace(posterPath))
-            return posterPath;
-
-        ImageEntityType? imageType =
-            suffix is "-logo" or "-clearlogo" ? ImageEntityType.Logo
-            : suffix is "-art" or "-backdrop" or "-background" or "-fanart" ? ImageEntityType.Backdrop
-            : suffix is "" or "-folder" or "-poster" or "-show" ? ImageEntityType.Primary
-            : null;
-
-        if (!imageType.HasValue || (!allowGroupPreferred && !allowPrimarySeriesFallback))
-            return null;
-
-        var group = metadataService.GetShokoGroupByID(series.TopLevelGroupID);
-        if (allowGroupPreferred && group.GetPreferredOwnImage(imageType.Value) is { LocalPath: { Length: > 0 } groupImagePath })
-            return groupImagePath;
-
-        if (allowPrimarySeriesFallback)
-        {
-            var primarySeries = TextHelper.ResolvePrimarySeries(group) ?? series;
-
-            var image = ImageHelper.FilterImagesByLanguage(primarySeries.GetAvailableImages(imageType.Value), Settings.TmdbImageLanguage, false).FirstOrDefault()
-                ?? ImageHelper
-                    .FilterImagesByLanguage(primarySeries.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault()?.GetAvailableImages(imageType.Value) ?? [], Settings.TmdbImageLanguage, false)
-                    .FirstOrDefault();
-
-            if (image != null && !string.IsNullOrWhiteSpace(image.LocalPath))
-                return image.LocalPath;
-        }
-        return null;
-    }
 
     #endregion
 

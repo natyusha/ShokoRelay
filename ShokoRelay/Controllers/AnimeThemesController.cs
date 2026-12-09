@@ -34,6 +34,9 @@ public class AnimeThemesController(
 {
     #region Setup
 
+    /// <summary>The raw URL to the curated AnimeThemes mapping CSV on GitHub.</summary>
+    private const string AtRawMapUrl = "https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Data/anidb_animethemes_xrefs.csv";
+
     /// <summary>Display group label for themes whose series are not in the local Shoko collection.</summary>
     private const string MissingCollectionLabel = "Missing from Collection";
 
@@ -146,7 +149,7 @@ public class AnimeThemesController(
     public async Task<IActionResult> ImportAnimeThemesMapping(CancellationToken cancellationToken = default)
     {
         Logger.LogInformation("AnimeThemes Map: Fetching curated mapping file from GitHub...");
-        int count = await animeThemesMapping.ImportMappingFromUrlAsync(AnimeThemesHelper.AtRawMapUrl, cancellationToken).ConfigureAwait(false);
+        int count = await animeThemesMapping.ImportMappingFromUrlAsync(AtRawMapUrl, cancellationToken).ConfigureAwait(false);
         Logger.LogInformation("AnimeThemes Map: Import successful. {Count} entries updated.", count);
         return Ok(new RelayResponse<object>(Data: new { count }));
     }
@@ -538,14 +541,6 @@ public class AnimeThemesController(
     /// <returns><c>true</c> if the path is inside a managed folder; otherwise, <c>false</c>.</returns>
     private bool IsInsideManagedFolders(string fullPath, bool allowRoot = false) => VfsShared.GetManagedFolderPaths(videoService).Any(root => VfsShared.IsPathUnderDirectory(fullPath, root, allowRoot));
 
-    /// <summary>Checks whether a normalized full path resides within any configured Shoko managed folder, active VFS base path, or absolute AnimeThemes root.</summary>
-    /// <param name="fullPath">The full filesystem path to validate.</param>
-    /// <returns><c>true</c> if the path is inside an allowed directory; otherwise, <c>false</c>.</returns>
-    private bool IsInsideManagedOrVfsFolders(string fullPath) =>
-        IsInsideManagedFolders(fullPath)
-        || VfsShared.GetVfsBasePaths(videoService, onlyVfsEnabled: true).Any(vfsBase => VfsShared.IsPathUnderDirectory(fullPath, vfsBase))
-        || (VfsShared.ResolveAnimeThemesAbsolutePath() is { } themeRoot && VfsShared.IsPathUnderDirectory(fullPath, themeRoot));
-
     /// <summary>Resolves the Shoko Series ID from the path segments of a cached VFS WebM entry.</summary>
     /// <param name="segments">The normalized path segments of the VFS entry.</param>
     /// <returns>The resolved primary Shoko Series ID, or <c>null</c> if it could not be determined.</returns>
@@ -747,6 +742,14 @@ public class AnimeThemesController(
             }
         }
     }
+
+    /// <summary>Checks whether a normalized full path resides within any configured Shoko managed folder, active VFS base path, or absolute AnimeThemes root.</summary>
+    /// <param name="fullPath">The full filesystem path to validate.</param>
+    /// <returns><c>true</c> if the path is inside an allowed directory; otherwise, <c>false</c>.</returns>
+    private bool IsInsideManagedOrVfsFolders(string fullPath) =>
+        IsInsideManagedFolders(fullPath)
+        || VfsShared.GetVfsBasePaths(videoService, onlyVfsEnabled: true).Any(vfsBase => VfsShared.IsPathUnderDirectory(fullPath, vfsBase))
+        || (VfsShared.ResolveAnimeThemesAbsolutePath() is { } themeRoot && VfsShared.IsPathUnderDirectory(fullPath, themeRoot));
 
     #endregion
 }

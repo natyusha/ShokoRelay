@@ -292,4 +292,256 @@ public partial class PlexMetadata
         tags?.Where(tag => !string.IsNullOrWhiteSpace(tag)).Distinct(StringComparer.OrdinalIgnoreCase).Select(tag => (object)new { tag }).ToArray() is { Length: > 0 } arrayValue ? arrayValue : null;
 
     #endregion
+
+    #region Internal Helpers
+
+    /// <summary>Extracts the corresponding Shoko Series ID from any valid Plex Rating Key.</summary>
+    /// <param name="ratingKey">Plex rating key representing a show, season, episode, or movie.</param>
+    /// <param name="metadataService">The metadata service used to look up episodes/series.</param>
+    /// <returns>The resolved Shoko Series ID, or 0 if not found.</returns>
+    private static int ExtractShokoSeriesIdFromRatingKey(string ratingKey, IMetadataService metadataService)
+    {
+        if (string.IsNullOrWhiteSpace(ratingKey))
+            return 0;
+
+        bool isMovie = PlexHelper.IsMovieKey(ratingKey);
+        if (isMovie || PlexHelper.IsEpisodeKey(ratingKey))
+        {
+            bool isAniDb = !isMovie && ratingKey.StartsWith(PlexConstants.AniDbPrefix, StringComparison.OrdinalIgnoreCase);
+            int prefixLength = isMovie ? PlexConstants.MoviePrefix.Length : (isAniDb ? PlexConstants.AniDbPrefix.Length + PlexConstants.EpisodePrefix.Length : PlexConstants.EpisodePrefix.Length);
+            var episodeIdPart = ratingKey[prefixLength..];
+            int partIndex = episodeIdPart.IndexOf(PlexConstants.PartPrefix, StringComparison.OrdinalIgnoreCase);
+            if (partIndex >= 0)
+                episodeIdPart = episodeIdPart[..partIndex];
+            return int.TryParse(episodeIdPart, out var id) ? (isAniDb ? metadataService.GetShokoEpisodeByAnidbID(id) : metadataService.GetShokoEpisodeByID(id))?.Series?.LocalID ?? 0 : 0;
+        }
+
+        // Isolate the show component (supports {ID}, a{AniDB}, {ID}s{Season}, or a{AniDB}s{Season})
+        int seasonIndex = ratingKey.IndexOf(PlexConstants.SeasonPrefix, StringComparison.OrdinalIgnoreCase);
+        var seriesPart = seasonIndex >= 0 ? ratingKey[..seasonIndex] : ratingKey;
+        return seriesPart.StartsWith(PlexConstants.AniDbPrefix, StringComparison.OrdinalIgnoreCase)
+            ? int.TryParse(seriesPart[PlexConstants.AniDbPrefix.Length..], out var anidb)
+                ? metadataService.GetShokoSeriesByAnidbID(anidb)?.LocalID ?? 0
+                : 0
+            : int.TryParse(seriesPart, out var seriesId)
+                ? seriesId
+                : 0;
+    }
+
+    /// <summary>Returns the entry if it comes from TMDB, otherwise null.</summary>
+    /// <typeparam name="T">The kind of metadata entry.</typeparam>
+    /// <param name="entry">The series, season, episode or movie metadata.</param>
+    /// <returns>The entry when its source is TMDB, or null.</returns>
+    private static T? AsTmdb<T>(T? entry)
+        where T : class, IMetadata => entry?.ID.Source == MetadataSource.TMDB ? entry : null;
+
+    /// <summary>Gets the Plex rating key for a Shoko group.</summary>
+    /// <param name="group">The Shoko group metadata.</param>
+    /// <returns>A Plex-compatible collection rating key string.</returns>
+    private static string GetCollectionPlexRatingKey(IShokoGroup group) => $"{PlexConstants.CollectionPrefix}{group.LocalID}";
+
+    /// <summary>Gets the Plex metadata GUID for a Shoko group.</summary>
+    /// <param name="group">The Shoko group metadata.</param>
+    /// <param name="agentScheme">Optional custom agent scheme override.</param>
+    /// <returns>A Plex-compatible collection GUID string.</returns>
+    private static string GetCollectionPlexGuid(IShokoGroup group, string? agentScheme = null) => $"{agentScheme ?? ShokoRelayConstants.AgentScheme}://collections/{group.LocalID}";
+
+    /// <summary>Resolves the preferred image URL for a collection, checking the Shoko group's own preferred image before falling back to its primary series.</summary>
+    /// <param name="group">The Shoko group metadata.</param>
+    /// <param name="primarySeries">The fallback primary series metadata.</param>
+    /// <param name="type">The image type to retrieve.</param>
+    /// <param name="languageSetting">The prioritized language setting string for series fallback.</param>
+    /// <returns>The resolved image URL, or <c>null</c> if none exists.</returns>
+    private static string? GetCollectionImageUrl(IShokoGroup? group, ISeries primarySeries, ImageEntityType type, string languageSetting) =>
+        group.GetPreferredOwnImage(type) is { } groupImage ? ImageHelper.GetImageUrl(groupImage) : primarySeries.GetPreferredImageUrl(type, languageSetting);
+
+    /// <summary>Build an array of ImageInfo records for a collection, prioritizing any preferred image set on the Shoko group before falling back to its primary series.</summary>
+    /// <param name="group">The Shoko group metadata.</param>
+    /// <param name="primarySeries">The fallback primary series metadata.</param>
+    /// <param name="title">Alt text for entries.</param>
+    /// <param name="addEveryImage">Whether to include all images or only preferred ones.</param>
+    /// <param name="imageLanguage">The prioritized language setting string.</param>
+    /// <returns>An array of ImageInfo objects.</returns>
+    private static ImageInfo[] GenerateCollectionImageArray(IShokoGroup? group, ISeries primarySeries, string title, bool addEveryImage, string imageLanguage)
+    {
+        IEnumerable<ImageInfo> Project(ImageEntityType type, string kind)
+        {
+            var groupImage = group.GetPreferredOwnImage(type);
+            if (groupImage != null && !addEveryImage)
+                return [ImageHelper.CreateImageInfo(groupImage, title, kind, forceRemote: false)];
+
+            var seriesImages = ImageHelper
+                .FilterImagesByLanguage(primarySeries.GetAvailableImages(type), imageLanguage, addEveryImage)
+                .Where(image => groupImage == null || image.ID != groupImage.ID)
+                .Select(image => ImageHelper.CreateImageInfo(image, title, kind, forceRemote: addEveryImage));
+
+            return groupImage != null ? seriesImages.Prepend(ImageHelper.CreateImageInfo(groupImage, title, kind, forceRemote: addEveryImage)) : seriesImages;
+        }
+
+        return [.. Project(ImageEntityType.Backdrop, "background"), .. Project(ImageEntityType.Logo, "clearLogo"), .. Project(ImageEntityType.Primary, "coverPoster")];
+    }
+
+    /// <summary>Compute the best title to display for a standalone movie, omitting the episode title if the series only contains one main episode, the file spans multiple episodes, or the episode title is ambiguous.</summary>
+    /// <param name="episode">The movie episode metadata.</param>
+    /// <param name="series">The parent series metadata.</param>
+    /// <param name="tmdbMovie">The optional TMDB movie metadata.</param>
+    /// <param name="isStandaloneMovie">True when resolving for a standalone Movie library entry where multi-episode files collapse into one item.</param>
+    /// <param name="seriesTitle">Optional pre-resolved series display title to avoid redundant lookups.</param>
+    /// <param name="isMultiEpisodeFile">Optional pre-computed flag indicating whether the file spans multiple main episodes.</param>
+    /// <returns>The resolved movie title string.</returns>
+    private static string ResolveMovieTitle(IEpisode episode, ISeries series, IMovie? tmdbMovie, bool isStandaloneMovie = false, string? seriesTitle = null, bool? isMultiEpisodeFile = null)
+    {
+        string resolvedSeriesTitle = !string.IsNullOrWhiteSpace(seriesTitle) ? seriesTitle : TextHelper.ResolveFullSeriesTitles(series, tmdbMovie).DisplayTitle;
+        if (string.IsNullOrWhiteSpace(resolvedSeriesTitle))
+            resolvedSeriesTitle = "Unknown";
+
+        // Fast-path: Check if there is more than 1 main episode by skipping the first match. This avoids iterating over the entire episode list.
+        bool hasMultipleMainEpisodes = series.Episodes.Where(seriesEpisode => seriesEpisode.Type == EpisodeType.Episode).Skip(1).Any();
+        if (!hasMultipleMainEpisodes)
+            return resolvedSeriesTitle;
+
+        // In standalone movie libraries, omit the episode subtitle when a single video file spans multiple main episodes
+        if (isStandaloneMovie && (isMultiEpisodeFile ?? IsMultiEpisodeMovieFile(episode)))
+            return resolvedSeriesTitle;
+
+        string raw = TextHelper.GetTitleByLanguage(episode, Settings.EpisodeTitleLanguage);
+        if (
+            tmdbMovie != null
+            && (string.IsNullOrWhiteSpace(raw) || TextHelper.IsAmbiguousTitle(raw) || TextHelper.DefaultTitleRegex().IsMatch(raw))
+            && TextHelper.GetTitleByLanguage(tmdbMovie, Settings.SeriesTitleLanguage) is { Length: > 0 } tmdbMovieTitle
+        )
+            return tmdbMovieTitle;
+
+        // Append non-ambiguous episode title to series/movie title if not already present
+        return !string.IsNullOrWhiteSpace(raw) && !TextHelper.IsAmbiguousTitle(raw) && resolvedSeriesTitle != raw && !resolvedSeriesTitle.Contains(raw) ? $"{resolvedSeriesTitle} — {raw}" : resolvedSeriesTitle;
+    }
+
+    /// <summary>Determines if a movie episode shares its physical video file with multiple non-hidden main episodes of the same series.</summary>
+    /// <param name="episode">The movie episode to inspect.</param>
+    /// <returns>True if at least one video file linked to this episode also contains other main episodes from the same series.</returns>
+    private static bool IsMultiEpisodeMovieFile(IEpisode episode) =>
+        episode is IShokoEpisode { Videos: { Count: > 0 } videos } shokoEpisode
+        && videos.Any(video =>
+            video
+                .Episodes.Where(linkedEpisode => linkedEpisode.Type == EpisodeType.Episode && linkedEpisode.ShokoSeriesID == shokoEpisode.ShokoSeriesID && !MapHelper.IsHidden(linkedEpisode))
+                .Select(linkedEpisode => linkedEpisode.LocalID)
+                .Distinct()
+                .Skip(1)
+                .Any()
+        );
+
+    /// <summary>Build an array of ImageInfo records for a standalone movie, utilizing unique TMDB posters for multi-part movies.</summary>
+    /// <param name="seriesImages">The series providing fallback images.</param>
+    /// <param name="movieImages">The specific movie providing images.</param>
+    /// <param name="episodeNumber">The episode number to determine if unique posters are needed.</param>
+    /// <param name="title">Alt text for entries.</param>
+    /// <param name="addEveryImage">Whether to include all images or only preferred ones.</param>
+    /// <param name="imageLanguage">The prioritized language setting string.</param>
+    /// <param name="thumbUrl">Outputs the resolved primary thumbnail URL.</param>
+    /// <returns>An array of ImageInfo objects.</returns>
+    private static ImageInfo[] GenerateMovieImageArray(IWithImages seriesImages, IWithImages? movieImages, int episodeNumber, string title, bool addEveryImage, string imageLanguage, out string? thumbUrl)
+    {
+        string? defaultThumb = seriesImages.GetPreferredImageUrl(ImageEntityType.Primary, imageLanguage) ?? movieImages?.GetPreferredImageUrl(ImageEntityType.Primary, imageLanguage);
+        thumbUrl = defaultThumb;
+
+        var imagesArray = ImageHelper.GenerateImageArray(seriesImages, title, addEveryImage, imageLanguage).ToList();
+
+        // For multi-part movies, attempt to fetch a unique TMDB poster matching the language setting instead of repeating the default series poster
+        if (episodeNumber > 1 && movieImages != null)
+        {
+            var tmdbImages = ImageHelper.FilterImagesByLanguage(movieImages.GetAvailableImages(ImageEntityType.Primary), imageLanguage, true).ToList();
+            var uniqueImage = tmdbImages.FirstOrDefault(image => ImageHelper.GetImageUrl(image) != defaultThumb);
+
+            if (uniqueImage != null)
+            {
+                thumbUrl = ImageHelper.GetImageUrl(uniqueImage);
+                imagesArray.RemoveAll(image => image.Type == "coverPoster");
+
+                var uniqueImages = tmdbImages.Where(image => ImageHelper.GetImageUrl(image) != defaultThumb).ToList();
+                var selectedImages = addEveryImage ? uniqueImages : uniqueImages.Take(1);
+
+                imagesArray.AddRange(selectedImages.Select(image => ImageHelper.CreateImageInfo(image, title, "coverPoster", forceRemote: addEveryImage)));
+            }
+        }
+
+        return [.. imagesArray];
+    }
+
+    /// <summary>Gets the Plex rating key for a movie-type episode.</summary>
+    /// <param name="episode">The episode metadata.</param>
+    /// <returns>A Plex-compatible movie rating key string.</returns>
+    private static string GetMoviePlexRatingKey(IEpisode episode) => $"{PlexConstants.MoviePrefix}{episode.ID.ID}";
+
+    /// <summary>Gets the Plex rating key for a specific season of a series.</summary>
+    /// <param name="series">The series metadata.</param>
+    /// <param name="seasonNumber">The Plex season index.</param>
+    /// <returns>A Plex-compatible season rating key string.</returns>
+    private static string GetSeasonPlexRatingKey(ISeries series, int seasonNumber) => $"{series.ID.ID}{PlexConstants.SeasonPrefix}{seasonNumber}";
+
+    /// <summary>Gets the Plex metadata GUID for a specific season of a series.</summary>
+    /// <param name="series">The series metadata.</param>
+    /// <param name="seasonNumber">The Plex season index.</param>
+    /// <param name="agentScheme">Optional custom agent scheme override.</param>
+    /// <returns>A Plex-compatible season GUID string.</returns>
+    private static string GetSeasonPlexGuid(ISeries series, int seasonNumber, string? agentScheme = null) =>
+        $"{agentScheme ?? ShokoRelayConstants.AgentScheme}://season/{series.ID.ID}{PlexConstants.SeasonPrefix}{seasonNumber}";
+
+    /// <summary>Create a set of cover poster images specifically for a season entry.</summary>
+    /// <param name="seriesImages">Fallback series images.</param>
+    /// <param name="alt">Alt text for entries.</param>
+    /// <param name="addEveryImage">Whether to include all images.</param>
+    /// <param name="imageLanguage">The prioritized language setting string.</param>
+    /// <param name="seasonPosters">Optional pre-resolved URLs.</param>
+    /// <returns>An array of ImageInfo objects.</returns>
+    private static ImageInfo[] BuildCoverPosterArray(IWithImages seriesImages, string alt, bool addEveryImage, string imageLanguage, IEnumerable<string>? seasonPosters = null) =>
+        seasonPosters != null && seasonPosters.Any()
+            ? (
+                addEveryImage
+                    ?
+                    [
+                        .. seasonPosters.Select(url => new ImageInfo
+                        {
+                            Alt = alt,
+                            Type = "coverPoster",
+                            Url = url,
+                        }),
+                    ]
+                    :
+                    [
+                        new ImageInfo
+                        {
+                            Alt = alt,
+                            Type = "coverPoster",
+                            Url = seasonPosters.First(),
+                        },
+                    ]
+            )
+            :
+            [
+                .. ImageHelper
+                    .FilterImagesByLanguage(seriesImages.GetAvailableImages(ImageEntityType.Primary), imageLanguage, addEveryImage)
+                    .Select(image => ImageHelper.CreateImageInfo(image, alt, "coverPoster", forceRemote: addEveryImage)),
+            ];
+
+    /// <summary>Gets the Plex rating key for an episode, with optional part indexing.</summary>
+    /// <param name="episode">The episode metadata.</param>
+    /// <param name="partIndex">Optional index for multi-part files.</param>
+    /// <returns>A Plex-compatible episode rating key string.</returns>
+    private static string GetEpisodePlexRatingKey(IEpisode episode, int? partIndex = null) =>
+        $"{PlexConstants.EpisodePrefix}{episode.ID.ID}{(partIndex.HasValue ? $"{PlexConstants.PartPrefix}{partIndex}" : "")}";
+
+    /// <summary>Create a set of snapshot images specifically for an episode entry.</summary>
+    /// <param name="images">The object providing images.</param>
+    /// <param name="alt">Alt text for entries.</param>
+    /// <param name="addEveryImage">Whether to include all images.</param>
+    /// <param name="imageLanguage">The prioritized language setting string.</param>
+    /// <returns>An array of ImageInfo objects.</returns>
+    private static ImageInfo[] BuildSnapshotArray(IWithImages images, string alt, bool addEveryImage, string imageLanguage) =>
+        [
+            .. ImageHelper
+                .FilterImagesByLanguage(images.GetAvailableImages(ImageEntityType.Backdrop), imageLanguage, addEveryImage)
+                .Select(image => ImageHelper.CreateImageInfo(image, alt, "snapshot", forceRemote: addEveryImage)),
+        ];
+
+    #endregion
 }

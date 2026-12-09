@@ -127,27 +127,6 @@ internal static partial class VfsShared
         return TrimRoot(Path.GetDirectoryName(normalizedPath));
     }
 
-    /// <summary>Resolves the source file path.</summary>
-    /// <param name="location">The video file location.</param>
-    /// <param name="importRoot">The resolved import root path.</param>
-    /// <param name="fileSystem">Optional Shoko file system service for long-path-safe file checks.</param>
-    /// <returns>The existing physical file path, or <c>null</c> if not found.</returns>
-    public static string? ResolveSourcePath(IVideoFile location, string importRoot, IFileSystem? fileSystem = null)
-    {
-        bool FileExists(string candidate) => fileSystem?.FileExists(candidate) ?? File.Exists(candidate);
-        string original = location.Path;
-        if (!string.IsNullOrWhiteSpace(original) && FileExists(original))
-            return original;
-        string relative = location.RelativePath.TrimLeadingSlashes();
-        if (!string.IsNullOrWhiteSpace(relative))
-        {
-            string candidate = Path.Combine(importRoot, NormalizeSeparators(relative));
-            if (FileExists(candidate))
-                return candidate;
-        }
-        return null;
-    }
-
     /// <summary>Resolves the list of physical VFS series directories associated with a series across all import roots. Respects Primary ID overrides and movie structures.</summary>
     /// <param name="series">The Shoko series metadata.</param>
     /// <param name="metadataService">Metadata service used for override resolution.</param>
@@ -212,7 +191,7 @@ internal static partial class VfsShared
     /// <summary>Ensures the given directory path ends with the platform directory separator.</summary>
     /// <param name="path">The directory path to normalize.</param>
     /// <returns>The path guaranteed to end with a directory separator.</returns>
-    public static string EnsureTrailingSeparator(string path) => path.EndsWith(Path.DirectorySeparatorChar) || path.EndsWith(Path.AltDirectorySeparatorChar) ? path : path + Path.DirectorySeparatorChar;
+    private static string EnsureTrailingSeparator(string path) => path.EndsWith(Path.DirectorySeparatorChar) || path.EndsWith(Path.AltDirectorySeparatorChar) ? path : path + Path.DirectorySeparatorChar;
 
     /// <summary>Checks whether a candidate path resolves inside a base directory without escaping it via traversal.</summary>
     /// <param name="candidatePath">The path to check.</param>
@@ -365,15 +344,6 @@ internal static partial class VfsShared
     /// <returns>A string without leading or trailing directory separators, or an empty string if null.</returns>
     public static string TrimSlashes(this string? path) => path?.Trim('/', '\\') ?? string.Empty;
 
-    /// <summary>Checks if a path is safe to delete by ensuring it is not a filesystem root.</summary>
-    /// <param name="path">The absolute path to evaluate.</param>
-    /// <returns><c>true</c> if the path is not a root directory and is safe for recursive deletion.</returns>
-    public static bool IsSafeToDelete(string path) =>
-        !string.IsNullOrWhiteSpace(path)
-        && Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) is var full
-        && Path.GetPathRoot(full)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) is var root
-        && !string.Equals(full, root, StringComparison.OrdinalIgnoreCase);
-
     /// <summary>Determines if any segment of a path or the file itself should be ignored based on current settings.</summary>
     /// <param name="path">The absolute or relative path to evaluate.</param>
     /// <param name="videoService">Shoko video service to check for valid extensions when validating inline extras.</param>
@@ -467,7 +437,7 @@ internal static partial class VfsShared
             if (end > start)
             {
                 var segment = path.AsSpan(start, end - start);
-                if (alternateLookup.Contains(segment) || (plexLocalExtras && VfsHelper.IsLocalExtraDir(segment)))
+                if (alternateLookup.Contains(segment) || (plexLocalExtras && VfsHelper.LocalExtraDirRegex().IsMatch(segment)))
                     return true;
             }
 
