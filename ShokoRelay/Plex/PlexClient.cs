@@ -280,6 +280,8 @@ public class PlexClient(HttpClient httpClient, ConfigProvider configProvider, IL
                     trashedItems.Add(displayName);
                 }
 
+                trashedSize = trashContainer.TotalSize ?? trashContainer.Size ?? trashedItems.Count;
+
                 if (trashedItems.Count >= trashedSize)
                     break;
                 start += 200;
@@ -852,7 +854,10 @@ public class PlexClient(HttpClient httpClient, ConfigProvider configProvider, IL
             return path;
 
         string inputPath = PlexHelper.NormalizePathForPlex(path);
-        var (matchSource, matchTarget) = list.FirstOrDefault(pair => !string.IsNullOrEmpty(pair.Source) && inputPath.StartsWith(pair.Source, StringComparison.OrdinalIgnoreCase));
+        var (matchSource, matchTarget) = list.FirstOrDefault(pair =>
+            !string.IsNullOrEmpty(pair.Source)
+            && (inputPath.Equals(pair.Source, StringComparison.OrdinalIgnoreCase) || inputPath.StartsWith(pair.Source.EndsWith('/') ? pair.Source : pair.Source + "/", StringComparison.OrdinalIgnoreCase))
+        );
         if (matchSource == null)
             return path;
 

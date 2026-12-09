@@ -170,7 +170,7 @@ public class AnimeThemesController(
         try
         {
             if (Path.IsPathRooted(mappedPath))
-                fullFolderPath = Path.GetFullPath(mappedPath);
+                fullFolderPath = VfsShared.TrimRoot(mappedPath, fullPath: true);
             else
             {
                 string relativeCandidate = VfsShared.NormalizeSeparators(mappedPath).TrimLeadingSlashes();
@@ -179,7 +179,7 @@ public class AnimeThemesController(
                     string candidate = Path.GetFullPath(Path.Combine(folderPath, relativeCandidate));
                     if (VfsShared.IsPathUnderDirectory(candidate, folderPath) && fileSystem.DirectoryExists(candidate))
                     {
-                        fullFolderPath = candidate;
+                        fullFolderPath = VfsShared.TrimRoot(candidate);
                         break;
                     }
                 }

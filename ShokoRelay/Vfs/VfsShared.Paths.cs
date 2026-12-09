@@ -160,9 +160,7 @@ internal static partial class VfsShared
         int folderId = series.GetPrimaryId(metadataService);
 
         var (doStandard, doMovie) = MapHelper.GetGenerationModes(MapHelper.IsMovie(series), Settings.Advanced.MovieGenerationMode);
-
         var fileData = MapHelper.GetConsolidatedSeriesFileData(series, metadataService);
-        var mainEpisodeIds = doMovie ? fileData.Mappings.Where(mapping => mapping.PrimaryEpisode.Type == EpisodeType.Episode).Select(mapping => mapping.PrimaryEpisode.ID.ID).Distinct().ToList() : [];
 
         foreach (var mapping in fileData.Mappings)
         {
@@ -178,9 +176,8 @@ internal static partial class VfsShared
             if (doStandard)
                 roots.Add(Path.Combine(vfsBase, rootName, folderId.ToString()));
 
-            if (doMovie)
-                foreach (var episodeId in mainEpisodeIds)
-                    roots.Add(Path.Combine(vfsBase, movieRootName, episodeId.ToString()));
+            if (doMovie && mapping.PrimaryEpisode.Type == EpisodeType.Episode)
+                roots.Add(Path.Combine(vfsBase, movieRootName, mapping.PrimaryEpisode.ID.ID));
         }
 
         return roots;

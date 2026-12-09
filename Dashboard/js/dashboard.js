@@ -145,7 +145,7 @@
           const isOk = status === "ok" || status === "cancelled";
           const filterInput = button?.dataset.relayPersistIfEmpty ? document.querySelector(button.dataset.relayPersistIfEmpty) : null;
 
-          toastOperation({ isOk, data: result }, taskName.replace(/-/g, " "), { hideOnSucceed: filterInput?.value?.trim() ? TOAST_MS : 0, key: taskName });
+          toastOperation({ isOk, data: result }, button?.dataset.relayLabel || taskName.replace(/-/g, " "), { hideOnSucceed: filterInput?.value?.trim() ? TOAST_MS : 0, key: taskName });
           if (resultId) markTaskResultSeen(taskName, resultId);
           hasNewReports = true;
           if (taskName === window._sr.tasks.plexAuthRefresh) window._sr.refreshPlexState?.();

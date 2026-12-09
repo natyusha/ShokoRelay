@@ -241,6 +241,7 @@ public abstract class ShokoRelayBaseController(ConfigProvider configProvider, IM
         {
             if (queue)
             {
+                TaskHelper.PrepareQueuedJob(jobKey);
                 await scheduler.Enqueue<TJob>(ConfigureWithKey, prioritize: true, ct: HttpContext.RequestAborted).ConfigureAwait(false);
                 TaskHelper.TrackQueuedJob(taskName, jobKey, storeForDashboard: true, scheduler);
                 return Ok(new RelayResponse<object>(Status: "queued", Message: "Queued in Shoko Job Queue.", Data: new { jobKey, queued = true }));
