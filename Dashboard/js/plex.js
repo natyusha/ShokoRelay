@@ -3,7 +3,7 @@
  * @description Dedicated logic for the Plex Auth and Automations on the Shoko Relay dashboard.
  */
 (() => {
-  const { base, configUrl, element, fetchJson, unwrapConfig, saveSettings, getData, withButtonAction } = window._sr;
+  const { base, configUrl, element, esc, fetchJson, unwrapConfig, saveSettings, getData, withButtonAction } = window._sr;
 
   /** @type {string} The unique identifier for the current Plex PIN request. */
   let plexPinId = "";
@@ -32,20 +32,6 @@
     if (authAction) authAction.querySelectorAll(".plex-auth-state").forEach((authElement) => (authElement.hidden = authElement.tagName !== "BUTTON"));
     element("plex-login")?.remove();
     withButtonAction("plex-start", startPlexAuth);
-  }
-
-  /**
-   * Formats a Shoko Relay Plex agent scheme into a concise display label.
-   * @param {string} agent - The full Plex metadata agent identifier.
-   * @returns {string} A concise human-readable agent label.
-   */
-  function formatAgentLabel(agent) {
-    if (!agent) return "Unknown Agent";
-    if (agent === "tv.plex.agents.custom.shoko") return "Shoko Relay";
-    if (agent === "tv.plex.agents.custom.shoko.movie") return "Shoko Relay Movie";
-    if (agent.startsWith("tv.plex.agents.custom.shoko.movie.")) return `Movie: ${agent.slice("tv.plex.agents.custom.shoko.movie.".length)}`;
-    if (agent.startsWith("tv.plex.agents.custom.shoko.")) return `Options: ${agent.slice("tv.plex.agents.custom.shoko.".length)}`;
-    return agent;
   }
   // #endregion
 
@@ -140,14 +126,10 @@
     if (libraryStatus) {
       const libraries = plex.DiscoveredLibraries || [];
       const count = libraries.length;
-      let text = "(No Libraries Detected)";
-      if (count === 1) text = "(1 Library)";
-      else if (count > 1) text = `(${count} Libraries)`;
+      let text = "0 Relay Libraries";
+      if (count === 1) text = "1 Relay Library";
+      else if (count > 1) text = `${count} Relay Libraries`;
       libraryStatus.textContent = text;
-      const libraryNames = libraries.map((library) => `${library.Title} (${library.ServerName})`).join(", ");
-      if (libraryStatus.dataset.tooltipText !== undefined) libraryStatus.dataset.tooltipText = libraryNames;
-      else if (libraryNames) libraryStatus.title = libraryNames;
-      else libraryStatus.removeAttribute("title");
     }
 
     const librariesSelect = element("plex-libraries-select");
@@ -164,8 +146,7 @@
         librariesSelect.disabled = false;
         libraries.forEach((library, index) => {
           const serverName = library.ServerName || "Plex";
-          const agentLabel = formatAgentLabel(library.Agent);
-          librariesSelect.add(new Option(`${serverName} \u2014 ${library.Title} (${agentLabel})`, String(index)));
+          librariesSelect.add(new Option(`${esc(serverName)} ❯ ${esc(library.Title)} ❯ ${esc(library.Agent || "Unknown Agent")}`, String(index)));
         });
 
         /**
@@ -174,7 +155,7 @@
          */
         const updateLibraryTooltip = () => {
           const selected = libraries[Number(librariesSelect.value) || 0];
-          const tip = selected ? `${selected.ServerUrl || "Unknown URL"} | Agent: ${selected.Agent || "Unknown"}` : "";
+          const tip = selected ? `${selected.ServerUrl || "Unknown URL"}` : "";
           if (librariesSelect.dataset.tooltipText !== undefined) librariesSelect.dataset.tooltipText = tip;
           else if (tip) librariesSelect.title = tip;
         };
