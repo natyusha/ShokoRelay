@@ -489,6 +489,7 @@
     const config = window._sr.syncConfig(unwrapConfig(rawConfig));
     cachedSchema = schema;
     cachedConfig = config;
+    window._sr.shokoUsers = rawConfig.shokoUsers || [];
     const overridesBtn = element("vfs-overrides");
 
     element("config-form").innerHTML = "";
@@ -664,6 +665,7 @@
     bindField("sync-ignore-rewatches", "Automation.ShokoSyncWatchedIgnoreRewatches", "check");
     bindField("sync-users", "Automation.ShokoSyncWatchedUserType", "number");
     bindField("sync-user-mappings", "Automation.AdvancedUserMappings", "text");
+    window._sr.renderSyncUserMappings?.();
     window._sr.initAtConfig?.(config, saveSettings);
     window._sr.updateControlStates(config);
   }

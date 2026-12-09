@@ -156,6 +156,111 @@ public class PlexController(
         return Ok(new RelayResponse<object>());
     }
 
+    /// <summary>Lists Plex accounts accessible to the authenticated token (Admin, Home, Friend, and Shared Server users) for watch-sync mapping.</summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A list of discovered Plex user descriptors.</returns>
+    [HttpGet("plex/users")]
+    public async Task<IActionResult> GetPlexUsers(CancellationToken cancellationToken = default)
+    {
+        string token = ConfigProvider.GetPlexToken();
+        if (string.IsNullOrWhiteSpace(token))
+            return Unauthorized(new RelayResponse<object>(Status: "error", Message: "Plex token is missing."));
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(ConfigProvider.GetAdminUsername()))
+                await ConfigProvider.RefreshAdminUsername(plexAuth, cancellationToken).ConfigureAwait(false);
+
+            string? adminName = ConfigProvider.GetAdminUsername()?.Trim();
+            var homeUsers = await plexAuth.GetHomeUsersAsync(token, cancellationToken).ConfigureAwait(false);
+            var friends = await plexAuth.GetFriendsAsync(token, cancellationToken).ConfigureAwait(false);
+            var sharedUsers = new List<PlexSharedServerUser>();
+
+            foreach (var server in ConfigProvider.GetPlexDiscoveredServers())
+                if (!string.IsNullOrWhiteSpace(server.Id))
+                    sharedUsers.AddRange(await plexAuth.GetSharedServersAsync(server.Id, token, cancellationToken).ConfigureAwait(false));
+
+            var results = new List<object>();
+            var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            results.Add(
+                new
+                {
+                    name = "admin",
+                    title = string.IsNullOrWhiteSpace(adminName) ? "Admin" : adminName,
+                    role = "Admin",
+                }
+            );
+            seenNames.Add("admin");
+            if (!string.IsNullOrWhiteSpace(adminName))
+                seenNames.Add(adminName);
+
+            foreach (var homeUser in homeUsers)
+            {
+                string? identifier = !string.IsNullOrWhiteSpace(homeUser.Username) ? homeUser.Username.Trim() : homeUser.Title?.Trim();
+                if (
+                    string.IsNullOrWhiteSpace(identifier)
+                    || (!string.IsNullOrWhiteSpace(adminName) && string.Equals(homeUser.Title?.Trim(), adminName, StringComparison.OrdinalIgnoreCase))
+                    || !seenNames.Add(identifier)
+                )
+                    continue;
+
+                if (!string.IsNullOrWhiteSpace(homeUser.Title))
+                    seenNames.Add(homeUser.Title.Trim());
+
+                results.Add(
+                    new
+                    {
+                        name = identifier,
+                        title = homeUser.Title?.Trim() ?? identifier,
+                        role = "Home",
+                    }
+                );
+            }
+
+            foreach (var friend in friends)
+            {
+                string? identifier = !string.IsNullOrWhiteSpace(friend.Username) ? friend.Username.Trim() : friend.Title?.Trim();
+                if (string.IsNullOrWhiteSpace(identifier) || !seenNames.Add(identifier))
+                    continue;
+
+                if (!string.IsNullOrWhiteSpace(friend.Title))
+                    seenNames.Add(friend.Title.Trim());
+
+                results.Add(
+                    new
+                    {
+                        name = identifier,
+                        title = friend.Title?.Trim() ?? identifier,
+                        role = "Friend",
+                    }
+                );
+            }
+
+            foreach (var shared in sharedUsers)
+            {
+                string? identifier = !string.IsNullOrWhiteSpace(shared.Username) ? shared.Username.Trim() : shared.Email?.Trim();
+                if (string.IsNullOrWhiteSpace(identifier) || !seenNames.Add(identifier))
+                    continue;
+
+                results.Add(
+                    new
+                    {
+                        name = identifier,
+                        title = identifier,
+                        role = "Shared",
+                    }
+                );
+            }
+
+            return Ok(new RelayResponse<object>(Data: results));
+        }
+        catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+        {
+            return StatusCode(502, new RelayResponse<object>(Status: "error", Message: PlexClient.FormatNetworkError(exception, "Plex.tv")));
+        }
+    }
+
     #endregion
 
     #region Automation

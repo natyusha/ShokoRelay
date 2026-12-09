@@ -275,9 +275,9 @@ Applying a hyphenated suffix to the image that matches Plex's naming conventions
   - When **Ignore Rewatches** is enabled, `Plex → Shoko` syncs resolve the earliest recorded Plex play timestamp from `/status/sessions/history/all`
     - This applies to unwatched Shoko episodes and also causes `media.scrobble` webhooks to ignore episodes already watched in Shoko
   - This includes any users configured under **Extra Plex Users** in the "Plex Authentication" section unless the **Sync Users** setting excludes them
-  - There is also an **Advanced User Mappings** input available in the modal itself which accepts pipe-delimited groups mapping a Shoko username to one or more Plex users
-    - The formatting is as follows: `ShokoUser,PlexUser1;PIN,PlexUser2|ShokoUser2,PlexUser3`
-    - The only time a PIN is needed is when a Plex home user has one set. Shared accounts do not require one.
+  - There is also an **Advanced User Mappings** section available in the modal itself, showing per-Shoko-user inputs and a **Detect Plex Users** picker
+    - This includes a raw-string toggle for `ShokoUser,PlexUser1;PIN,PlexUser2|ShokoUser2,PlexUser3` formatting
+    - The only time a PIN is needed is when a Plex home user has one set. Shared accounts do not require one
   - When syncing from Plex to Shoko the **Temporary Library Filter** can also be used to import watched states from non-Shoko Relay libraries via physical filename matching
   - When syncing from Shoko to Plex with **Include Ratings** enabled, both watched and unwatched Plex items are queried so ratings on already-watched episodes can also be updated
     - This makes Shoko→Plex syncs significantly slower on large libraries

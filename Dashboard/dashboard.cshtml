@@ -603,7 +603,7 @@
               <small>Only sync unwatched to watched (first date)</small>
             </span>
           </label>
-          <div class="full">
+          <div class="full sync-users-row">
             <div class="w100">
               <label for="sync-users">Sync Users</label>
               <select id="sync-users">
@@ -619,10 +619,24 @@
               <input id="sync-library" type="text" placeholder="Plex Library Name (Optional)" />
             </div>
           </div>
-          <div class="full">
-            <div>
+          <hr class="divider" />
+          <div class="sync-mappings-wrap">
+            <div class="sync-mappings-header">
               <label for="sync-user-mappings">Advanced User Mappings</label>
-              <input id="sync-user-mappings" class="plex-auth" type="text" placeholder="ShokoUser,PlexUser;PIN,PlexUser2|ShokoUser2,PlexUser3" />
+              <div class="sync-mappings-actions">
+                <button id="sync-detect-users" class="img-btn toggle plex-auth" title="Detect Plex Users" aria-pressed="false" type="button" aria-label="Detect Plex Users">
+                  <svg class="icon-svg"><use href="img/icons.svg#account-search"></use></svg>
+                </button>
+                <button id="sync-mappings-mode" class="img-btn toggle plex-auth" title="Raw String Mode" aria-pressed="false" type="button" aria-label="Toggle Raw String Mode">
+                  <svg class="icon-svg"><use href="img/icons.svg#code-tags"></use></svg>
+                </button>
+              </div>
+            </div>
+            <div id="sync-user-rows" class="sync-user-rows"></div>
+            <input id="sync-user-mappings" class="plex-auth" type="text" placeholder="ShokoUser,PlexUser;PIN,PlexUser2|ShokoUser2,PlexUser3" hidden />
+            <div id="sync-detected-wrap" hidden>
+              <hr class="divider" />
+              <div id="sync-detected-users" class="sync-detected-users"></div>
             </div>
           </div>
         </div>

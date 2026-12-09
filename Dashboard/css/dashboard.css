@@ -189,6 +189,89 @@
   visibility: hidden;
   opacity: 0;
 }
+.sync-mappings-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 4px;
+}
+.sync-mappings-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sync-mappings-actions .img-btn {
+  margin: 0;
+}
+.sync-mappings-actions .img-btn.toggle[aria-pressed="false"] {
+  fill: var(--highlight-color);
+}
+.sync-mappings-actions .img-btn.toggle[aria-pressed="true"] {
+  fill: var(--hover-color);
+}
+.sync-user-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 6px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+.sync-user-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sync-user-inputs {
+  display: flex;
+  flex: 0 1 300px;
+  flex-direction: column;
+  gap: 6px;
+  width: 300px;
+  min-width: 0;
+}
+.sync-user-inputs input {
+  margin: 0;
+  width: 100%;
+}
+.sync-user-extra:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.sync-user-name {
+  flex: 0 0 115px;
+  overflow: hidden;
+  font-size: 0.9em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sync-user-badge {
+  color: color-mix(in srgb, currentColor 60%, transparent);
+  font-size: 0.75em;
+}
+.sync-detected-users {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.plex-user-chip {
+  border: 1px solid var(--border-color);
+  border-radius: 0.25em;
+  background: var(--inset-color);
+  padding: 4px 8px;
+  height: auto;
+  color: var(--text-color);
+  font-weight: 400;
+  font-size: 0.8em;
+}
+.plex-user-chip:hover {
+  border-color: var(--highlight-color);
+  background: color-mix(in srgb, var(--inset-color), white 8%);
+}
+.plex-user-chip.assigned {
+  border-color: var(--ok-color);
+}
 /* #endregion */
 
 /* #region MARK: Icons

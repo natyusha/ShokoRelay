@@ -56,7 +56,7 @@ GET  /reports/{fileName}                                       -> GetReport
 - `GetAssetFile` Serves static assets (JS, CSS, fonts, images) from the `dashboard` folder using MIME type mapping and path traversal boundary checks.
 - `GetConfig` returns the current configuration payload (JSON) used by the dashboard page.
   - The `ConfigProvider` handles serialization, sorting (Provider settings first in [RelayConfig.cs](https://github.com/natyusha/ShokoRelay/blob/master/ShokoRelay/Config/RelayConfig.cs) order), and sanitization. Structure is nested into `Automation`, `Playback`, and `Advanced`.
-  - This also includes `anidb_vfs_overrides.csv` in the response as a separate entry from the main payload.
+  - This also includes `anidb_vfs_overrides.csv`, available WebUI `themes`, and local `shokoUsers` in the response as separate entries from the main payload.
 - `SaveConfig` persists automation/provider settings (tokens handled separately).
   - `/config` does not expose the Plex token. Instead the response includes `PlexLibrary.HasToken`.
 - `GetConfigSchema` returns a JSON schema representation of `RelayConfig` properties.
@@ -196,12 +196,14 @@ GET  /plex/auth                                                -> StartPlexAuth
 GET  /plex/auth/status?pinId={id}                              -> GetPlexAuthStatus
 POST /plex/auth/refresh?queue={true|false}                     -> RefreshPlexLibraries
 POST /plex/auth/unlink                                         -> UnlinkPlex
+GET  /plex/users                                               -> GetPlexUsers
 ```
 
 - `StartPlexAuth` initiates the PIN-based OAuth flow by requesting a unique pairing code and authorization URL from Plex.tv.
 - `GetPlexAuthStatus` polls for PIN completion; upon success, it saves the authentication token and triggers the initial discovery of servers and Shoko Relay libraries.
 - `RefreshPlexLibraries` uses the saved token to force re-discovery of all accessible Plex servers then updates server URIs and the list of Shoko Relay libraries.
 - `UnlinkPlex` revokes the token at Plex.tv and deletes the `plex.token` file.
+- `GetPlexUsers` queries Plex.tv and discovered servers to list available Admin, Home, Friend, and Shared Server accounts for watch-sync user mapping.
 
 ---
 

@@ -222,7 +222,7 @@ public class DashboardController(
     #region Config Management
 
     /// <summary>Returns the current configuration payload used by the dashboard UI.</summary>
-    /// <returns>A JSON payload containing settings, VFS overrides, and available WebUI themes.</returns>
+    /// <returns>A JSON payload containing settings, VFS overrides, available WebUI themes, and Shoko users.</returns>
     [HttpGet("config")]
     public IActionResult GetConfig()
     {
@@ -235,6 +235,16 @@ public class DashboardController(
                     .Select(theme => new { id = theme.ID, name = theme.Name })
             )
             .ToList();
+        var shokoUsers = userService
+            .GetUsers()
+            .OrderBy(user => user.LocalID)
+            .Select(user => new
+            {
+                id = user.LocalID,
+                username = user.Username,
+                isAdmin = user.IsAdmin,
+            })
+            .ToList();
         var path = Path.Combine(ConfigProvider.ConfigDirectory, ShokoRelayConstants.FileVfsOverrides);
         return Ok(
             new
@@ -242,6 +252,7 @@ public class DashboardController(
                 payload,
                 overrides = IoFile.Exists(path) ? VfsShared.ReadAllTextShared(path) : string.Empty,
                 themes,
+                shokoUsers,
             }
         );
     }
