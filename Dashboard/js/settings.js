@@ -30,10 +30,10 @@
   }
 
   /**
-   * Serializes current non-advanced provider settings into a semicolon-delimited /options/ segment and builds all four provider URLs.
+   * Serializes current non-advanced provider settings into a semicolon-delimited /options/ segment and builds all provider and webhook URLs.
    * @param {Object} config - The active configuration object.
    * @param {Object[]} schema - The property schema list from /config/schema.
-   * @returns {{baseUrl: string, movieUrl: string, optionsUrl: string, movieOptionsUrl: string}} The four constructed provider URLs.
+   * @returns {{baseUrl: string, movieUrl: string, optionsUrl: string, movieOptionsUrl: string, webhookUrl: string}} The constructed provider and webhook URLs.
    */
   function buildProviderLinks(config, schema) {
     const serverBase = (config?.Advanced?.ShokoServerUrl || "").trim().replace(/\/+$/, "") || window._sr.shokoBase;
@@ -77,6 +77,7 @@
       movieUrl: `${providerBase}/movie`,
       optionsUrl: `${providerBase}/options/${overrideSegment}`,
       movieOptionsUrl: `${providerBase}/movie/options/${overrideSegment}`,
+      webhookUrl: `${providerBase}/plex/webhook`,
     };
   }
 
@@ -180,17 +181,20 @@
     const movieInput = element("provider-link-movie");
     const optionsInput = element("provider-link-options");
     const movieOptionsInput = element("provider-link-movie-options");
+    const webhookInput = element("plex-webhook-url");
     const importInput = element("provider-link-import");
     const importBtn = element("provider-link-import-btn");
     const closeBtn = element("provider-links-close");
 
-    [baseInput, movieInput, optionsInput, movieOptionsInput].forEach((linkInput) => {
+    [baseInput, movieInput, optionsInput, movieOptionsInput, webhookInput].forEach((linkInput) => {
       if (!linkInput) return;
       linkInput.onclick = async () => {
         if (!linkInput.value) return;
         const copied = await copyToClipboard(linkInput.value);
         linkInput.blur();
-        showToast(copied ? "Copied provider link to clipboard" : "Failed to copy provider link", copied ? "success" : "error", 2500, "provider-link-copy");
+        const isWebhook = linkInput === webhookInput;
+        const targetLabel = isWebhook ? "webhook URL" : "provider link";
+        showToast(copied ? `Copied ${targetLabel} to clipboard` : `Failed to copy ${targetLabel}`, copied ? "success" : "error", 2500, isWebhook ? "plex-webhook-copy" : "provider-link-copy");
       };
     });
 
@@ -218,11 +222,12 @@
     }
 
     openBtn.onclick = () => {
-      const { baseUrl, movieUrl, optionsUrl, movieOptionsUrl } = buildProviderLinks(cachedConfig || {}, cachedSchema);
+      const { baseUrl, movieUrl, optionsUrl, movieOptionsUrl, webhookUrl } = buildProviderLinks(cachedConfig || {}, cachedSchema);
       if (baseInput) baseInput.value = baseUrl;
       if (movieInput) movieInput.value = movieUrl;
       if (optionsInput) optionsInput.value = optionsUrl;
       if (movieOptionsInput) movieOptionsInput.value = movieOptionsUrl;
+      if (webhookInput) webhookInput.value = webhookUrl;
       if (importInput) importInput.value = "";
       if (importBtn) importBtn.disabled = true;
       closeModal = openModal(modal);

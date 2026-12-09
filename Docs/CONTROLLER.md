@@ -336,10 +336,10 @@ GET  /shoko/import/start                                       -> StartShokoImpo
 
 GET  /sync-watched                                             -> SyncPlexWatched            (for preview/testing)
      [?dryRun={true|false}&sinceHours={int}&ratings={true|false}&progress={true|false}&ignoreRewatches={true|false}&import={true|false}&bidirectional={true|false}]
-     [&users={All|Admin|Extra|Advanced|None}&libraryName={name}&queue={true|false}]
+     [&users={All|Admin|Mapped|None}&libraryName={name}&queue={true|false}]
 POST /sync-watched                                             -> SyncPlexWatched
      [?dryRun={true|false}&sinceHours={int}&ratings={true|false}&progress={true|false}&ignoreRewatches={true|false}&import={true|false}&bidirectional={true|false}]
-     [&users={All|Admin|Extra|Advanced|None}&libraryName={name}&queue={true|false}]
+     [&users={All|Admin|Mapped|None}&libraryName={name}&queue={true|false}]
 
 GET  /sync-watched/start                                       -> StartWatchedSyncNow
 ```

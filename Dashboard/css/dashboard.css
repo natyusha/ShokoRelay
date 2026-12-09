@@ -84,15 +84,6 @@
 .divider {
   margin: 13px 0 13px 0;
 }
-.copy-link {
-  cursor: pointer;
-  caret-color: transparent;
-  font-family: monospace;
-}
-.copy-link:hover {
-  box-shadow: 0 0 4px 2px var(--glow);
-  border-color: var(--highlight-color);
-}
 /* #endregion */
 
 /* #region MARK: Task Reports
@@ -132,6 +123,15 @@
 }
 .modal.sync {
   width: 475px;
+}
+.modal .copy-link {
+  cursor: pointer;
+  caret-color: transparent;
+  font-family: monospace;
+}
+.modal .copy-link:hover {
+  box-shadow: 0 0 4px 2px var(--glow);
+  border-color: var(--highlight-color);
 }
 #provider-links-modal .modal-body .divider {
   margin: 12px 0 6px 0;
@@ -235,7 +235,8 @@
   width: 100%;
 }
 .sync-user-name {
-  flex: 0 0 115px;
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   font-size: 0.9em;
   text-overflow: ellipsis;

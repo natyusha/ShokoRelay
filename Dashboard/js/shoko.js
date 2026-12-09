@@ -55,7 +55,7 @@
   // #region Shoko: Automation
   /** @type {HTMLSelectElement} Dropdown element for configuring synchronized users. */
   const syncUsersSelect = element("sync-users");
-  /** @type {string} LocalStorage key persisting whether Advanced User Mappings is displayed in raw mode. */
+  /** @type {string} LocalStorage key persisting whether User Mappings is displayed in raw mode. */
   const SYNC_RAW_MODE_KEY = "shoko-sync-mappings-raw";
   /** @type {Array<{name: string, title: string, role: string}>} Cached Plex user entries fetched via Detect Plex Users. */
   let detectedPlexUsers = [];

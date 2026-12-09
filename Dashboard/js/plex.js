@@ -110,17 +110,6 @@
     bindField("plex-scan-vfs", "Automation.ScanOnVfsRefresh", "check");
     bindField("plex-scrobble", "Automation.AutoScrobble", "check");
 
-    const webhookInput = element("plex-webhook-url");
-    if (webhookInput) {
-      const serverBase = (settings.Advanced?.ShokoServerUrl || "").trim().replace(/\/+$/, "") || window._sr.shokoBase;
-      webhookInput.value = `${serverBase}${base}/plex/webhook`;
-      webhookInput.onclick = async () => {
-        const copied = await window._sr.copyToClipboard(webhookInput.value);
-        webhookInput.blur();
-        window._sr.showToast(copied ? "Copied Plex webhook URL to clipboard" : "Failed to copy Plex webhook URL", copied ? "success" : "error", 2500, "plex-webhook-copy");
-      };
-    }
-
     const authAction = element("plex-auth-action");
     if (authAction) authAction.querySelectorAll(".plex-auth-state").forEach((authElement) => (authElement.hidden = !(isLinked ? authElement.tagName === "DIV" : authElement.tagName === "BUTTON")));
 

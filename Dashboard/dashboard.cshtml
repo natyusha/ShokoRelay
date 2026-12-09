@@ -108,8 +108,7 @@
           </div>
           <div class="full clear">
             <div>
-              <label for="plex-webhook-url">Plex Webhook URL <small>Click to copy</small> <span id="plex-libraries-status" class="vfs-info">(No Libraries Detected)</span></label>
-              <input id="plex-webhook-url" class="copy-link" type="text" readonly />
+              <label>Plex Status <span id="plex-libraries-status" class="vfs-info">(No Libraries Detected)</span></label>
             </div>
           </div>
         </section>
@@ -638,12 +637,12 @@
               <div id="sync-detected-users" class="sync-detected-users"></div>
             </div>
           </div>
-          <footer>
-            <button id="sync-cancel-button" class="cancel">Cancel</button>
-            <div class="dsbld-wrap"><button id="sync-dry-button" class="cancel sync-user">Dry Run</button></div>
-            <div class="dsbld-wrap"><button id="sync-start-button" class="sync-user">Start Sync</button></div>
-          </footer>
         </div>
+        <footer>
+          <button id="sync-cancel-button" class="cancel">Cancel</button>
+          <div class="dsbld-wrap"><button id="sync-dry-button" class="cancel sync-user">Dry Run</button></div>
+          <div class="dsbld-wrap"><button id="sync-start-button" class="sync-user">Start Sync</button></div>
+        </footer>
       </div>
     </div>
     <!-- #endregion -->
@@ -669,6 +668,9 @@
             <input id="provider-link-import" type="text" placeholder="Paste a /options/ provider URL to import settings" />
             <button id="provider-link-import-btn" class="w100" type="button" disabled>Import</button>
           </div>
+          <hr class="divider" />
+          <label for="plex-webhook-url">Plex Webhook URL <small>Click to copy</small></label>
+          <input id="plex-webhook-url" class="copy-link" type="text" readonly />
         </div>
         <footer>
           <button id="provider-links-close" class="cancel" type="button" data-autofocus>Close</button>

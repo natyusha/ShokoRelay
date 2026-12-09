@@ -146,7 +146,7 @@ Enable the following options in Shoko to ensure that Plex has at least one sourc
 > Before making any changes to your legacy Plex libraries, make sure your watched states are backed up to Shoko:
 >
 > 1. Link your Plex account via **Start Plex Auth** (if not already linked), open **Quick Actions > Watch Sync Menu**, and set **Sync Direction** to **Plex → Shoko**.
-> 2. Configure **Sync Users** (plus **Extra Plex Users** / **Advanced User Mappings** if applicable) and **Include Ratings** / **Include Progress** / **Ignore Rewatches** as needed ([more info](#shoko-actions)).
+> 2. Configure **Sync Users** (plus **User Mappings** if applicable) and **Include Ratings** / **Include Progress** / **Ignore Rewatches** as needed ([more info](#shoko-actions)).
 > 3. Enter the legacy library's exact name into **Temporary Library Filter** and click **Dry Run** to verify the matches look right.
 > 4. Once confirmed, re-open the **Watch Sync Menu** and click **Start Sync** to import your watched history via filename matching.
 >
