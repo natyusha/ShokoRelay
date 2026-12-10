@@ -378,19 +378,19 @@ public abstract class ShokoRelayBaseController(ConfigProvider configProvider, IM
             }
         );
 
-    /// <summary>Wrap a list of metadata objects in a paged MediaContainer, honouring Plex pagination headers or query parameters.</summary>
-    /// <param name="metadataList">Collection of metadata items to page.</param>
+    /// <summary>Wrap a pre-sliced page of metadata objects in a MediaContainer, honouring Plex pagination headers.</summary>
+    /// <param name="pagedItems">The items belonging to the requested page slice.</param>
+    /// <param name="totalSize">The total unpaged item count across all pages.</param>
+    /// <param name="start">The starting offset of the current page.</param>
     /// <param name="identifier">Optional provider identifier override.</param>
     /// <returns>Paged Plex-compatible JSON response.</returns>
-    protected IActionResult WrapInPagedContainer(IEnumerable<object> metadataList, string? identifier = null)
+    protected IActionResult WrapInPagedContainer(IEnumerable<object> pagedItems, int totalSize, int start, string? identifier = null)
     {
-        var (start, size) = GetPaging();
-        var allItems = metadataList.ToList();
-        var pagedData = allItems.Skip(start).Take(size).ToArray();
+        var pagedData = pagedItems as object[] ?? [.. pagedItems];
         string defaultIdentifier = ConfigProvider.GetEffectiveAgentScheme(IsMovieRoute());
 
         Response.Headers["X-Plex-Container-Start"] = start.ToString();
-        Response.Headers["X-Plex-Container-Total-Size"] = allItems.Count.ToString();
+        Response.Headers["X-Plex-Container-Total-Size"] = totalSize.ToString();
 
         return Ok(
             new
@@ -398,7 +398,7 @@ public abstract class ShokoRelayBaseController(ConfigProvider configProvider, IM
                 MediaContainer = new
                 {
                     offset = start,
-                    totalSize = allItems.Count,
+                    totalSize,
                     identifier = identifier ?? defaultIdentifier,
                     size = pagedData.Length,
                     Metadata = pagedData,

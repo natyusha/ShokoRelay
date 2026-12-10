@@ -2,6 +2,7 @@ using Shoko.Abstractions.User;
 using Shoko.Abstractions.User.Enums;
 using Shoko.Abstractions.User.Services;
 using Shoko.Abstractions.User.Update;
+using Shoko.Abstractions.Video;
 using Shoko.Abstractions.Video.Services;
 
 namespace ShokoRelay.Sync;
@@ -99,6 +100,22 @@ public class SyncToShoko(
         var episodeCache = new Dictionary<string, IShokoEpisode?>(StringComparer.OrdinalIgnoreCase);
         var userDataCache = new Dictionary<(int ShokoUserId, int EpisodeId), IEpisodeUserData?>();
         var preferredOrderingIdCache = new Dictionary<int, string?>();
+        var legacyVideoBySuffix = new Lazy<Dictionary<string, IVideoFile>>(() =>
+        {
+            var map = new Dictionary<string, IVideoFile>(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in videoService.GetAllVideoFiles() ?? [])
+            {
+                if (string.IsNullOrWhiteSpace(file.Path))
+                    continue;
+
+                string normalized = VfsShared.NormalizeSeparators(file.Path);
+                string fileName = Path.GetFileName(normalized);
+                string? parent = Path.GetFileName(Path.GetDirectoryName(normalized));
+                string key = !string.IsNullOrEmpty(parent) ? $"{parent}{Path.DirectorySeparatorChar}{fileName}" : fileName;
+                map.TryAdd(key, file);
+            }
+            return map;
+        });
 
         IShokoEpisode? GetCachedEpisode(PlexMetadataItem item)
         {
@@ -120,11 +137,8 @@ public class SyncToShoko(
                             string normalizedPath = VfsShared.NormalizeSeparators(filePath);
                             string fileName = Path.GetFileName(normalizedPath);
                             string? parent = Path.GetFileName(Path.GetDirectoryName(normalizedPath));
-                            string suffix = !string.IsNullOrEmpty(parent) ? $"{Path.DirectorySeparatorChar}{parent}{Path.DirectorySeparatorChar}{fileName}" : $"{Path.DirectorySeparatorChar}{fileName}";
-
-                            videoFile = videoService
-                                .GetAllVideoFiles()
-                                ?.FirstOrDefault(file => !string.IsNullOrWhiteSpace(file.Path) && VfsShared.NormalizeSeparators(file.Path).EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+                            string suffixKey = !string.IsNullOrEmpty(parent) ? $"{parent}{Path.DirectorySeparatorChar}{fileName}" : fileName;
+                            legacyVideoBySuffix.Value.TryGetValue(suffixKey, out videoFile);
                         }
                         episode = videoFile?.Video?.Episodes?.FirstOrDefault();
 

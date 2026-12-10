@@ -289,6 +289,8 @@ public partial class ImageSyncService
     )
     {
         var groups = allSeries.Where(series => series.TopLevelGroupID > 0).Select(series => series.TopLevelGroup).OfType<IShokoGroup>().DistinctBy(group => group.LocalID).ToList();
+        var seriesRootsCache = new Dictionary<int, IReadOnlyList<string>>();
+        var directoryFilesCache = new Dictionary<string, string[]>(VfsShared.PathComparer);
         var itemProgress = progress.Throttle().ForItems(groups.Count);
         itemProgress.Report(0);
 
@@ -302,7 +304,7 @@ public partial class ImageSyncService
                     continue;
 
                 string? groupPosterFile = groupSeries
-                    .Select(series => PlexHelper.FindCollectionImagePathByGroup(series, group.LocalID, "", metadataService, fileSystem))
+                    .Select(series => PlexHelper.FindCollectionImagePathByGroup(series, group.LocalID, "", metadataService, fileSystem, seriesRootsCache, directoryFilesCache))
                     .FirstOrDefault(path => !string.IsNullOrEmpty(path));
                 var (fileExists, wasUploaded, wasSkipped, hasError) = await ProcessLocalAssetAsync(
                         groupPosterFile,

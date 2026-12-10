@@ -86,7 +86,7 @@ public partial class VfsBuilder
         FlushSeriesMetadataLinks(state);
 
         // Plex Local Extras: Evaluates source directories exactly once, broadcasting results across all unique VFS roots.
-        if (Settings.Advanced.PlexLocalExtras)
+        if (state.Session.SettingsSnapshot.Advanced.PlexLocalExtras)
             assetLinker.LinkLocalExtras(
                 state.FileData,
                 state.ResolvedVfsSeriesPaths,
@@ -160,7 +160,7 @@ public partial class VfsBuilder
 
         FlushSeriesMetadataLinks(state);
 
-        if (Settings.Advanced.PlexLocalExtras)
+        if (state.Session.SettingsSnapshot.Advanced.PlexLocalExtras)
             foreach (var mapping in extraMappings)
             {
                 if (!TryResolveAndValidate(state, mapping, out var sourceInfo))
@@ -183,7 +183,7 @@ public partial class VfsBuilder
                 foreach (var (moviePath, (rootPath, folderName)) in movieDirs)
                 {
                     string extraPath = Path.Combine(moviePath, extraSeason.Folder);
-                    if (!Settings.Advanced.DisableVfsGeneration)
+                    if (!state.Session.SettingsSnapshot.Advanced.DisableVfsGeneration)
                         fileSystem.CreateDirectory(extraPath);
                     string destinationFilePath = Path.Combine(extraPath, fileName);
 
@@ -256,7 +256,7 @@ public partial class VfsBuilder
             locationInfo = default;
             return false;
         }
-        if (VfsShared.IsPathIgnored(resolvedLocation.Value.SourcePath, videoService, Settings, state.IgnoredFolders, relativeTo: resolvedLocation.Value.ImportRoot, fileSystem: fileSystem))
+        if (VfsShared.IsPathIgnored(resolvedLocation.Value.SourcePath, videoService, state.Session.SettingsSnapshot, state.IgnoredFolders, relativeTo: resolvedLocation.Value.ImportRoot, fileSystem: fileSystem))
         {
             state.Skipped++;
             state.SkippedDetails.Add($"[Excluded Path] {state.Series.GetDisplayTitle()} [{state.Series.LocalID}] S{mapping.Coords.Season}E{mapping.Coords.Episode} - {mapping.FileName}");
@@ -292,7 +292,7 @@ public partial class VfsBuilder
     /// <param name="isRoot">Whether this directory is a top-level VFS root.</param>
     private void EnsureDirectory(string path, VfsBuildSession session, bool isRoot = false)
     {
-        if (session.CreatedDirs.TryAdd(path, 0) && !Settings.Advanced.DisableVfsGeneration)
+        if (session.CreatedDirs.TryAdd(path, 0) && !session.SettingsSnapshot.Advanced.DisableVfsGeneration)
         {
             fileSystem.CreateDirectory(path);
             if (isRoot)

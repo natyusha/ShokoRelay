@@ -294,11 +294,25 @@ public class MetadataController(
     [HttpGet("metadata/{ratingKey}/children")]
     public IActionResult GetChildren(string ratingKey) =>
         SafeRequest(() =>
-            PlexHelper.IsMovieKey(ratingKey) || PlexHelper.IsEpisodeKey(ratingKey) ? EmptyMatch()
-            : mapper.GetSeriesContext(ratingKey) is not { } context ? NotFound()
-            : TryParseSeasonNumber(ratingKey, out int seasonNumber, out bool isSeasonKey) ? (!isSeasonKey ? NotFound() : WrapInPagedContainer(mapper.BuildEpisodeList(context, seasonNumber)))
-            : WrapInPagedContainer(context.FileData.Seasons.Select(season => mapper.MapSeason(context, season)))
-        );
+        {
+            if (PlexHelper.IsMovieKey(ratingKey) || PlexHelper.IsEpisodeKey(ratingKey))
+                return EmptyMatch();
+            if (mapper.GetSeriesContext(ratingKey) is not { } context)
+                return NotFound();
+
+            var (start, size) = GetPaging();
+            if (TryParseSeasonNumber(ratingKey, out int seasonNumber, out bool isSeasonKey))
+            {
+                if (!isSeasonKey)
+                    return NotFound();
+
+                var pagedEpisodes = mapper.GetPagedEpisodeList(context, [seasonNumber], start, size, out int totalEpisodes);
+                return WrapInPagedContainer(pagedEpisodes, totalEpisodes, start);
+            }
+
+            var seasons = context.FileData.Seasons;
+            return WrapInPagedContainer(seasons.Skip(start).Take(size).Select(season => mapper.MapSeason(context, season)), seasons.Count, start);
+        });
 
     /// <summary>Lists the second-level children (episodes) for a show-level ratingKey.</summary>
     /// <remarks>See <c>/metadata/{ratingKey}</c> for supported ratingKey formats and resolution behavior.</remarks>
@@ -307,10 +321,16 @@ public class MetadataController(
     [HttpGet("metadata/{ratingKey}/grandchildren")]
     public IActionResult GetGrandchildren(string ratingKey) =>
         SafeRequest(() =>
-            PlexHelper.IsMovieKey(ratingKey) ? EmptyMatch()
-            : mapper.GetSeriesContext(ratingKey) is not { } context ? NotFound()
-            : WrapInPagedContainer(context.FileData.Seasons.SelectMany(season => mapper.BuildEpisodeList(context, season)), ConfigProvider.GetEffectiveAgentScheme())
-        );
+        {
+            if (PlexHelper.IsMovieKey(ratingKey))
+                return EmptyMatch();
+            if (mapper.GetSeriesContext(ratingKey) is not { } context)
+                return NotFound();
+
+            var (start, size) = GetPaging();
+            var pagedEpisodes = mapper.GetPagedEpisodeList(context, context.FileData.Seasons, start, size, out int totalEpisodes);
+            return WrapInPagedContainer(pagedEpisodes, totalEpisodes, start, ConfigProvider.GetEffectiveAgentScheme());
+        });
 
     /// <summary>Enumerates all available artwork for the specified ratingKey.</summary>
     /// <remarks>See <c>/metadata/{ratingKey}</c> for supported ratingKey formats and resolution behavior.</remarks>

@@ -102,8 +102,32 @@ public sealed class VfsBuildSession(IVideoService? videoService = null)
         ?? new HashSet<string>(VfsShared.PathComparer)
     );
 
+    /// <summary>Snapshot of the active <see cref="RelayConfig"/> captured once at the start of the build session.</summary>
+    public RelayConfig SettingsSnapshot { get; } = Settings;
+
+    /// <summary>Pre-resolved TMDB episode numbering enforcement flag for this build session.</summary>
+    public bool EnforceTmdb { get; } = EnforceTmdbNumbering;
+
+    /// <summary>Pre-resolved standard VFS root folder name.</summary>
+    public string RootFolderName { get; } = VfsShared.ResolveRootFolderName();
+
+    /// <summary>Pre-resolved standalone Movie VFS root folder name.</summary>
+    public string MovieRootFolderName { get; } = VfsShared.ResolveMovieRootFolderName();
+
+    /// <summary>Pre-resolved absolute AnimeThemes root path when hard links are active, or <c>null</c>.</summary>
+    public string? AbsoluteThemeRoot { get; } = VfsShared.ResolveAnimeThemesAbsolutePath();
+
+    /// <summary>Pre-resolved AnimeThemes folder name.</summary>
+    public string ThemeRootName { get; } = VfsShared.ResolveAnimeThemesFolderName();
+
+    /// <summary>Pre-computed mapping of active VFS base paths to their managed folder roots.</summary>
+    public Dictionary<string, List<string>> ManagedRootsByVfsBase { get; } = videoService != null ? VfsShared.GetManagedRootsByVfsBase(videoService) : [];
+
     /// <summary>Gets the lazily-materialized set of physical file paths recognized by Shoko with episode links.</summary>
     public HashSet<string> KnownRecognizedVideoPaths => _knownRecognizedVideoPaths.Value;
+
+    /// <summary>Caches resolved override group series lists by primary Shoko series ID.</summary>
+    public ConcurrentDictionary<int, IReadOnlyList<IShokoSeries>> OverrideSeriesCache { get; } = new();
 
     /// <summary>Caches the resolved file data and Plex mappings for series to prevent redundant processing.</summary>
     public ConcurrentDictionary<int, MapHelper.SeriesFileData> SeriesFileDataCache { get; } = new();

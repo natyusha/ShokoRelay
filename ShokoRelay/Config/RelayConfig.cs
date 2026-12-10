@@ -511,7 +511,7 @@ public class AdvancedConfig
     public VfsGenerationMode VfsGenerationMode { get; set; } = VfsGenerationMode.Automatic;
 
     /// <summary>Controls automatic detection for manually added or modified local sidecar files and collection images.</summary>
-    [Display(Name = "Sidecar Watch Mode", Description = "Detect manually added posters, subtitles, NFOs, extras, and collection images")]
+    [Display(Name = "Sidecar Watch Mode", Description = "Detect manually added sidecars, extras and collection images")]
     [DefaultValue(SidecarWatchMode.Automatic)]
     public SidecarWatchMode SidecarWatchMode { get; set; } = SidecarWatchMode.Automatic;
 

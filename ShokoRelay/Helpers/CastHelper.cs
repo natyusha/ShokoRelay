@@ -395,24 +395,50 @@ public static class CastHelper
         return [.. finalRoles];
     }
 
-    /// <summary>Return director credits for the given item.</summary>
+    /// <summary>Extracts director, producer, and writer tag arrays for a media item in a single pass over <see cref="IWithCastAndCrew.Crew"/>.</summary>
     /// <param name="item">Item with cast/crew data.</param>
     /// <param name="metadataService">Optional metadata service used to pre-warm cross-series deduplication.</param>
-    /// <returns>An array of anonymous objects containing director names.</returns>
-    public static object[] GetDirectors(IWithCastAndCrew item, IMetadataService? metadataService = null) => FilterCrew(item, static crew => crew.RoleType == CrewRoleType.Director, metadataService);
+    /// <returns>A tuple containing formatted tag arrays for directors, producers, and writers.</returns>
+    public static (object[] Directors, object[] Producers, object[] Writers) GetCrewByRole(IWithCastAndCrew item, IMetadataService? metadataService = null)
+    {
+        EnsureWarmed(metadataService);
+        if (item.Crew is not { Count: > 0 } crewList)
+            return ([], [], []);
 
-    /// <summary>Retrieve writing credits (series composers or source work) for the item.</summary>
-    /// <param name="item">Source item.</param>
-    /// <param name="metadataService">Optional metadata service used to pre-warm cross-series deduplication.</param>
-    /// <returns>An array of anonymous objects containing writer names.</returns>
-    public static object[] GetWriters(IWithCastAndCrew item, IMetadataService? metadataService = null) =>
-        FilterCrew(item, static crew => crew.RoleType is CrewRoleType.SeriesComposer or CrewRoleType.SourceWork, metadataService);
+        var (directors, producers, writers) = (new List<object>(), new List<object>(), new List<object>());
+        var seenDirectors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenProducers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenWriters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Retrieve producer credits for the given item.</summary>
-    /// <param name="item">Item with cast/crew data.</param>
-    /// <param name="metadataService">Optional metadata service used to pre-warm cross-series deduplication.</param>
-    /// <returns>An array of anonymous objects containing producer names.</returns>
-    public static object[] GetProducers(IWithCastAndCrew item, IMetadataService? metadataService = null) => FilterCrew(item, static crew => crew.RoleType == CrewRoleType.Producer, metadataService);
+        foreach (
+            var group in crewList
+                .Where(static crew => crew.RoleType is CrewRoleType.Director or CrewRoleType.Producer or CrewRoleType.SeriesComposer or CrewRoleType.SourceWork)
+                .GroupBy(static crew => crew.RoleType)
+        )
+        {
+            var (targetList, seenSet) = group.Key switch
+            {
+                CrewRoleType.Director => (directors, seenDirectors),
+                CrewRoleType.Producer => (producers, seenProducers),
+                _ => (writers, seenWriters),
+            };
+
+            foreach (var (role, priority, tmdbMatch, otherMatch) in OrderAndDeduplicateRoles(group, static crew => crew.Creator, static crew => crew.Source))
+            {
+                var creator = role.Creator!;
+                string? rawName = creator.Title;
+                if (string.IsNullOrWhiteSpace(rawName) || IsCreditBlacklisted(rawName))
+                    continue;
+
+                bool isPerson = creator.Type == CreatorType.Person;
+                string tag = ResolvePreferredCreditName(rawName, isPerson, priority);
+                if (!IsCreditBlacklisted(tag) && seenSet.Add(NormalizeCreditKey(tag)))
+                    targetList.Add(new { tag, thumb = ResolveCreditThumbUrl(creator, tmdbMatch, otherMatch, tag, isPerson, priority) });
+            }
+        }
+
+        return ([.. directors], [.. producers], [.. writers]);
+    }
 
     #endregion
 
@@ -693,40 +719,6 @@ public static class CastHelper
 
         int colonIndex = role.IndexOf(':');
         return colonIndex > 0 && s_tmdbDepartments.Contains(role[..colonIndex].Trim()) ? role[(colonIndex + 1)..].Trim() : role.Trim();
-    }
-
-    /// <summary>Filters the crew by a specific predicate and returns a formatted array of tags with optional creator thumbnails.</summary>
-    /// <param name="item">The media item containing cast and crew.</param>
-    /// <param name="predicate">Filter predicate to evaluate each crew member against.</param>
-    /// <param name="metadataService">Optional metadata service used to pre-warm cross-series deduplication.</param>
-    /// <returns>An array of anonymous objects containing crew tags and thumbnail URLs.</returns>
-    private static object[] FilterCrew(IWithCastAndCrew item, Func<ICrew, bool> predicate, IMetadataService? metadataService = null)
-    {
-        EnsureWarmed(metadataService);
-
-        return item.Crew == null
-            ? []
-            :
-            [
-                .. item
-                    .Crew.Where(predicate)
-                    .GroupBy(static crew => crew.RoleType)
-                    .SelectMany(static group => OrderAndDeduplicateRoles(group, static crew => crew.Creator, static crew => crew.Source))
-                    .Select(static entry =>
-                    {
-                        var creator = entry.Role.Creator!;
-                        string? rawName = creator.Title;
-                        if (string.IsNullOrWhiteSpace(rawName) || IsCreditBlacklisted(rawName))
-                            return null;
-
-                        bool isPerson = creator.Type == CreatorType.Person;
-                        string tag = ResolvePreferredCreditName(rawName, isPerson, entry.Priority);
-                        return IsCreditBlacklisted(tag) ? null : (new { Tag = tag, Thumb = ResolveCreditThumbUrl(creator, entry.TmdbMatch, entry.OtherMatch, tag, isPerson, entry.Priority) });
-                    })
-                    .Where(static entry => entry != null)
-                    .DistinctBy(static entry => NormalizeCreditKey(entry!.Tag))
-                    .Select(static entry => (object)new { tag = entry!.Tag, thumb = entry.Thumb }),
-            ];
     }
 
     #endregion

@@ -327,18 +327,21 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
     {
         var (displayTitle, _, _) = TextHelper.ResolveFullSeriesTitles(series);
         int folderId = series.GetPrimaryId(metadataService);
-        string movieRootName = VfsShared.ResolveMovieRootFolderName();
+        var buildSettings = session.SettingsSnapshot;
+        string movieRootName = session.MovieRootFolderName;
+
+        var overrideSeries = session.OverrideSeriesCache.GetOrAdd(folderId, id =>
+            [.. (session.EnforceTmdb ? OverrideHelper.GetGroup(id, metadataService) : [id]).Select(metadataService.GetShokoSeriesByID).OfType<IShokoSeries>()]
+        );
 
         // Retrieve the files and episode mappings for a series, leveraging the build-session cache
-        var fileData = !EnforceTmdbNumbering
+        var fileData = !session.EnforceTmdb
             ? session.SeriesFileDataCache.GetOrAdd(series.LocalID, _ => MapHelper.GetSeriesFileData(series, metadataService))
             : session.SeriesFileDataCache.GetOrAdd(folderId, _ =>
-            {
-                var group = OverrideHelper.GetGroup(folderId, metadataService).Select(metadataService.GetShokoSeriesByID).OfType<IShokoSeries>().ToList();
-                return group.Count <= 1
-                    ? MapHelper.GetSeriesFileData(group.FirstOrDefault() ?? series, metadataService)
-                    : MapHelper.GetSeriesFileDataMerged(group[0], group.Skip(1).Cast<ISeries>(), metadataService);
-            });
+                overrideSeries.Count <= 1
+                    ? MapHelper.GetSeriesFileData(overrideSeries.FirstOrDefault() ?? series, metadataService)
+                    : MapHelper.GetSeriesFileDataMerged(overrideSeries[0], overrideSeries.Skip(1).Cast<ISeries>(), metadataService)
+            );
 
         if (!fileData.Mappings.Any())
         {
@@ -349,13 +352,12 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
 
         // Collect the base names of all source video files (including excluded Credits) to prevent them from being linked as series-level metadata
         var videoBaseNames = fileData.Mappings.Select(mapping => Path.GetFileNameWithoutExtension(mapping.FileName)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (!Settings.Advanced.IncludeStandardCredits)
-            foreach (int groupSeriesId in OverrideHelper.GetGroup(folderId, metadataService))
-                if (metadataService.GetShokoSeriesByID(groupSeriesId) is { Episodes: { } groupEpisodes })
-                    foreach (var creditEpisode in groupEpisodes.Where(episode => episode.Type == EpisodeType.Credits && !MapHelper.IsHidden(episode)))
-                    foreach (var creditVideo in creditEpisode.Videos.Where(video => !video.IsIgnored))
-                        if (creditVideo.Files?.FirstOrDefault()?.Path is { Length: > 0 } creditPath)
-                            videoBaseNames.Add(Path.GetFileNameWithoutExtension(creditPath));
+        if (!buildSettings.Advanced.IncludeStandardCredits)
+            foreach (var groupSeries in overrideSeries)
+            foreach (var creditEpisode in groupSeries.Episodes.Where(episode => episode.Type == EpisodeType.Credits && !MapHelper.IsHidden(episode)))
+            foreach (var creditVideo in creditEpisode.Videos.Where(video => !video.IsIgnored))
+                if (creditVideo.Files?.FirstOrDefault()?.Path is { Length: > 0 } creditPath)
+                    videoBaseNames.Add(Path.GetFileNameWithoutExtension(creditPath));
         var coordCounts = fileData.Mappings.GroupBy(mapping => (mapping.Coords.Season, mapping.Coords.Episode, mapping.IsVariation)).ToDictionary(group => group.Key, group => group.Count());
         int episodePad = Math.Max(
             2,
@@ -367,7 +369,7 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
         var state = new SeriesBuildState(series, rootFolderName, movieRootName, displayTitle, folderId, skipCheck, ignoredFolders, session, fileData, videoBaseNames, coordCounts, episodePad, extraPad, onLink);
 
         // Evaluates the categorization logic to determine if the series should be processed as a movie
-        var (doStandard, doMovie) = MapHelper.GetGenerationModes(MapHelper.IsMovie(series), Settings.Advanced.MovieGenerationMode);
+        var (doStandard, doMovie) = MapHelper.GetGenerationModes(MapHelper.IsMovie(series), buildSettings.Advanced.MovieGenerationMode);
 
         // Prune stale virtual folders: If movie mode was disabled or a series lost its movie link, clean up leftover movie folders
         // If a series was switched to movie-only mode, clean up its standard TV show folder
@@ -392,12 +394,11 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
             BuildMovieVfs(state);
 
         // Dynamically register physically present AnimeThemes mapping files inside the blueprint Shorts directory to protect them from cleanup
-        var overrideSeries = OverrideHelper.GetGroup(folderId, metadataService).Select(metadataService.GetShokoSeriesByID).OfType<IShokoSeries>().ToList();
-        var managedRootsByVfsBase = VfsShared.GetManagedRootsByVfsBase(videoService);
+        var managedRootsByVfsBase = session.ManagedRootsByVfsBase;
         var seriesManagedRoots = VfsShared.GetSeriesManagedRoots(fileData);
 
-        string? absoluteThemeRoot = VfsShared.ResolveAnimeThemesAbsolutePath();
-        string themeRootName = VfsShared.ResolveAnimeThemesFolderName();
+        string? absoluteThemeRoot = session.AbsoluteThemeRoot;
+        string themeRootName = session.ThemeRootName;
 
         foreach (var seriesPath in state.ResolvedVfsSeriesPaths)
         {

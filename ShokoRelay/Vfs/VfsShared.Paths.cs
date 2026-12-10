@@ -12,12 +12,13 @@ internal static partial class VfsShared
     /// <summary>SIMD-accelerated search values for locating directory path separators rapidly.</summary>
     private static readonly SearchValues<char> s_pathSeparators = SearchValues.Create(['/', '\\']);
 
-    /// <summary>Cached ignored folder names and multi-segment path exclusions for a specific configuration instance.</summary>
+    /// <summary>Cached ignored folder names, managed folder exclusions, and multi-segment path exclusions for a specific configuration instance.</summary>
     /// <param name="Settings">The configuration instance this cache entry was built from.</param>
     /// <param name="Names">Single-segment folder names to ignore including Plex local extra folders.</param>
     /// <param name="BaseNames">Single-segment folder names to ignore excluding auto-added Plex local extra folders.</param>
     /// <param name="MultiSegments">Multi-segment relative path exclusions normalized with platform separators.</param>
-    private sealed record IgnoreCacheEntry(RelayConfig Settings, HashSet<string> Names, HashSet<string> BaseNames, string[] MultiSegments);
+    /// <param name="ManagedExclusions">Managed folder names or IDs excluded from VFS generation.</param>
+    private sealed record IgnoreCacheEntry(RelayConfig Settings, HashSet<string> Names, HashSet<string> BaseNames, string[] MultiSegments, HashSet<string> ManagedExclusions);
 
     /// <summary>The cached ignored folder names and multi-segment path exclusions resolved during the last lookup.</summary>
     private static volatile IgnoreCacheEntry? s_ignoreCache;
@@ -32,12 +33,14 @@ internal static partial class VfsShared
     /// <summary>Determines if a managed folder is eligible for VFS generation (i.e., not strictly a source folder and not excluded in settings).</summary>
     /// <param name="folder">The managed folder to evaluate.</param>
     /// <returns>True if the folder should have a VFS generated inside it; otherwise, false.</returns>
-    public static bool IsVfsEnabledFolder(IManagedFolder? folder) =>
-        folder != null
-        && (!folder.DropFolderType.HasFlag(DropFolderType.Source) || folder.DropFolderType.HasFlag(DropFolderType.Destination))
-        && !(Settings.Advanced.ManagedFolderExclusions?.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? []).Any(exclusion =>
-            string.Equals(exclusion, folder.ID.ToString(), StringComparison.OrdinalIgnoreCase) || string.Equals(exclusion, folder.Name, StringComparison.OrdinalIgnoreCase)
-        );
+    public static bool IsVfsEnabledFolder(IManagedFolder? folder)
+    {
+        if (folder == null || (folder.DropFolderType.HasFlag(DropFolderType.Source) && !folder.DropFolderType.HasFlag(DropFolderType.Destination)))
+            return false;
+
+        var exclusions = GetIgnoredCache(Settings).ManagedExclusions;
+        return exclusions.Count == 0 || (!exclusions.Contains(folder.Name ?? string.Empty) && !exclusions.Contains(folder.ID.ToString()));
+    }
 
     /// <summary>Normalizes a directory path and trims trailing separators unless the path is a filesystem or drive root.</summary>
     /// <param name="path">The directory path to normalize.</param>
@@ -328,7 +331,11 @@ internal static partial class VfsShared
                 foreach (var extraDir in PlexConstants.LocalExtraDirs)
                     ignored.Add(extraDir);
 
-            return s_ignoreCache = new IgnoreCacheEntry(settings, ignored, baseIgnored, [.. multi]);
+            var managedExclusions = (settings.Advanced.ManagedFolderExclusions ?? "")
+                .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            return s_ignoreCache = new IgnoreCacheEntry(settings, ignored, baseIgnored, [.. multi], managedExclusions);
         }
     }
 

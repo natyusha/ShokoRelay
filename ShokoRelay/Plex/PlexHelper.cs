@@ -198,8 +198,18 @@ public static partial class PlexHelper
     /// <param name="suffix">Optional image type suffix (e.g. -logo, -backdrop, -square).</param>
     /// <param name="metadataService">Metadata service used for root and override resolution.</param>
     /// <param name="fileSystem">Optional Shoko file system service for long-path-safe directory lookups.</param>
+    /// <param name="seriesRootsCache">Optional per-run cache mapping series IDs to their resolved import roots.</param>
+    /// <param name="directoryFilesCache">Optional per-run cache mapping collection image directories to their file paths.</param>
     /// <returns>Path to poster or null.</returns>
-    public static string? FindCollectionImagePathByGroup(IShokoSeries series, int groupId, string suffix, IMetadataService metadataService, IFileSystem? fileSystem = null) =>
+    public static string? FindCollectionImagePathByGroup(
+        IShokoSeries series,
+        int groupId,
+        string suffix,
+        IMetadataService metadataService,
+        IFileSystem? fileSystem = null,
+        IDictionary<int, IReadOnlyList<string>>? seriesRootsCache = null,
+        IDictionary<string, string[]>? directoryFilesCache = null
+    ) =>
         series == null || groupId <= 0
             ? null
             : FindCollectionImagePath(
@@ -211,7 +221,9 @@ public static partial class PlexHelper
                 groupId,
                 [suffix],
                 metadataService,
-                fileSystem: fileSystem
+                fileSystem: fileSystem,
+                seriesRootsCache: seriesRootsCache,
+                directoryFilesCache: directoryFilesCache
             );
 
     #endregion
@@ -221,7 +233,7 @@ public static partial class PlexHelper
     /// <summary>Sanitizes and normalizes a collection title string for comparison.</summary>
     /// <param name="value">The raw collection title.</param>
     /// <returns>The normalized collection key, or null if empty.</returns>
-    private static string? NormalizeCollectionKey(string? value) =>
+    internal static string? NormalizeCollectionKey(string? value) =>
         !string.IsNullOrWhiteSpace(value)
         && TextHelper.CondenseSpaces(new string([.. value.Where(static character => !VfsHelper.InvalidFileNameChars.Contains(character))]).Trim()) is var cleaned
         && cleaned.Length > 0
