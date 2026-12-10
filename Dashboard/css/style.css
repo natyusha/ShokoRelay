@@ -449,6 +449,9 @@ label.shoko-checkbox input[type="checkbox"]:checked + .shoko-checkbox-icon .chec
   fill: var(--highlight-color);
   margin: 0 3px 5px 0;
 }
+.img-btn:not(h2 .img-btn, #header-right .img-btn) {
+  display: inline-flex;
+}
 .img-btn[hidden],
 .img-btn[data-state="playing"] .play,
 .img-btn .next,

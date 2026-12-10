@@ -86,6 +86,13 @@ public partial class VfsWatcher
     /// <summary>Marks the cached directory-to-series index as stale so the next sidecar check refreshes it.</summary>
     private void MarkSidecarIndexDirty() => _dirIndexDirty = true;
 
+    /// <summary>Pre-builds the sidecar reverse directory index when local sidecar watching is enabled.</summary>
+    internal void WarmSidecarIndex()
+    {
+        if (Settings.Advanced.SidecarWatchMode != SidecarWatchMode.Disabled)
+            EnsureSidecarDirectoryIndex();
+    }
+
     /// <summary>Reloads sidecar watchers and polling according to the active <see cref="AdvancedConfig.SidecarWatchMode"/> and exclusions.</summary>
     public void ReconfigureSidecars()
     {

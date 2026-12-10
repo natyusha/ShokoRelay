@@ -409,16 +409,31 @@ public partial class ConfigProvider : IDisposable
         if (_httpContextAccessor?.HttpContext is not { } httpContext)
             return null;
 
-        var request = httpContext.Request;
+        lock (httpContext.Items)
+        {
+            if (httpContext.Items.TryGetValue("DetectedRequestBaseUrl", out var cached) && cached is string cachedUrl)
+                return cachedUrl;
 
-        // Inspect standard proxy headers to accurately detect HTTPS scheme and external hostname
-        var scheme = request.Headers["X-Forwarded-Proto"].FirstOrDefault()?.Split(',')[0].Trim();
-        if (string.IsNullOrEmpty(scheme) || (!scheme.Equals("http", StringComparison.OrdinalIgnoreCase) && !scheme.Equals("https", StringComparison.OrdinalIgnoreCase)))
-            scheme = request.IsHttps ? "https" : request.Scheme;
+            try
+            {
+                var request = httpContext.Request;
 
-        var rawHost = request.Headers["X-Forwarded-Host"].FirstOrDefault()?.Split(',')[0].Trim();
-        var host = !string.IsNullOrEmpty(rawHost) && TextHelper.ForwardedHostRegex().IsMatch(rawHost) ? rawHost : request.Host.ToString();
-        return $"{scheme}://{host}{request.PathBase}".TrimEnd('/');
+                // Inspect standard proxy headers to accurately detect HTTPS scheme and external hostname
+                var scheme = request.Headers["X-Forwarded-Proto"].FirstOrDefault()?.Split(',')[0].Trim();
+                if (string.IsNullOrEmpty(scheme) || (!scheme.Equals("http", StringComparison.OrdinalIgnoreCase) && !scheme.Equals("https", StringComparison.OrdinalIgnoreCase)))
+                    scheme = request.IsHttps ? "https" : request.Scheme;
+
+                var rawHost = request.Headers["X-Forwarded-Host"].FirstOrDefault()?.Split(',')[0].Trim();
+                var host = !string.IsNullOrEmpty(rawHost) && TextHelper.ForwardedHostRegex().IsMatch(rawHost) ? rawHost : request.Host.ToString();
+                string detectedUrl = $"{scheme}://{host}{request.PathBase}".TrimEnd('/');
+                httpContext.Items["DetectedRequestBaseUrl"] = detectedUrl;
+                return detectedUrl;
+            }
+            catch (ObjectDisposedException)
+            {
+                return null;
+            }
+        }
     }
 
     /// <summary>Returns a snapshot of cached per-agent <c>/options/</c> override strings keyed by sanitized Plex agent scheme.</summary>

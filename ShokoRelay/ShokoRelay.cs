@@ -143,6 +143,7 @@ public class ShokoRelay : BackgroundService
     public static IMetadataTextManager? TextManager { get; private set; }
 
     private readonly VfsWatcher _watcher;
+    private readonly ConfigProvider _configProvider;
     private readonly ISystemService _systemService;
     private readonly IScheduledActionService _scheduledActionService;
     private readonly IMetadataService _metadataService;
@@ -176,6 +177,7 @@ public class ShokoRelay : BackgroundService
     )
     {
         _watcher = watcher;
+        _configProvider = configProvider;
         s_configProvider = configProvider;
         ImageManager = imageManager;
         TextManager = textManager;
@@ -218,19 +220,24 @@ public class ShokoRelay : BackgroundService
 
             _watcher.Start();
 
-            // Warm tag and credit caches asynchronously after VfsWatcher is active so file monitoring is never delayed
+            // Warm tag, credit, per-agent override, and sidecar caches asynchronously after VfsWatcher is active so file monitoring is never delayed
             _ = Task.Run(
                 () =>
                 {
                     try
                     {
                         TagHelper.WarmCache(_metadataService, stoppingToken);
+                        foreach (var agentScheme in _configProvider.GetAgentOverrides().Keys)
+                            using (_configProvider.BeginAgentOverrideScope(agentScheme))
+                                TagHelper.WarmCache(_metadataService, stoppingToken);
+
                         CastHelper.WarmCache(_metadataService, stoppingToken);
+                        _watcher.WarmSidecarIndex();
                     }
                     catch (OperationCanceledException) { }
                     catch (Exception exception)
                     {
-                        _logger.LogWarning(exception, "Relay: Failed to warm tag/credit caches");
+                        _logger.LogWarning(exception, "Relay: Failed to warm startup caches");
                     }
                 },
                 stoppingToken
