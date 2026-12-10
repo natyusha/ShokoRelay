@@ -31,6 +31,8 @@ GET  /dashboard/{*path}                                        -> GetAssetFile
 
 GET  /config                                                   -> GetConfig
 POST /config                                                   -> SaveConfig
+POST /config/import-link                                       -> ImportProviderLink
+POST /config/user-mappings                                     -> SaveUserMappings
 GET  /config/schema                                            -> GetConfigSchema
 
 GET  /theme.css                                                -> GetDynamicThemeCss
@@ -56,10 +58,13 @@ GET  /reports/{fileName}                                       -> GetReport
 - `GetAssetFile` Serves static assets (JS, CSS, fonts, images) from the `dashboard` folder using MIME type mapping and path traversal boundary checks.
 - `GetConfig` returns the current configuration payload (JSON) used by the dashboard page.
   - The `ConfigProvider` handles serialization, sorting (Provider settings first in [RelayConfig.cs](https://github.com/natyusha/ShokoRelay/blob/master/ShokoRelay/Config/RelayConfig.cs) order), and sanitization. Structure is nested into `Automation`, `Playback`, and `Advanced`.
-  - This also includes `anidb_vfs_overrides.csv`, available WebUI `themes`, local `shokoUsers`, and `scheduleStatus` in the response as separate entries from the main payload.
-    - `scheduleStatus` indicates whether Shoko WebUI triggers differ from Relay settings.
-- `SaveConfig` persists automation/provider settings (tokens handled separately) and synchronizes Shoko's scheduled action triggers, returning the updated `scheduleStatus`.
+  - This also includes `anidb_vfs_overrides.csv`, available WebUI `themes`, pre-parsed `userMappings`, computed `links`, and `scheduleStatus` in the response as separate entries from the main payload.
+    - `scheduleStatus` indicates whether Shoko WebUI triggers have been customized and currently trump Relay's interval settings.
+- `SaveConfig` persists automation/provider settings (tokens handled separately) and synchronizes Shoko's non-trumped scheduled action triggers, returning updated `scheduleStatus`, `links`, and `userMappings`.
   - `/config` does not expose the Plex token. Instead the response includes `PlexLibrary.HasToken`.
+- `ImportProviderLink` parses a pasted `/options/{overrides}` provider URL, applies matching provider overrides, and persists settings.
+  - This returns the imported count alongside refreshed `links`, `scheduleStatus`, and `userMappings`.
+- `SaveUserMappings` normalizes and persists watch-sync user mappings from either structured per-Shoko-user rows or a raw pipe-delimited string, returning updated `userMappings` and `scheduleStatus`.
 - `GetConfigSchema` returns a JSON schema representation of `RelayConfig` properties.
   - Properties within the `AdvancedConfig` class are automatically flagged with `Advanced: true`.
   - Properties flagged with `[LanguageSetting]` are automatically flagged with `Language: true`.

@@ -546,8 +546,12 @@ label.shoko-checkbox:hover input:disabled + .shoko-checkbox-icon .checked {
   content: "*";
   font-weight: 700;
 }
-.schedule-overridden input {
+.schedule-overridden input,
+.schedule-overridden input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
   border-color: var(--warning-color);
+  pointer-events: none;
 }
 /* #endregion */
 

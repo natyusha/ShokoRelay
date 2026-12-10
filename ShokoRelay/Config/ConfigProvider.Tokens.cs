@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Shoko.Abstractions.User.Services;
 
 namespace ShokoRelay.Config;
 
@@ -208,6 +209,58 @@ public partial class ConfigProvider
                 return group.ShokoUser;
         }
         return null;
+    }
+
+    /// <summary>Builds the pre-parsed user-mapping view model combining local Shoko accounts and normalized <see cref="AutomationConfig.UserMappings"/> entries.</summary>
+    /// <param name="userService">The Shoko user service.</param>
+    /// <returns>An object containing the raw string, per-Shoko-user rows, and assigned lowercase Plex usernames.</returns>
+    public object GetUserMappingUiData(IUserService userService)
+    {
+        var entries = GetUserMappingEntries();
+        var byShokoUser = entries.ToDictionary(
+            static entry => entry.ShokoUser,
+            static entry => string.Join(", ", entry.PlexUsers.Select(static plex => plex.Pin != null ? $"{plex.PlexUser};{plex.Pin}" : plex.PlexUser)),
+            StringComparer.OrdinalIgnoreCase
+        );
+        var rows = new List<object>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var user in userService.GetUsers().OrderBy(static user => user.LocalID))
+        {
+            if (string.IsNullOrWhiteSpace(user.Username) || !seen.Add(user.Username))
+                continue;
+
+            rows.Add(
+                new
+                {
+                    shokoUser = user.Username,
+                    isAdmin = user.IsAdmin,
+                    missing = false,
+                    plexUsers = byShokoUser.GetValueOrDefault(user.Username, string.Empty),
+                }
+            );
+        }
+
+        foreach (var entry in entries)
+            if (seen.Add(entry.ShokoUser))
+                rows.Add(
+                    new
+                    {
+                        shokoUser = entry.ShokoUser,
+                        isAdmin = false,
+                        missing = true,
+                        plexUsers = byShokoUser[entry.ShokoUser],
+                    }
+                );
+
+        var assignedPlexUsers = entries.SelectMany(static entry => entry.PlexUsers.Select(static plex => plex.PlexUser)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        return new
+        {
+            raw = GetSettings().Automation.UserMappings,
+            rows,
+            assignedPlexUsers,
+        };
     }
 
     #endregion

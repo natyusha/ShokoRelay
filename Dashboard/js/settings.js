@@ -3,14 +3,9 @@
  * @description Dedicated logic for building and persisting the Provider Settings form on the Shoko Relay dashboard.
  */
 (() => {
-  const { configUrl, element, esc, fetchJson, showToast, getValueByPath, setValueByPath, openModal, bindConfig, unwrapConfig, saveSettings } = window._sr;
+  const { base, configUrl, element, esc, fetchJson, showToast, getValueByPath, setValueByPath, openModal, bindConfig, unwrapConfig, saveSettings } = window._sr;
 
   // #region Config Helpers
-  /** @type {Object[]} Cached property schema array retrieved from /config/schema. */
-  let cachedSchema = [];
-  /** @type {Object|null} Active configuration object synchronized with the settings form. */
-  let cachedConfig = null;
-
   /**
    * Copies text to the system clipboard, falling back to a temporary textarea when navigator.clipboard is unavailable over HTTP.
    * @param {string} text - The text string to copy.
@@ -36,198 +31,6 @@
     } catch {}
     tempArea.remove();
     return copied;
-  }
-
-  /**
-   * Escapes route-delimiter and multiline characters into \uXXXX tokens safe for single-segment /options/ URLs.
-   * @param {string} rawValue - The raw string setting value.
-   * @returns {string} The escaped string value.
-   */
-  function escapeOverrideValue(rawValue) {
-    return rawValue.replace(/\\/g, "\\u005C").replace(/\r?\n/g, "\\u000A").replace(/;/g, "\\u003B").replace(/=/g, "\\u003D").replace(/\//g, "\\u002F");
-  }
-
-  /**
-   * Decodes \uXXXX escape sequences back into literal Unicode characters.
-   * @param {string} rawValue - The escaped string value.
-   * @returns {string} The decoded string value.
-   */
-  function unescapeOverrideValue(rawValue) {
-    return rawValue.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
-  }
-
-  /**
-   * Highlights interval fields whose native Shoko WebUI triggers differ from Relay's configured settings.
-   * @param {Object|null|undefined} scheduleStatus - Schedule drift metadata returned by /config.
-   * @returns {void}
-   */
-  window._sr.updateScheduleIndicators = (scheduleStatus) => {
-    if (!scheduleStatus) return;
-    const scheduleFields = {
-      "plex-auto-frequency": scheduleStatus.plexAuto,
-      "shoko-sync-frequency": scheduleStatus.sync,
-      "shoko-import-frequency": scheduleStatus.import,
-    };
-
-    for (const [inputId, statusEntry] of Object.entries(scheduleFields)) {
-      const inputElement = element(inputId);
-      const wrapper = inputElement?.parentElement;
-      const label = wrapper?.querySelector(`label[for="${inputId}"]`);
-      if (!wrapper || !label) continue;
-
-      if (label.dataset.baseTooltip === undefined) label.dataset.baseTooltip = label.dataset.tooltipText || label.getAttribute("title") || "";
-      const isOverridden = !!statusEntry?.overridden;
-      wrapper.classList.toggle("schedule-overridden", isOverridden);
-
-      let tooltipText = label.dataset.baseTooltip;
-      if (isOverridden) {
-        const nextRunDate = statusEntry.nextRunAt ? new Date(statusEntry.nextRunAt) : null;
-        const nextRunText = nextRunDate && !Number.isNaN(nextRunDate.getTime()) ? ` Next run: ${nextRunDate.toLocaleString()}.` : "";
-        tooltipText = `${tooltipText} — Modified in Shoko WebUI (saving settings or restarting will overwrite it).${nextRunText}`;
-      }
-
-      if (label.dataset.tooltipText !== undefined) label.dataset.tooltipText = tooltipText;
-      else label.title = tooltipText;
-    }
-  };
-
-  /**
-   * Serializes current non-advanced provider settings into a semicolon-delimited /options/ segment and builds all provider and webhook URLs.
-   * @param {Object} config - The active configuration object.
-   * @param {Object[]} schema - The property schema list from /config/schema.
-   * @returns {{baseUrl: string, movieUrl: string, optionsUrl: string, movieOptionsUrl: string, webhookUrl: string}} The constructed provider and webhook URLs.
-   */
-  function buildProviderLinks(config, schema) {
-    const serverBase = (config?.Advanced?.ShokoServerUrl || "").trim().replace(/\/+$/, "") || window._sr.shokoBase;
-    const providerBase = `${serverBase}/api/plugin/ShokoRelay`;
-    const parts = ["CustomName=Options"];
-
-    (schema || [])
-      .filter((prop) => !prop.Advanced)
-      .forEach((prop) => {
-        const value = getValueByPath(config, prop.Path);
-        if (prop.Type === "bool") {
-          parts.push(`${prop.Path}=${value ? "true" : "false"}`);
-        } else if (prop.Type === "enum") {
-          const enumValues = prop.EnumValues || [];
-          const match = enumValues.find((enumEntry) => String(enumEntry.value) === String(value) || enumEntry.key?.toLowerCase() === String(value).toLowerCase());
-          parts.push(`${prop.Path}=${encodeURIComponent(match?.key || String(value ?? ""))}`);
-        } else if (prop.Type === "flags") {
-          const enumValues = prop.EnumValues || [];
-          const mask = parseFlagsValue(value, enumValues);
-          const allMask = enumValues.reduce((acc, enumEntry) => acc | enumEntry.value, 0);
-          let flagText = "None";
-          if (mask !== 0) {
-            flagText =
-              allMask > 0 && (mask & allMask) === allMask
-                ? "All"
-                : enumValues
-                    .filter((enumEntry) => (mask & enumEntry.value) === enumEntry.value)
-                    .map((enumEntry) => enumEntry.key || enumEntry.name)
-                    .join(",");
-          }
-          parts.push(`${prop.Path}=${encodeURIComponent(flagText)}`);
-        } else {
-          const stringValue = (value ?? "").toString().trim();
-          if (stringValue) parts.push(`${prop.Path}=${encodeURIComponent(escapeOverrideValue(stringValue))}`);
-        }
-      });
-
-    const overrideSegment = parts.join(";");
-    return {
-      baseUrl: providerBase,
-      movieUrl: `${providerBase}/movie`,
-      optionsUrl: `${providerBase}/options/${overrideSegment}`,
-      movieOptionsUrl: `${providerBase}/movie/options/${overrideSegment}`,
-      webhookUrl: `${providerBase}/plex/webhook`,
-    };
-  }
-
-  /**
-   * Parses a pasted /options/ provider URL and applies matching provider settings to the active configuration.
-   * @param {string} rawLink - The pasted provider URL containing an /options/{overrides} segment.
-   * @param {Object} config - The active configuration object to mutate.
-   * @param {Object[]} schema - The property schema list from /config/schema.
-   * @returns {Promise<number>} The count of imported provider settings, or 0 if the link was invalid.
-   */
-  async function importProviderLink(rawLink, config, schema) {
-    const match = (rawLink || "").trim().match(/(?:^|\/)options\/([^/?#]+)/i);
-    if (!match?.[1]) return 0;
-
-    let decodedSegment = match[1];
-    try {
-      decodedSegment = decodeURIComponent(decodedSegment);
-    } catch {
-      return 0;
-    }
-
-    const providerProps = new Map((schema || []).filter((prop) => !prop.Advanced).map((prop) => [prop.Path.toLowerCase(), prop]));
-    let importedCount = 0;
-
-    decodedSegment.split(";").forEach((pairText) => {
-      const eqIndex = pairText.indexOf("=");
-      if (eqIndex <= 0) return;
-
-      const partKey = pairText.slice(0, eqIndex).trim().toLowerCase();
-      const rawPartValue = unescapeOverrideValue(pairText.slice(eqIndex + 1).trim());
-      const prop = providerProps.get(partKey);
-      if (!prop || !rawPartValue) return;
-
-      if (prop.Type === "bool") {
-        const lower = rawPartValue.toLowerCase();
-        if (["true", "1", "false", "0"].includes(lower)) {
-          setValueByPath(config, prop.Path, lower === "true" || lower === "1");
-          importedCount++;
-        }
-      } else if (prop.Type === "enum") {
-        const enumValues = prop.EnumValues || [];
-        const matchedEnum = enumValues.find(
-          (enumEntry) => String(enumEntry.value) === rawPartValue || enumEntry.key?.toLowerCase() === rawPartValue.toLowerCase() || enumEntry.name?.toLowerCase() === rawPartValue.toLowerCase(),
-        );
-        if (matchedEnum) {
-          setValueByPath(config, prop.Path, matchedEnum.value);
-          importedCount++;
-        }
-      } else if (prop.Type === "flags") {
-        const lower = rawPartValue.toLowerCase();
-        const enumValues = prop.EnumValues || [];
-        if (/^\d+$/.test(lower)) {
-          setValueByPath(config, prop.Path, Number(lower));
-          importedCount++;
-        } else if (lower === "all") {
-          setValueByPath(
-            config,
-            prop.Path,
-            enumValues.reduce((acc, enumEntry) => acc | enumEntry.value, 0),
-          );
-          importedCount++;
-        } else if (lower === "none") {
-          setValueByPath(config, prop.Path, 0);
-          importedCount++;
-        } else {
-          let mask = 0;
-          let matchedAny = false;
-          rawPartValue.split(",").forEach((token) => {
-            const trimmedToken = token.trim().toLowerCase();
-            const flagEntry = enumValues.find((enumEntry) => enumEntry.key?.toLowerCase() === trimmedToken || enumEntry.name?.toLowerCase() === trimmedToken);
-            if (flagEntry) {
-              mask |= flagEntry.value;
-              matchedAny = true;
-            }
-          });
-          if (matchedAny) {
-            setValueByPath(config, prop.Path, mask);
-            importedCount++;
-          }
-        }
-      } else {
-        setValueByPath(config, prop.Path, rawPartValue);
-        importedCount++;
-      }
-    });
-
-    if (importedCount > 0) await saveSettings(config);
-    return importedCount;
   }
 
   /**
@@ -269,27 +72,34 @@
     let closeModal = () => {};
     if (importBtn && importInput) {
       importBtn.onclick = async () => {
-        if (!cachedConfig || !cachedSchema.length) return;
-        const importedCount = await importProviderLink(importInput.value, cachedConfig, cachedSchema);
-        if (importedCount > 0) {
-          importInput.value = "";
-          importBtn.disabled = true;
-          closeModal();
-          await loadConfig();
-          showToast(`Imported ${importedCount} provider setting(s)`, "success", 3500, "provider-link-import");
-        } else {
-          showToast("Invalid /options/ provider link", "error", 4000, "provider-link-import");
+        importBtn.disabled = true;
+        try {
+          const response = await fetchJson(`${base}/config/import-link`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ link: importInput.value }),
+          });
+          if (response.isOk && response.data?.importedCount > 0) {
+            importInput.value = "";
+            closeModal();
+            await loadConfig();
+            showToast(`Imported ${response.data.importedCount} provider setting(s)`, "success", 3500, "provider-link-import");
+          } else {
+            showToast(response.data?.message || "Invalid /options/ provider link", "error", 4000, "provider-link-import");
+          }
+        } finally {
+          importBtn.disabled = !importInput.value.trim();
         }
       };
     }
 
     openBtn.onclick = () => {
-      const { baseUrl, movieUrl, optionsUrl, movieOptionsUrl, webhookUrl } = buildProviderLinks(cachedConfig || {}, cachedSchema);
-      if (baseInput) baseInput.value = baseUrl;
-      if (movieInput) movieInput.value = movieUrl;
-      if (optionsInput) optionsInput.value = optionsUrl;
-      if (movieOptionsInput) movieOptionsInput.value = movieOptionsUrl;
-      if (webhookInput) webhookInput.value = webhookUrl;
+      const links = window._sr.providerLinks || {};
+      if (baseInput) baseInput.value = links.BaseUrl || links.baseUrl || "";
+      if (movieInput) movieInput.value = links.MovieUrl || links.movieUrl || "";
+      if (optionsInput) optionsInput.value = links.OptionsUrl || links.optionsUrl || "";
+      if (movieOptionsInput) movieOptionsInput.value = links.MovieOptionsUrl || links.movieOptionsUrl || "";
+      if (webhookInput) webhookInput.value = links.WebhookUrl || links.webhookUrl || "";
       if (importInput) importInput.value = "";
       if (importBtn) importBtn.disabled = true;
       closeModal = openModal(modal);
@@ -346,7 +156,7 @@
   }
 
   /**
-   * Consolidates dynamic state updates for the dashboard. Evaluates Plex auth, Sync user setting, and TMDB episode numbering constraints to disable controls.
+   * Consolidates dynamic state updates for the dashboard. Evaluates Plex auth, Sync user setting, trumped Shoko WebUI schedules, and TMDB episode numbering constraints to disable controls.
    * @param {Object} [config] - The optional active configuration object to evaluate.
    * @returns {void}
    */
@@ -362,6 +172,44 @@
       if (["INPUT", "BUTTON", "SELECT", "TEXTAREA"].includes(targetElement.tagName)) targetElement.disabled = isDisabled;
       setControlHint(targetElement, isDisabled, requiresPlex && !isPlexLinked ? "Requires Plex Authentication" : "Requires Sync Users to be Selected");
     });
+
+    const scheduleStatus = window._sr.scheduleStatus || {};
+    const scheduleFields = {
+      "plex-auto-frequency": scheduleStatus.plexAuto,
+      "shoko-sync-frequency": scheduleStatus.sync,
+      "shoko-import-frequency": scheduleStatus.import,
+    };
+
+    for (const [inputId, statusEntry] of Object.entries(scheduleFields)) {
+      const inputElement = element(inputId);
+      if (!inputElement) continue;
+
+      const wrapper = inputElement.parentElement;
+      const label = wrapper?.querySelector(`label[for="${inputId}"]`);
+      const isTrumped = !!statusEntry?.overridden;
+      const requiresPlex = inputElement.classList.contains("plex-auth") && !isPlexLinked;
+      const requiresSync = inputElement.classList.contains("sync-user") && !isSyncActive;
+      const isDisabled = isTrumped || requiresPlex || requiresSync;
+
+      inputElement.disabled = isDisabled;
+      wrapper?.classList.toggle("schedule-overridden", isTrumped);
+
+      let trumpedTooltip = "";
+      if (isTrumped) {
+        const nextRunDate = statusEntry.nextRunAt ? new Date(statusEntry.nextRunAt) : null;
+        const nextRunText = nextRunDate && !Number.isNaN(nextRunDate.getTime()) ? ` Next run: ${nextRunDate.toLocaleString()}.` : "";
+        trumpedTooltip = `${statusEntry.tooltip || "Overridden in Shoko Scheduled Actions."}${nextRunText}`;
+      }
+
+      if (label) {
+        if (label.dataset.baseTooltip === undefined) label.dataset.baseTooltip = label.dataset.tooltipText || label.getAttribute("title") || "";
+        const labelText = isTrumped ? `${label.dataset.baseTooltip} — ${trumpedTooltip}` : label.dataset.baseTooltip;
+        if (label.dataset.tooltipText !== undefined) label.dataset.tooltipText = labelText;
+        else label.title = labelText;
+      }
+
+      setControlHint(inputElement, isDisabled, isTrumped ? trumpedTooltip : requiresPlex ? "Requires Plex Authentication" : "Requires Sync Users to be Selected");
+    }
 
     const overridesBtn = element("vfs-overrides");
     const activeConfig = config || window.relaySettings;
@@ -527,9 +375,9 @@
     const schema = schemaResponse.data.properties || [];
     const rawConfig = configResponse.data || {};
     const config = window._sr.syncConfig(unwrapConfig(rawConfig));
-    cachedSchema = schema;
-    cachedConfig = config;
-    window._sr.shokoUsers = rawConfig.shokoUsers || [];
+    window._sr.providerLinks = rawConfig.links || {};
+    window._sr.userMappingsData = rawConfig.userMappings || { raw: "", rows: [], assignedPlexUsers: [] };
+    window._sr.scheduleStatus = rawConfig.scheduleStatus || {};
     const overridesBtn = element("vfs-overrides");
 
     element("config-form").innerHTML = "";
@@ -704,9 +552,7 @@
     bindField("sync-progress", "Automation.ShokoSyncWatchedIncludeProgress", "check");
     bindField("sync-ignore-rewatches", "Automation.ShokoSyncWatchedIgnoreRewatches", "check");
     bindField("sync-users", "Automation.ShokoSyncWatchedUserType", "number");
-    bindField("sync-user-mappings", "Automation.UserMappings", "text");
     window._sr.renderSyncUserMappings?.();
-    window._sr.updateScheduleIndicators?.(rawConfig.scheduleStatus);
     window._sr.initAtConfig?.(config, saveSettings);
     window._sr.updateControlStates(config);
   }

@@ -57,54 +57,49 @@
   const syncUsersSelect = element("sync-users");
   /** @type {string} LocalStorage key persisting whether User Mappings is displayed in raw mode. */
   const SYNC_RAW_MODE_KEY = "shoko-sync-mappings-raw";
-  /** @type {Array<{name: string, title: string, role: string}>} Cached Plex user entries fetched via Detect Plex Users. */
+  /** @type {Array<{name: string, title: string, role: string, displayName: string}>} Cached Plex user entries fetched via Detect Plex Users. */
   let detectedPlexUsers = [];
   /** @type {boolean} Tracks whether the detected Plex users picker is currently visible. */
   let isDetectedUsersVisible = false;
   /** @type {HTMLInputElement|null} Last focused visual mapping row input for click-to-assign Plex user chips. */
   let activeMappingRowInput = null;
+  /** @type {string|null} Shoko username of the active visual mapping row preserved across re-renders. */
+  let activeMappingShokoUser = null;
+  /** @type {Promise<*>} Tracks the latest in-flight user mappings save request. */
+  let pendingMappingsSave = Promise.resolve();
 
   /**
-   * Parses the pipe-delimited UserMappings string into an ordered map keyed by lowercase Shoko username.
-   * @param {string} rawText - The raw pipe-delimited mappings string.
-   * @returns {Map<string, {shokoUser: string, plexUsers: string}>} Map of lowercase Shoko usernames to display names and comma-separated Plex entries.
+   * Persists user mappings via the server endpoint and refreshes the UI from the normalized response.
+   * @param {{raw?: string, rows?: Array<{shokoUser: string, plexUsers: string}>}} payload - Structured rows or raw mapping string.
+   * @returns {Promise<void>}
    */
-  function parseUserMappingsMap(rawText) {
-    const map = new Map();
-    (rawText || "").split("|").forEach((segment) => {
-      const tokens = segment
-        .split(",")
-        .map((token) => token.trim())
-        .filter(Boolean);
-      if (tokens.length < 2) return;
-      map.set(tokens[0].toLowerCase(), { shokoUser: tokens[0], plexUsers: tokens.slice(1).join(", ") });
+  function saveUserMappings(payload) {
+    const run = pendingMappingsSave.then(async () => {
+      const response = await fetchJson(`${base}/config/user-mappings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!response.isOk) {
+        toastOperation(response, "User Mappings");
+        return;
+      }
+      if (response.data?.userMappings) {
+        window._sr.userMappingsData = response.data.userMappings;
+        if (window.relaySettings?.Automation) window.relaySettings.Automation.UserMappings = response.data.userMappings.raw || "";
+        renderSyncUserMappings();
+      }
+      if (response.data?.scheduleStatus) {
+        window._sr.scheduleStatus = response.data.scheduleStatus;
+        window._sr.updateControlStates?.();
+      }
     });
-    return map;
+    pendingMappingsSave = run.catch(() => {});
+    return run;
   }
 
   /**
-   * Serializes all visual mapping rows back into the pipe-delimited UserMappings format.
-   * @returns {string} The serialized UserMappings string.
-   */
-  function serializeUserMappingRows() {
-    const rowsContainer = element("sync-user-rows");
-    if (!rowsContainer) return element("sync-user-mappings")?.value || "";
-
-    const groups = [];
-    rowsContainer.querySelectorAll(".sync-user-row").forEach((row) => {
-      const shokoUser = row.dataset.shokoUser?.trim();
-      const rawPlex = row.querySelector("input.sync-user-mapping-input")?.value || "";
-      const plexTokens = rawPlex
-        .split(",")
-        .map((token) => token.trim())
-        .filter(Boolean);
-      if (shokoUser && plexTokens.length > 0) groups.push([shokoUser, ...plexTokens].join(","));
-    });
-    return groups.join("|");
-  }
-
-  /**
-   * Refreshes visual assignment highlights on detected Plex user chips based on current row values.
+   * Refreshes visual assignment highlights on detected Plex user chips from server-computed assignment state.
    * @returns {void}
    */
   function renderDetectedPlexUsers() {
@@ -121,13 +116,7 @@
     }
 
     detectButton?.setAttribute("aria-pressed", "true");
-    const assignedSet = new Set();
-    parseUserMappingsMap(element("sync-user-mappings")?.value || "").forEach((entry) => {
-      entry.plexUsers.split(",").forEach((token) => {
-        const nameOnly = token.split(";")[0].trim().toLowerCase();
-        if (nameOnly) assignedSet.add(nameOnly);
-      });
-    });
+    const assignedSet = new Set((window._sr.userMappingsData?.assignedPlexUsers || []).map((name) => name.toLowerCase()));
 
     wrap.hidden = false;
     container.innerHTML = "";
@@ -135,7 +124,7 @@
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className = `plex-user-chip plex-auth${assignedSet.has(plexUser.name.toLowerCase()) ? " assigned" : ""}`;
-      chip.textContent = plexUser.title && plexUser.title.toLowerCase() !== plexUser.name.toLowerCase() ? `${plexUser.title} (${plexUser.name})` : plexUser.name;
+      chip.textContent = plexUser.displayName || plexUser.name;
       chip.title = `${plexUser.role} — Click to add to active Shoko user`;
       chip.onclick = () => assignDetectedPlexUser(plexUser.name);
       container.appendChild(chip);
@@ -177,7 +166,7 @@
   }
 
   /**
-   * Builds the per-Shoko-user visual mapping rows from shokoUsers and existing UserMappings.
+   * Renders the per-Shoko-user visual mapping rows and raw mapping value from server-computed userMappingsData.
    * @returns {void}
    */
   function renderSyncUserMappings() {
@@ -185,32 +174,11 @@
     const rawInput = element("sync-user-mappings");
     if (!rowsContainer || !rawInput) return;
 
-    const existingMap = parseUserMappingsMap(rawInput.value);
-    const shokoUsers = Array.isArray(window._sr.shokoUsers) ? window._sr.shokoUsers : [];
-    const orderedEntries = [];
-    const seen = new Set();
-
-    shokoUsers.forEach((user) => {
-      const lower = (user.username || "").toLowerCase();
-      if (!lower || seen.has(lower)) return;
-      seen.add(lower);
-      orderedEntries.push({
-        shokoUser: user.username,
-        badge: user.isAdmin ? "Admin" : "",
-        plexUsers: existingMap.get(lower)?.plexUsers || "",
-      });
-    });
-
-    existingMap.forEach((entry, lower) => {
-      if (!seen.has(lower)) {
-        seen.add(lower);
-        orderedEntries.push({
-          shokoUser: entry.shokoUser,
-          badge: "Missing",
-          plexUsers: entry.plexUsers,
-        });
-      }
-    });
+    const hadRowFocus = rowsContainer.contains(document.activeElement);
+    const preferredShokoUser = activeMappingShokoUser;
+    const mappingData = window._sr.userMappingsData || { raw: "", rows: [], assignedPlexUsers: [] };
+    rawInput.value = mappingData.raw || "";
+    const orderedEntries = Array.isArray(mappingData.rows) ? mappingData.rows : [];
 
     rowsContainer.innerHTML = "";
     activeMappingRowInput = null;
@@ -220,6 +188,18 @@
       empty.textContent = "No Shoko users found. Use Raw String Mode to configure mappings.";
       rowsContainer.appendChild(empty);
     } else {
+      /**
+       * Collects all current row inputs and persists them through the server mapping endpoint.
+       * @returns {Promise<void>}
+       */
+      const persistRows = () => {
+        const rows = [...rowsContainer.querySelectorAll(".sync-user-row")].map((rowElement) => ({
+          shokoUser: rowElement.dataset.shokoUser || "",
+          plexUsers: rowElement.querySelector("input.sync-user-mapping-input")?.value || "",
+        }));
+        return saveUserMappings({ rows });
+      };
+
       orderedEntries.forEach((entry, index) => {
         const row = document.createElement("div");
         row.className = "sync-user-row";
@@ -229,10 +209,11 @@
         nameSpan.className = "sync-user-name";
         nameSpan.title = entry.shokoUser;
         nameSpan.textContent = entry.shokoUser;
-        if (entry.badge) {
+        const badgeLabel = entry.missing ? "Missing" : entry.isAdmin ? "Admin" : "";
+        if (badgeLabel) {
           const badge = document.createElement("small");
           badge.className = "sync-user-badge";
-          badge.textContent = ` (${entry.badge})`;
+          badge.textContent = ` (${badgeLabel})`;
           nameSpan.appendChild(badge);
         }
 
@@ -243,21 +224,24 @@
         input.type = "text";
         input.className = "plex-auth sync-user-mapping-input";
         input.placeholder = "PlexUser;PIN, PlexUser2";
-        input.value = entry.plexUsers;
+        input.value = entry.plexUsers || "";
         input.onfocus = () => {
           activeMappingRowInput = input;
+          activeMappingShokoUser = entry.shokoUser;
         };
-        input.onchange = () => {
-          rawInput.value = serializeUserMappingRows();
-          rawInput.dispatchEvent(new Event("change"));
-          renderDetectedPlexUsers();
-        };
+        input.onchange = persistRows;
 
-        if (index === 0) activeMappingRowInput = input;
+        const matchesPreferred = preferredShokoUser && preferredShokoUser.toLowerCase() === (entry.shokoUser || "").toLowerCase();
+        if (matchesPreferred || (index === 0 && !activeMappingRowInput)) {
+          activeMappingRowInput = input;
+          activeMappingShokoUser = entry.shokoUser;
+        }
         inputsWrap.appendChild(input);
         row.append(nameSpan, inputsWrap);
         rowsContainer.appendChild(row);
       });
+
+      if (hadRowFocus && activeMappingRowInput) activeMappingRowInput.focus();
     }
 
     renderDetectedPlexUsers();
@@ -296,12 +280,7 @@
     const modeButton = element("sync-mappings-mode");
     const detectButton = element("sync-detect-users");
 
-    if (rawInput) {
-      rawInput.addEventListener("change", () => {
-        if (modeButton?.getAttribute("aria-pressed") !== "true") renderSyncUserMappings();
-        else renderDetectedPlexUsers();
-      });
-    }
+    if (rawInput) rawInput.onchange = () => saveUserMappings({ raw: rawInput.value });
 
     if (modeButton) {
       modeButton.onclick = () => {
@@ -387,6 +366,7 @@
       const performSync = async (isDryRun) => {
         if (document.activeElement && ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) document.activeElement.blur();
         await window._sr.flushSaves?.();
+        await pendingMappingsSave;
 
         const queryParams = new URLSearchParams({
           dryRun: isDryRun,

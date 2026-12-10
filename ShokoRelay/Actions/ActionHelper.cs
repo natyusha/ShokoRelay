@@ -14,23 +14,25 @@ public static class ActionScheduleHelper
 {
     #region Schedule Sync
 
-    /// <summary>Synchronizes the configured dashboard intervals with the native scheduled action service.</summary>
-    /// <remarks>Shoko Relay owns the trigger schedules for <see cref="ShokoImportAction"/>, <see cref="PlexWatchedSyncAction"/>, and <see cref="PlexAutomationAction"/>, overwriting manual WebUI trigger edits on startup or settings save.</remarks>
-    /// <param name="settings">The current relay configuration.</param>
+    /// <summary>Synchronizes the configured dashboard intervals with the native scheduled action service while preserving schedules customized in Shoko WebUI.</summary>
+    /// <remarks>An action with non-empty Shoko triggers that differ from Relay's expected schedule is treated as trumped until cleared back to Manual Only (no triggers) in Shoko WebUI.</remarks>
+    /// <param name="settings">The target relay configuration to apply.</param>
     /// <param name="scheduledActionService">The native scheduled action service.</param>
-    public static void SyncTriggers(RelayConfig settings, IScheduledActionService scheduledActionService)
+    /// <param name="previousSettings">Optional previous configuration used to detect user-edited triggers before applying new settings.</param>
+    public static void SyncTriggers(RelayConfig settings, IScheduledActionService scheduledActionService, RelayConfig? previousSettings = null)
     {
-        var offset = Math.Clamp(settings.Automation.UtcOffsetHours, -12, 14);
+        int offset = Math.Clamp(settings.Automation.UtcOffsetHours, -12, 14);
+        int previousOffset = Math.Clamp((previousSettings ?? settings).Automation.UtcOffsetHours, -12, 14);
 
-        Sync<ShokoImportAction>(scheduledActionService, settings.Automation.ShokoImportFrequencyHours, offset);
-        Sync<PlexWatchedSyncAction>(scheduledActionService, settings.Automation.ShokoSyncWatchedFrequencyHours, offset);
-        Sync<PlexAutomationAction>(scheduledActionService, settings.Automation.PlexAutomationFrequencyHours, offset);
+        Sync<ShokoImportAction>(scheduledActionService, settings.Automation.ShokoImportFrequencyHours, offset, (previousSettings ?? settings).Automation.ShokoImportFrequencyHours, previousOffset);
+        Sync<PlexWatchedSyncAction>(scheduledActionService, settings.Automation.ShokoSyncWatchedFrequencyHours, offset, (previousSettings ?? settings).Automation.ShokoSyncWatchedFrequencyHours, previousOffset);
+        Sync<PlexAutomationAction>(scheduledActionService, settings.Automation.PlexAutomationFrequencyHours, offset, (previousSettings ?? settings).Automation.PlexAutomationFrequencyHours, previousOffset);
     }
 
-    /// <summary>Evaluates whether each Relay-managed scheduled action's active Shoko triggers differ from Relay's configured settings.</summary>
+    /// <summary>Evaluates whether each Relay-managed scheduled action's active Shoko triggers are trumped by a custom schedule in Shoko WebUI.</summary>
     /// <param name="settings">The current relay configuration.</param>
     /// <param name="scheduledActionService">The native scheduled action service.</param>
-    /// <returns>An object describing override status, trigger counts, and next scheduled execution timestamps for each interval.</returns>
+    /// <returns>An object describing trumped status, trigger counts, tooltips, and next scheduled execution timestamps for each interval.</returns>
     public static object GetScheduleStatus(RelayConfig settings, IScheduledActionService scheduledActionService)
     {
         int offset = Math.Clamp(settings.Automation.UtcOffsetHours, -12, 14);
@@ -40,12 +42,13 @@ public static class ActionScheduleHelper
         {
             var actionInfo = scheduledActionService.GetScheduledAction<TAction>();
             var expected = BuildExpectedTriggers(freqHours, offset);
-            bool overridden = actionInfo != null && !TriggersMatch(actionInfo.Triggers, expected);
+            bool overridden = actionInfo != null && IsTrumped(actionInfo.Triggers, expected);
             return new
             {
                 overridden,
                 triggerCount = actionInfo?.Triggers.Count ?? 0,
                 nextRunAt = actionInfo?.NextRunAt,
+                tooltip = overridden ? "Overridden in Shoko Scheduled Actions (set to Manual Only in Shoko WebUI to manage here)." : null,
             };
         }
 
@@ -57,22 +60,30 @@ public static class ActionScheduleHelper
         };
     }
 
-    /// <summary>Translates a raw hour interval into optimal clock-aligned triggers and applies them if changed.</summary>
+    /// <summary>Translates a raw hour interval into optimal clock-aligned triggers and applies them unless trumped by Shoko WebUI.</summary>
     /// <typeparam name="TAction">The scheduled action type to synchronize.</typeparam>
     /// <param name="scheduledActionService">The native scheduled action service.</param>
-    /// <param name="freqHours">The configured interval in hours.</param>
-    /// <param name="offset">The configured UTC offset in hours.</param>
-    private static void Sync<TAction>(IScheduledActionService scheduledActionService, int freqHours, int offset)
+    /// <param name="freqHours">The target configured interval in hours.</param>
+    /// <param name="offset">The target configured UTC offset in hours.</param>
+    /// <param name="previousFreqHours">The previous configured interval in hours.</param>
+    /// <param name="previousOffset">The previous configured UTC offset in hours.</param>
+    private static void Sync<TAction>(IScheduledActionService scheduledActionService, int freqHours, int offset, int previousFreqHours, int previousOffset)
         where TAction : class, IScheduledAction
     {
         var actionInfo = scheduledActionService.GetScheduledAction<TAction>();
-        if (actionInfo == null)
+        if (actionInfo == null || IsTrumped(actionInfo.Triggers, BuildExpectedTriggers(previousFreqHours, previousOffset)))
             return;
 
         var triggers = BuildExpectedTriggers(freqHours, offset);
         if (!TriggersMatch(actionInfo.Triggers, triggers))
             scheduledActionService.SetTriggers(actionInfo.ID, triggers);
     }
+
+    /// <summary>Determines whether an action's active triggers have been customized in Shoko WebUI and therefore trump Relay's dashboard settings.</summary>
+    /// <param name="actual">The active triggers currently registered in Shoko.</param>
+    /// <param name="expected">The expected triggers derived from Relay configuration.</param>
+    /// <returns><c>true</c> if non-empty Shoko WebUI triggers differ from Relay's expected triggers; otherwise, <c>false</c>.</returns>
+    private static bool IsTrumped(IReadOnlyList<ActionTrigger> actual, List<ActionTrigger> expected) => actual.Count > 0 && !TriggersMatch(actual, expected);
 
     /// <summary>Builds the expected list of Shoko <see cref="ActionTrigger"/> entries for an interval and UTC offset.</summary>
     /// <param name="freqHours">The configured interval in hours.</param>

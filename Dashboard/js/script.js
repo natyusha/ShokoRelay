@@ -479,8 +479,19 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(cleanConfig),
       });
-      if (!response.isOk) toastOperation(response, "Settings Save");
-      else if (response.data?.scheduleStatus) window._sr.updateScheduleIndicators?.(response.data.scheduleStatus);
+      if (!response.isOk) {
+        toastOperation(response, "Settings Save");
+      } else {
+        if (response.data?.links) window._sr.providerLinks = response.data.links;
+        if (response.data?.userMappings) {
+          window._sr.userMappingsData = response.data.userMappings;
+          window._sr.renderSyncUserMappings?.();
+        }
+        if (response.data?.scheduleStatus) {
+          window._sr.scheduleStatus = response.data.scheduleStatus;
+          window._sr.updateControlStates?.();
+        }
+      }
       return response;
     });
     pendingSettingsSave = run.catch(() => {});

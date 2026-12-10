@@ -334,13 +334,33 @@ public partial class ConfigProvider : IDisposable
                 UpdatePlexTokenInfo(autoUrl: detectedUrl);
         }
 
+        var servers = GetPlexDiscoveredServers();
+        var libraries = GetPlexDiscoveredLibraries();
+        string? configuredPlexUrl = !string.IsNullOrWhiteSpace(settings.Advanced.PlexServerUrl) ? settings.Advanced.PlexServerUrl.Trim().TrimEnd('/') : null;
+        string webUrl = configuredPlexUrl ?? libraries.FirstOrDefault()?.ServerUrl ?? servers.FirstOrDefault()?.PreferredUri ?? string.Empty;
+        string statusText = libraries.Count == 1 ? "1 Relay Library" : $"{libraries.Count} Relay Libraries";
+
         var dict = JsonSerializer.Deserialize<Dictionary<string, object>>(JsonSerializer.Serialize(settings, s_options))!;
         dict["PlexLibrary"] = new
         {
             HasToken = !string.IsNullOrWhiteSpace(GetPlexToken()),
             ClientIdentifier = GetPlexClientIdentifier(),
-            DiscoveredServers = GetPlexDiscoveredServers(),
-            DiscoveredLibraries = GetPlexDiscoveredLibraries(),
+            DiscoveredServers = servers,
+            DiscoveredLibraries = libraries.Select(static library => new
+            {
+                library.Id,
+                library.Title,
+                library.Type,
+                library.Agent,
+                library.Uuid,
+                library.ServerId,
+                library.ServerName,
+                library.ServerUrl,
+                library.Locations,
+                DisplayLabel = $"{(string.IsNullOrWhiteSpace(library.ServerName) ? "Plex" : library.ServerName)} ❯ {library.Title} ❯ {(string.IsNullOrWhiteSpace(library.Agent) ? "Unknown Agent" : library.Agent)}",
+            }),
+            StatusText = statusText,
+            WebUrl = webUrl,
         };
         dict["PlexAuth"] = new { ClientIdentifier = GetPlexClientIdentifier() };
         return SanitizeConfigObject(dict);

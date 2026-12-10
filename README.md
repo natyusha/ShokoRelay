@@ -219,7 +219,8 @@ com.plexapp.agents.shokorelay
 - **Import Int.** An input which will schedule Shoko to import new or unrecognized files every `N` hours
   - Make sure **Settings > Scheduled Actions > Download Missing Linked Metadata** has no triggers (manual only) if you use this
 - The scheduled tasks above can be disabled by setting their configured interval to `0`.
-  - If a schedule is modified directly in Shoko's **Settings > Scheduled Actions**, the corresponding interval field (`Plex Int.`, `Sync Int.`, or `Import Int.`) is highlighted in yellow on the dashboard until Relay settings are saved or Shoko Server restarts (which reapplies Relay's schedule).
+  - If triggers are added or modified directly in Shoko's **Settings > Scheduled Actions**, Shoko Relay treats that action's schedule as trumped which will highlight and disable them
+  - The trumped actions (which can only apply to `Plex Int.`, `Sync Int.`, or `Import Int.`) will remain that way until the action is set back to **Manual Only** (no triggers) in Shoko's WebUI.
 
 #### Run Plex Automation Now
 

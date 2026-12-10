@@ -183,14 +183,16 @@ public class PlexController(
             var results = new List<object>();
             var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            results.Add(
+            static object CreateUserEntry(string name, string title, string role) =>
                 new
                 {
-                    name = "admin",
-                    title = string.IsNullOrWhiteSpace(adminName) ? "Admin" : adminName,
-                    role = "Admin",
-                }
-            );
+                    name,
+                    title,
+                    role,
+                    displayName = !string.IsNullOrWhiteSpace(title) && !title.Equals(name, StringComparison.OrdinalIgnoreCase) ? $"{title} ({name})" : name,
+                };
+
+            results.Add(CreateUserEntry("admin", string.IsNullOrWhiteSpace(adminName) ? "Admin" : adminName, "Admin"));
             seenNames.Add("admin");
             if (!string.IsNullOrWhiteSpace(adminName))
                 seenNames.Add(adminName);
@@ -208,14 +210,7 @@ public class PlexController(
                 if (!string.IsNullOrWhiteSpace(homeUser.Title))
                     seenNames.Add(homeUser.Title.Trim());
 
-                results.Add(
-                    new
-                    {
-                        name = identifier,
-                        title = homeUser.Title?.Trim() ?? identifier,
-                        role = "Home",
-                    }
-                );
+                results.Add(CreateUserEntry(identifier, homeUser.Title?.Trim() ?? identifier, "Home"));
             }
 
             foreach (var friend in friends)
@@ -227,14 +222,7 @@ public class PlexController(
                 if (!string.IsNullOrWhiteSpace(friend.Title))
                     seenNames.Add(friend.Title.Trim());
 
-                results.Add(
-                    new
-                    {
-                        name = identifier,
-                        title = friend.Title?.Trim() ?? identifier,
-                        role = "Friend",
-                    }
-                );
+                results.Add(CreateUserEntry(identifier, friend.Title?.Trim() ?? identifier, "Friend"));
             }
 
             foreach (var shared in sharedUsers)
@@ -243,14 +231,7 @@ public class PlexController(
                 if (string.IsNullOrWhiteSpace(identifier) || !seenNames.Add(identifier))
                     continue;
 
-                results.Add(
-                    new
-                    {
-                        name = identifier,
-                        title = identifier,
-                        role = "Shared",
-                    }
-                );
+                results.Add(CreateUserEntry(identifier, identifier, "Shared"));
             }
 
             return Ok(new RelayResponse<object>(Data: results));

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
@@ -195,32 +196,160 @@ public partial class ConfigProvider
         }
     }
 
+    /// <summary>Clones a <see cref="RelayConfig"/> instance via JSON round-trip using declaration-ordered serializer options.</summary>
+    /// <param name="source">The configuration instance to clone.</param>
+    /// <returns>A deep copy of <paramref name="source"/>.</returns>
+    public static RelayConfig CloneSettings(RelayConfig source) => JsonSerializer.Deserialize<RelayConfig>(JsonSerializer.Serialize(source, s_options), s_options)!;
+
+    /// <summary>Represents the generated provider and webhook URLs displayed in the dashboard Provider Links modal.</summary>
+    /// <param name="BaseUrl">Base TV Show provider URL.</param>
+    /// <param name="MovieUrl">Standalone Movie provider URL.</param>
+    /// <param name="OptionsUrl">TV Show provider URL with current options appended.</param>
+    /// <param name="MovieOptionsUrl">Standalone Movie provider URL with current options appended.</param>
+    /// <param name="WebhookUrl">Plex webhook endpoint URL.</param>
+    public sealed record ProviderLinksInfo(string BaseUrl, string MovieUrl, string OptionsUrl, string MovieOptionsUrl, string WebhookUrl);
+
+    /// <summary>Serializes current non-advanced provider settings into a semicolon-delimited <c>/options/</c> segment and builds all provider and webhook URLs.</summary>
+    /// <returns>A <see cref="ProviderLinksInfo"/> record containing all computed URLs.</returns>
+    public ProviderLinksInfo BuildProviderLinks()
+    {
+        var config = GetSettings();
+        string serverBase = !string.IsNullOrWhiteSpace(config.Advanced.ShokoServerUrl) ? config.Advanced.ShokoServerUrl.Trim().TrimEnd('/') : ServerBaseUrl;
+        string providerBase = $"{serverBase}{ShokoRelayConstants.BasePath}";
+        var parts = new List<string> { "CustomName=Options" };
+
+        foreach (var prop in s_overridableProps)
+        {
+            object? value = prop.GetValue(config);
+            if (prop.PropertyType == typeof(bool))
+                parts.Add($"{prop.Name}={(value is true ? "true" : "false")}");
+            else if (prop.PropertyType.IsEnum && value != null)
+            {
+                string formattedEnum = prop.PropertyType.IsDefined(typeof(FlagsAttribute), false) ? value.ToString()!.Replace(", ", ",", StringComparison.Ordinal) : value.ToString()!;
+                parts.Add($"{prop.Name}={Uri.EscapeDataString(formattedEnum)}");
+            }
+            else if (value?.ToString()?.Trim() is { Length: > 0 } stringValue)
+                parts.Add($"{prop.Name}={Uri.EscapeDataString(EscapeOverrideValue(stringValue))}");
+        }
+
+        string overrideSegment = string.Join(";", parts);
+        return new ProviderLinksInfo(providerBase, $"{providerBase}/movie", $"{providerBase}/options/{overrideSegment}", $"{providerBase}/movie/options/{overrideSegment}", $"{providerBase}/plex/webhook");
+    }
+
+    /// <summary>Parses a pasted <c>/options/</c> provider URL, applies matching non-advanced settings, and persists the updated configuration.</summary>
+    /// <param name="rawLink">The pasted provider URL containing an <c>/options/{overrides}</c> segment.</param>
+    /// <returns>The count of settings imported, or <c>0</c> if the URL was invalid or contained no matching overrides.</returns>
+    public int ImportProviderLink(string? rawLink)
+    {
+        if (string.IsNullOrWhiteSpace(rawLink))
+            return 0;
+
+        string trimmed = rawLink.Trim();
+        int optionsIndex = trimmed.IndexOf("/options/", StringComparison.OrdinalIgnoreCase);
+        string? segment =
+            optionsIndex >= 0 ? trimmed[(optionsIndex + 9)..]
+            : trimmed.StartsWith("options/", StringComparison.OrdinalIgnoreCase) ? trimmed[8..]
+            : null;
+        if (string.IsNullOrWhiteSpace(segment))
+            return 0;
+
+        int endIndex = segment.IndexOfAny(['?', '#']);
+        if (endIndex >= 0)
+            segment = segment[..endIndex];
+
+        string decodedSegment;
+        try
+        {
+            decodedSegment = Uri.UnescapeDataString(segment);
+        }
+        catch
+        {
+            return 0;
+        }
+
+        var overrides = ParseOverridePairs(decodedSegment);
+        var (updated, appliedCount) = ApplyOverridesWithCount(GetSettings(), overrides);
+        if (appliedCount > 0)
+            SaveSettings(updated);
+        return appliedCount;
+    }
+
+    /// <summary>Escapes route-delimiter and multiline characters into <c>\uXXXX</c> tokens safe for single-segment <c>/options/</c> URLs.</summary>
+    /// <param name="rawValue">The raw string setting value.</param>
+    /// <returns>The escaped string value.</returns>
+    private static string EscapeOverrideValue(string rawValue) =>
+        rawValue
+            .Replace("\\", "\\u005C", StringComparison.Ordinal)
+            .Replace("\r\n", "\\u000A", StringComparison.Ordinal)
+            .Replace("\n", "\\u000A", StringComparison.Ordinal)
+            .Replace("\r", "\\u000A", StringComparison.Ordinal)
+            .Replace(";", "\\u003B", StringComparison.Ordinal)
+            .Replace("=", "\\u003D", StringComparison.Ordinal)
+            .Replace("/", "\\u002F", StringComparison.Ordinal);
+
     /// <summary>Clones <paramref name="baseSettings"/> and applies matching provider overrides, returning <paramref name="baseSettings"/> unchanged when no overrides apply.</summary>
     /// <param name="baseSettings">The global configuration baseline.</param>
     /// <param name="overrides">Parsed key-value overrides.</param>
     /// <returns>The effective <see cref="RelayConfig"/>.</returns>
-    private static RelayConfig ApplyOverrides(RelayConfig baseSettings, IReadOnlyDictionary<string, string> overrides)
+    private static RelayConfig ApplyOverrides(RelayConfig baseSettings, IReadOnlyDictionary<string, string> overrides) => ApplyOverridesWithCount(baseSettings, overrides).Config;
+
+    /// <summary>Clones <paramref name="baseSettings"/> and applies matching provider overrides, returning both the updated config and count of applied properties.</summary>
+    /// <param name="baseSettings">The global configuration baseline.</param>
+    /// <param name="overrides">Parsed key-value overrides.</param>
+    /// <returns>A tuple containing the effective configuration and number of properties updated.</returns>
+    private static (RelayConfig Config, int AppliedCount) ApplyOverridesWithCount(RelayConfig baseSettings, IReadOnlyDictionary<string, string> overrides)
     {
         if (overrides.Count == 0 || !s_overridableProps.Any(prop => overrides.ContainsKey(prop.Name)))
-            return baseSettings;
+            return (baseSettings, 0);
 
-        var cloned = JsonSerializer.Deserialize<RelayConfig>(JsonSerializer.Serialize(baseSettings, s_options), s_options)!;
+        var cloned = CloneSettings(baseSettings);
+        int appliedCount = 0;
         foreach (var prop in s_overridableProps)
-            if (overrides.TryGetValue(prop.Name, out var rawValue) && !string.IsNullOrWhiteSpace(rawValue))
-                try
-                {
-                    if (prop.PropertyType == typeof(string))
-                        prop.SetValue(cloned, rawValue);
-                    else if (prop.PropertyType == typeof(bool))
-                        prop.SetValue(cloned, string.Equals(rawValue, "1") || string.Equals(rawValue, "true", StringComparison.OrdinalIgnoreCase));
-                    else if (prop.PropertyType.IsEnum)
-                        prop.SetValue(cloned, Enum.Parse(prop.PropertyType, rawValue, true));
-                }
-                catch
-                { /* Ignore invalid override values */
-                }
+            if (overrides.TryGetValue(prop.Name, out var rawValue) && !string.IsNullOrWhiteSpace(rawValue) && TrySetOverridableProperty(prop, cloned, rawValue))
+                appliedCount++;
 
-        return cloned;
+        return (appliedCount > 0 ? cloned : baseSettings, appliedCount);
+    }
+
+    /// <summary>Parses and assigns a single overridable property value on <paramref name="target"/>.</summary>
+    /// <param name="prop">The target property metadata.</param>
+    /// <param name="target">The configuration instance to mutate.</param>
+    /// <param name="rawValue">The raw unescaped override string value.</param>
+    /// <returns><c>true</c> if the value parsed cleanly and was assigned; otherwise, <c>false</c>.</returns>
+    private static bool TrySetOverridableProperty(PropertyInfo prop, RelayConfig target, string rawValue)
+    {
+        if (prop.PropertyType == typeof(string))
+        {
+            prop.SetValue(target, rawValue);
+            return true;
+        }
+
+        if (prop.PropertyType == typeof(bool))
+        {
+            if (string.Equals(rawValue, "1", StringComparison.Ordinal) || string.Equals(rawValue, "true", StringComparison.OrdinalIgnoreCase))
+            {
+                prop.SetValue(target, true);
+                return true;
+            }
+            if (string.Equals(rawValue, "0", StringComparison.Ordinal) || string.Equals(rawValue, "false", StringComparison.OrdinalIgnoreCase))
+            {
+                prop.SetValue(target, false);
+                return true;
+            }
+            return false;
+        }
+
+        if (
+            prop.PropertyType.IsEnum
+            && Enum.TryParse(prop.PropertyType, rawValue, ignoreCase: true, out var parsed)
+            && (prop.PropertyType.IsDefined(typeof(FlagsAttribute), false) || Enum.IsDefined(prop.PropertyType, parsed))
+        )
+        {
+            prop.SetValue(target, parsed);
+            return true;
+        }
+
+        return false;
     }
 
     #endregion

@@ -221,8 +221,22 @@ public class DashboardController(
 
     #region Config Management
 
+    /// <summary>Request payload containing a pasted <c>/options/</c> provider link to import.</summary>
+    /// <param name="Link">The pasted provider URL.</param>
+    public sealed record ImportLinkRequest(string? Link);
+
+    /// <summary>Represents a single Shoko-to-Plex mapping row submitted by the Watch Sync modal.</summary>
+    /// <param name="ShokoUser">The target Shoko username.</param>
+    /// <param name="PlexUsers">Comma-separated Plex usernames and optional PINs.</param>
+    public sealed record UserMappingRowRequest(string ShokoUser, string? PlexUsers);
+
+    /// <summary>Request payload updating watch-sync user mappings via visual rows or raw string input.</summary>
+    /// <param name="Raw">Optional raw pipe-delimited mapping string.</param>
+    /// <param name="Rows">Optional structured per-Shoko-user mapping rows.</param>
+    public sealed record SaveUserMappingsRequest(string? Raw = null, List<UserMappingRowRequest>? Rows = null);
+
     /// <summary>Returns the current configuration payload used by the dashboard UI.</summary>
-    /// <returns>A JSON payload containing settings, VFS overrides, available WebUI themes, Shoko users, and schedule status.</returns>
+    /// <returns>A JSON payload containing settings, VFS overrides, available WebUI themes, user mappings, provider links, and schedule status.</returns>
     [HttpGet("config")]
     public IActionResult GetConfig()
     {
@@ -235,17 +249,7 @@ public class DashboardController(
                     .Select(theme => new { id = theme.ID, name = theme.Name })
             )
             .ToList();
-        var shokoUsers = userService
-            .GetUsers()
-            .OrderBy(user => user.LocalID)
-            .Select(user => new
-            {
-                id = user.LocalID,
-                username = user.Username,
-                isAdmin = user.IsAdmin,
-            })
-            .ToList();
-        var scheduleStatus = ActionScheduleHelper.GetScheduleStatus(ConfigProvider.GetSettings(), scheduledActionService);
+        var currentSettings = ConfigProvider.GetSettings();
         var path = Path.Combine(ConfigProvider.ConfigDirectory, ShokoRelayConstants.FileVfsOverrides);
         return Ok(
             new
@@ -253,15 +257,16 @@ public class DashboardController(
                 payload,
                 overrides = IoFile.Exists(path) ? VfsShared.ReadAllTextShared(path) : string.Empty,
                 themes,
-                shokoUsers,
-                scheduleStatus,
+                userMappings = ConfigProvider.GetUserMappingUiData(userService),
+                links = ConfigProvider.BuildProviderLinks(),
+                scheduleStatus = ActionScheduleHelper.GetScheduleStatus(currentSettings, scheduledActionService),
             }
         );
     }
 
     /// <summary>Accepts a new configuration object and persists it to disk.</summary>
     /// <param name="config">The configuration payload.</param>
-    /// <returns>Success or error status.</returns>
+    /// <returns>Success or error status alongside refreshed links, user mappings, and schedule status.</returns>
     [HttpPost("config")]
     public IActionResult SaveConfig([FromBody] RelayConfig config)
     {
@@ -270,11 +275,91 @@ public class DashboardController(
         try
         {
             Logger.LogInformation("Dashboard: Saving updated provider settings...");
+            var previousSettings = ConfigProvider.GetSettings();
             ConfigProvider.SaveSettings(config);
-            ActionScheduleHelper.SyncTriggers(config, scheduledActionService);
+            ActionScheduleHelper.SyncTriggers(config, scheduledActionService, previousSettings);
             if (config.Advanced.RequireAuth == RequireAuthMode.Disabled)
                 RelayAuthSession.SignOut(HttpContext);
-            return Ok(new { status = "ok", scheduleStatus = ActionScheduleHelper.GetScheduleStatus(config, scheduledActionService) });
+            return Ok(
+                new
+                {
+                    status = "ok",
+                    scheduleStatus = ActionScheduleHelper.GetScheduleStatus(config, scheduledActionService),
+                    links = ConfigProvider.BuildProviderLinks(),
+                    userMappings = ConfigProvider.GetUserMappingUiData(userService),
+                }
+            );
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { status = "error", message = exception.Message });
+        }
+    }
+
+    /// <summary>Parses a pasted <c>/options/</c> provider link and applies matching provider settings to global configuration.</summary>
+    /// <param name="body">Request payload containing the pasted provider link.</param>
+    /// <returns>The count of imported settings, or 400 if invalid.</returns>
+    [HttpPost("config/import-link")]
+    public IActionResult ImportProviderLink([FromBody] ImportLinkRequest? body)
+    {
+        if (string.IsNullOrWhiteSpace(body?.Link))
+            return BadRequest(new { status = "error", message = "Invalid /options/ provider link." });
+
+        try
+        {
+            int importedCount = ConfigProvider.ImportProviderLink(body.Link);
+            if (importedCount <= 0)
+                return BadRequest(new { status = "error", message = "Invalid /options/ provider link." });
+
+            var current = ConfigProvider.GetSettings();
+            return Ok(
+                new
+                {
+                    status = "ok",
+                    importedCount,
+                    links = ConfigProvider.BuildProviderLinks(),
+                    scheduleStatus = ActionScheduleHelper.GetScheduleStatus(current, scheduledActionService),
+                    userMappings = ConfigProvider.GetUserMappingUiData(userService),
+                }
+            );
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new { status = "error", message = exception.Message });
+        }
+    }
+
+    /// <summary>Normalizes and persists watch-sync user mappings from structured visual rows or a raw pipe-delimited string.</summary>
+    /// <param name="body">Request payload containing structured rows or raw string input.</param>
+    /// <returns>The normalized user-mapping view model and schedule status.</returns>
+    [HttpPost("config/user-mappings")]
+    public IActionResult SaveUserMappings([FromBody] SaveUserMappingsRequest? body)
+    {
+        if (body == null)
+            return BadRequest(new { status = "error", message = "User mappings payload is required." });
+
+        try
+        {
+            var cloned = ConfigProvider.CloneSettings(ConfigProvider.GetSettings());
+            cloned.Automation.UserMappings =
+                body.Rows != null
+                    ? string.Join(
+                        "|",
+                        body.Rows.Select(static row => (User: row.ShokoUser?.Trim(), Plex: row.PlexUsers?.Trim()))
+                            .Where(static pair => !string.IsNullOrEmpty(pair.User) && !string.IsNullOrEmpty(pair.Plex))
+                            .Select(static pair => $"{pair.User},{pair.Plex}")
+                    )
+                    : body.Raw ?? string.Empty;
+
+            ConfigProvider.SaveSettings(cloned);
+            return Ok(
+                new
+                {
+                    status = "ok",
+                    userMappings = ConfigProvider.GetUserMappingUiData(userService),
+                    scheduleStatus = ActionScheduleHelper.GetScheduleStatus(cloned, scheduledActionService),
+                }
+            );
         }
         catch (ArgumentException exception)
         {

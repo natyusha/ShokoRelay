@@ -3,7 +3,7 @@
  * @description Dedicated logic for the Plex Auth and Automations on the Shoko Relay dashboard.
  */
 (() => {
-  const { base, configUrl, element, esc, fetchJson, unwrapConfig, saveSettings, getData, withButtonAction } = window._sr;
+  const { base, configUrl, element, fetchJson, unwrapConfig, saveSettings, getData, withButtonAction } = window._sr;
 
   /** @type {string} The unique identifier for the current Plex PIN request. */
   let plexPinId = "";
@@ -100,7 +100,13 @@
     }
 
     const settings = window._sr.syncConfig(unwrapConfig(response.data));
-    window._sr.updateScheduleIndicators?.(response.data?.scheduleStatus);
+    if (response.data?.links) window._sr.providerLinks = response.data.links;
+    if (response.data?.userMappings) {
+      window._sr.userMappingsData = response.data.userMappings;
+      window._sr.renderSyncUserMappings?.();
+    }
+    if (response.data?.scheduleStatus) window._sr.scheduleStatus = response.data.scheduleStatus;
+
     const plex = settings.PlexLibrary || {};
     const isLinked = !!plex.HasToken;
 
@@ -123,14 +129,7 @@
     }
 
     const libraryStatus = element("plex-libraries-status");
-    if (libraryStatus) {
-      const libraries = plex.DiscoveredLibraries || [];
-      const count = libraries.length;
-      let text = "0 Relay Libraries";
-      if (count === 1) text = "1 Relay Library";
-      else if (count > 1) text = `${count} Relay Libraries`;
-      libraryStatus.textContent = text;
-    }
+    if (libraryStatus) libraryStatus.textContent = plex.StatusText || "0 Relay Libraries";
 
     const librariesSelect = element("plex-libraries-select");
     if (librariesSelect) {
@@ -144,13 +143,10 @@
         else librariesSelect.removeAttribute("title");
       } else {
         librariesSelect.disabled = false;
-        libraries.forEach((library, index) => {
-          const serverName = library.ServerName || "Plex";
-          librariesSelect.add(new Option(`${esc(serverName)} ❯ ${esc(library.Title)} ❯ ${esc(library.Agent || "Unknown Agent")}`, String(index)));
-        });
+        libraries.forEach((library, index) => librariesSelect.add(new Option(library.DisplayLabel || library.Title, String(index))));
 
         /**
-         * Updates the discovered libraries dropdown tooltip with the selected library's server URL and agent identifier.
+         * Updates the discovered libraries dropdown tooltip with the selected library's server URL.
          * @returns {void}
          */
         const updateLibraryTooltip = () => {
@@ -165,8 +161,7 @@
       }
     }
 
-    // Resolve the Plex Web App link dynamically from discovered targets
-    const plexWebUrl = settings.Advanced?.PlexServerUrl || plex.DiscoveredLibraries?.[0]?.ServerUrl || plex.DiscoveredServers?.[0]?.PreferredUri || "";
+    const plexWebUrl = plex.WebUrl || "";
     const webLink = element("plex-web-link");
     if (webLink) {
       webLink.onclick = () => plexWebUrl && window.open(plexWebUrl, "_blank", "noopener,noreferrer");
