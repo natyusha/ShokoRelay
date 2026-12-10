@@ -123,6 +123,17 @@
               <svg class="icon-svg"><use href="img/icons.svg#clock-star-four-points-outline"></use></svg>
               Automation Controls
             </h2>
+            <a
+              id="shoko-scheduled-actions-link"
+              href="{{ ShokoBase }}/webui/settings/scheduled-actions"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="img-btn"
+              title="Open Shoko Scheduled Actions"
+              aria-label="Open Shoko Scheduled Actions"
+            >
+              <svg class="icon-svg"><use href="img/icons.svg#wrench-clock"></use></svg>
+            </a>
             <button
               id="{{ TaskPlexAutomationRun }}"
               class="img-btn plex-auth"
@@ -199,13 +210,7 @@
             </a>
           </div>
           <div class="full">
-            <div>
-              <label for="vfs-filter">Filter by SeriesID</label>
-              <input id="vfs-filter" type="text" placeholder="comma separated; prefix 'a' for AniDB" />
-            </div>
-          </div>
-          <div class="full">
-            <button id="{{ TaskVfsBuild }}" data-relay-endpoint="/vfs" data-relay-label="VFS Generation" data-relay-params="getVfsParams" data-relay-persist-if-empty="#vfs-filter">Generate</button>
+            <button id="{{ TaskVfsBuild }}" data-relay-endpoint="/vfs" data-relay-label="VFS Generation" data-relay-params="getVfsParams" data-relay-persist="true">Generate</button>
             <button id="{{ TaskVfsAudit }}" class="w46-button" title="VFS Audit" data-relay-endpoint="/vfs/audit" data-relay-label="VFS Audit" data-relay-persist="true">
               <svg class="icon-svg"><use href="img/icons.svg#database-check-outline"></use></svg>
             </button>
@@ -235,21 +240,7 @@
             </a>
           </div>
           <div class="full">
-            <div>
-              <label for="at-filter-map">Filter by SeriesID</label>
-              <input id="at-filter-map" type="text" placeholder="comma separated; prefix 'a' for AniDB" />
-            </div>
-          </div>
-          <div class="full">
-            <button
-              id="{{ TaskAtVfsBuild }}"
-              data-relay-endpoint="/animethemes/vfs/build"
-              data-relay-label="AnimeThemes Generation"
-              data-relay-params="getAtMapParams"
-              data-relay-persist-if-empty="#at-filter-map"
-            >
-              Generate
-            </button>
+            <button id="{{ TaskAtVfsBuild }}" data-relay-endpoint="/animethemes/vfs/build" data-relay-label="AnimeThemes Generation" data-relay-persist="true">Generate</button>
             <button id="at-map-import" class="w46-button" title="Import Curated Mapping File" data-relay-endpoint="/animethemes/vfs/import" data-relay-method="POST" data-relay-label="AnimeThemes Import">
               <svg class="icon-svg"><use href="img/icons.svg#database-import-outline"></use></svg>
             </button>

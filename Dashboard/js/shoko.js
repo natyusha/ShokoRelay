@@ -12,9 +12,7 @@
    */
   window._sr.getVfsParams = () => {
     const params = new URLSearchParams();
-    const filter = element("vfs-filter")?.value;
     const clean = element("vfs-clean")?.getAttribute("aria-pressed") === "true";
-    if (filter) params.set("filter", filter);
     params.set("clean", clean);
     params.set("run", "true");
     return params;
@@ -404,6 +402,5 @@
   if (syncUsersSelect) syncUsersSelect.addEventListener("change", () => window._sr.updateControlStates?.());
 
   initSyncWatchedModal();
-  window._sr.bindSeriesFilterSanitizer("vfs-filter");
   // #endregion
 })();

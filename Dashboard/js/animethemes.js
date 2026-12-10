@@ -27,16 +27,6 @@
     ["seasonal", "force", "batch"].forEach((toggle) => element(`at-mp3-${toggle}`)?.getAttribute("aria-pressed") === "true" && params.set(toggle, "true"));
     return params;
   };
-
-  /**
-   * Collects VFS mapping parameters for the Action Dispatcher.
-   * @returns {URLSearchParams} The compiled parameters.
-   */
-  window._sr.getAtMapParams = () => {
-    const params = new URLSearchParams();
-    setIfNotEmpty(params, "filter", element("at-filter-map")?.value);
-    return params;
-  };
   // #endregion
 
   // #region MP3 - State and UI
@@ -385,7 +375,7 @@
 
   // #region Initialization
   /**
-   * Initializes real-time input sanitization event listeners for the Slug, Offset, and Filter fields.
+   * Initializes real-time input sanitization event listeners for the Slug and Offset fields.
    * @returns {void}
    */
   function initAtSanitizers() {
@@ -402,8 +392,6 @@
         offsetInput.value = offsetInput.value.replace(/[^0-9]/g, "");
       };
     }
-
-    window._sr.bindSeriesFilterSanitizer("at-filter-map");
   }
 
   initToggle("at-mp3-seasonal", false);

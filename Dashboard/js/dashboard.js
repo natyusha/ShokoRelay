@@ -143,9 +143,8 @@
 
           const status = (result.status || result.Status || "").toLowerCase();
           const isOk = status === "ok" || status === "cancelled";
-          const filterInput = button?.dataset.relayPersistIfEmpty ? document.querySelector(button.dataset.relayPersistIfEmpty) : null;
 
-          toastOperation({ isOk, data: result }, button?.dataset.relayLabel || taskName.replace(/-/g, " "), { hideOnSucceed: filterInput?.value?.trim() ? TOAST_MS : 0, key: taskName });
+          toastOperation({ isOk, data: result }, button?.dataset.relayLabel || taskName.replace(/-/g, " "), { hideOnSucceed: 0, key: taskName });
           if (resultId) markTaskResultSeen(taskName, resultId);
           hasNewReports = true;
           if (taskName === window._sr.tasks.plexAuthRefresh) window._sr.refreshPlexState?.();
@@ -251,7 +250,6 @@
       const paramFnName = button.dataset.relayParams;
       const method = button.dataset.relayMethod || "GET";
       const persistAttr = button.dataset.relayPersist === "true";
-      const persistIfEmptySelector = button.dataset.relayPersistIfEmpty;
 
       if (endpoint) {
         const useDryRun = forceDryRun || isDryRunMode;
@@ -264,11 +262,7 @@
           if (paramString) url += (url.includes("?") ? "&" : "?") + paramString;
         }
         if (MANAGED_TASK_IDS.includes(button.id)) url += (url.includes("?") ? "&" : "?") + "queue=true";
-        let hideOnSucceed = persistAttr || useDryRun ? 0 : TOAST_MS;
-        if (persistIfEmptySelector) {
-          const input = document.querySelector(persistIfEmptySelector);
-          if (input && !input.value.trim()) hideOnSucceed = 0;
-        }
+        const hideOnSucceed = persistAttr || useDryRun ? 0 : TOAST_MS;
         const response = await fetchJson(url, { method });
         toastOperation(response, label, { hideOnSucceed, key: MANAGED_TASK_IDS.includes(button.id) ? button.id : label });
         if (button.id === window._sr.tasks.plexAuthRefresh && response.isOk && response.data?.status !== "queued") window._sr.refreshPlexState?.();

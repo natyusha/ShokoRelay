@@ -597,18 +597,6 @@
      * @returns {string} The next mode in sequence.
      */
     cycleMode: (current, modes, direction = 1) => modes[(modes.indexOf(current) + direction + modes.length) % modes.length],
-    /**
-     * Attaches real-time input sanitization restricting a series filter field to IDs, 'a' AniDB prefixes, commas, and whitespace.
-     * @param {HTMLInputElement|string} target - The input element or its DOM id.
-     * @returns {void}
-     */
-    bindSeriesFilterSanitizer: (target) => {
-      const inputElement = typeof target === "string" ? element(target) : target;
-      if (inputElement)
-        inputElement.oninput = () => {
-          inputElement.value = inputElement.value.replace(/[^aA0-9,\s]/g, "").toLowerCase();
-        };
-    },
   });
   // #endregion
 
