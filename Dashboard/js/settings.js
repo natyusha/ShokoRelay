@@ -194,21 +194,27 @@
       inputElement.disabled = isDisabled;
       wrapper?.classList.toggle("schedule-overridden", isTrumped);
 
-      let trumpedTooltip = "";
-      if (isTrumped) {
-        const nextRunDate = statusEntry.nextRunAt ? new Date(statusEntry.nextRunAt) : null;
-        const nextRunText = nextRunDate && !Number.isNaN(nextRunDate.getTime()) ? ` Next run: ${nextRunDate.toLocaleString()}.` : "";
-        trumpedTooltip = `${statusEntry.tooltip || "Overridden in Shoko Scheduled Actions."}${nextRunText}`;
-      }
+      const nextRunDate = statusEntry?.nextRunAt ? new Date(statusEntry.nextRunAt) : null;
+      const nextRunText = nextRunDate && !Number.isNaN(nextRunDate.getTime()) ? `\nNext run: ${nextRunDate.toLocaleString()}` : "";
+      const trumpedTooltip = isTrumped ? `${statusEntry.tooltip || "Overridden in Shoko Scheduled Actions"}${nextRunText}` : "";
 
       if (label) {
         if (label.dataset.baseTooltip === undefined) label.dataset.baseTooltip = label.dataset.tooltipText || label.getAttribute("title") || "";
-        const labelText = isTrumped ? `${label.dataset.baseTooltip} — ${trumpedTooltip}` : label.dataset.baseTooltip;
+        const labelText = isTrumped ? `${label.dataset.baseTooltip} ❯ ${trumpedTooltip}` : `${label.dataset.baseTooltip}${nextRunText}`;
         if (label.dataset.tooltipText !== undefined) label.dataset.tooltipText = labelText;
         else label.title = labelText;
       }
 
-      setControlHint(inputElement, isDisabled, isTrumped ? trumpedTooltip : requiresPlex ? "Requires Plex Authentication" : "Requires Sync Users to be Selected");
+      const inputTip = !isDisabled && nextRunText ? nextRunText.trimStart() : "";
+      if (inputTip) {
+        if (inputElement.dataset.tooltipText !== undefined) inputElement.dataset.tooltipText = inputTip;
+        else inputElement.title = inputTip;
+      } else {
+        delete inputElement.dataset.tooltipText;
+        inputElement.removeAttribute("title");
+      }
+
+      setControlHint(inputElement, isDisabled, isTrumped ? trumpedTooltip : `${requiresPlex ? "Requires Plex Authentication" : "Requires Sync Users to be Selected"}${nextRunText}`);
     }
 
     const overridesBtn = element("vfs-overrides");

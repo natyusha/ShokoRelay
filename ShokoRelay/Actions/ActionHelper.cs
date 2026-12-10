@@ -48,7 +48,7 @@ public static class ActionScheduleHelper
                 overridden,
                 triggerCount = actionInfo?.Triggers.Count ?? 0,
                 nextRunAt = actionInfo?.NextRunAt,
-                tooltip = overridden ? "Overridden in Shoko Scheduled Actions (set to Manual Only in Shoko WebUI to manage here)." : null,
+                tooltip = overridden ? "Overridden in Shoko Scheduled Actions\nSet to Manual Only in Shoko's WebUI to manage here." : null,
             };
         }
 

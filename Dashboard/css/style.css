@@ -308,6 +308,9 @@ label.shoko-checkbox input[type="checkbox"]:checked + .shoko-checkbox-icon .chec
 .tooltip-box.tooltip-truncate {
   max-width: min(480px, calc(100vw - 32px));
 }
+.rt-content {
+  white-space: pre-line;
+}
 .tooltip-truncate .rt-content {
   overflow: hidden;
   text-overflow: ellipsis;
