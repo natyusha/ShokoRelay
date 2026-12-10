@@ -1,0 +1,738 @@
+using System.Collections.Frozen;
+using Shoko.Abstractions.FileSystem;
+using ShokoRelay.Sync;
+
+namespace ShokoRelay.Vfs;
+
+public partial class VfsWatcher
+{
+    #region Sidecar Watcher Setup
+
+    /// <summary>Debounced delay before running Plex/Shoko updates after local collection image changes.</summary>
+    private static readonly TimeSpan s_collectionDebounce = TimeSpan.FromSeconds(5);
+
+    /// <summary>Polling interval used in <see cref="SidecarWatchMode.Polling"/> mode or when filesystem watchers fail.</summary>
+    private static readonly TimeSpan s_fastPollingInterval = TimeSpan.FromMinutes(5);
+
+    /// <summary>Conservative reconciliation interval used in <see cref="SidecarWatchMode.Automatic"/> mode to catch remote NAS/SMB/NFS updates.</summary>
+    private static readonly TimeSpan s_automaticReconcileInterval = TimeSpan.FromMinutes(30);
+
+    /// <summary>All non-video local sidecar extensions recognized by Plex metadata and local assets.</summary>
+    private static readonly FrozenSet<string> s_sidecarExtensions = PlexConstants
+        .LocalMediaAssets.Artwork.Keys.Concat(PlexConstants.LocalMediaAssets.SeriesMetadata)
+        .Concat(PlexConstants.LocalMediaAssets.EpisodeMetadata)
+        .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>All known hyphenated suffixes for local collection images ordered longest-first for base name extraction.</summary>
+    private static readonly string[] s_collectionImageSuffixes =
+    [
+        .. PlexConstants.CollectionImageConfigs.SelectMany(static config => config.Suffixes).Where(static suffix => !string.IsNullOrEmpty(suffix)).OrderByDescending(static suffix => suffix.Length),
+    ];
+
+    /// <summary>Paths temporarily suppressed from sidecar events (e.g. plugin-generated <c>Theme.mp3</c> writes).</summary>
+    private static readonly ConcurrentDictionary<string, long> s_suppressedSidecarPaths = new(VfsShared.PathComparer);
+
+    /// <summary>Synchronizes starting, stopping, and reconfiguring sidecar watchers and polling loops.</summary>
+    private readonly Lock _sidecarGate = new();
+
+    /// <summary>Active OS filesystem watchers keyed by root directory path.</summary>
+    private readonly List<FileSystemWatcher> _sidecarWatchers = [];
+
+    /// <summary>Active cancellation source controlling the background sidecar polling loop.</summary>
+    private CancellationTokenSource? _sidecarPollCts;
+
+    /// <summary>Active cancellation source controlling the debounced <c>!CollectionImages</c> sync task.</summary>
+    private CancellationTokenSource? _collectionSyncCts;
+
+    /// <summary>Collection image file paths queued during the active debounce window.</summary>
+    private readonly ConcurrentDictionary<string, byte> _pendingCollectionImages = new(VfsShared.PathComparer);
+
+    /// <summary>Reverse directory index mapping physical video directories (and season-subfolder parents) to primary Shoko series IDs.</summary>
+    private Dictionary<string, HashSet<int>> _dirToSeriesIds = new(VfsShared.PathComparer);
+
+    /// <summary>Normalized physical managed folder roots excluded from sidecar-to-series fanout.</summary>
+    private HashSet<string> _managedRootSet = new(VfsShared.PathComparer);
+
+    /// <summary>Cached sidecar file timestamps keyed by path for differential polling.</summary>
+    private Dictionary<string, long> _sidecarPollSnapshot = new(VfsShared.PathComparer);
+
+    /// <summary>Cached <c>!CollectionImages</c> artwork timestamps keyed by path for differential polling.</summary>
+    private Dictionary<string, long> _collectionPollSnapshot = new(VfsShared.PathComparer);
+
+    /// <summary>Indicates whether the reverse directory index needs to be rebuilt on the next sidecar lookup.</summary>
+    private volatile bool _dirIndexDirty = true;
+
+    /// <summary>Indicates whether one or more OS filesystem watchers encountered an initialization or buffer error.</summary>
+    private volatile bool _watcherDegraded;
+
+    /// <summary>Temporarily suppresses sidecar watcher reactions for a plugin-written file path (such as <c>Theme.mp3</c>).</summary>
+    /// <param name="path">The absolute file path being written by the plugin.</param>
+    /// <param name="duration">Optional suppression duration (defaults to 15 seconds).</param>
+    public static void SuppressSidecarPath(string path, TimeSpan? duration = null)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return;
+
+        string normalized = VfsShared.TrimRoot(path, fullPath: true) ?? path;
+        long expiresAt = Environment.TickCount64 + (long)(duration ?? TimeSpan.FromSeconds(15)).TotalMilliseconds;
+        s_suppressedSidecarPaths[normalized] = expiresAt;
+    }
+
+    /// <summary>Marks the cached directory-to-series index as stale so the next sidecar check refreshes it.</summary>
+    private void MarkSidecarIndexDirty() => _dirIndexDirty = true;
+
+    /// <summary>Reloads sidecar watchers and polling according to the active <see cref="AdvancedConfig.SidecarWatchMode"/> and exclusions.</summary>
+    public void ReconfigureSidecars()
+    {
+        if (Volatile.Read(ref _isRunning) == 0)
+            return;
+
+        StopSidecarWatcher();
+        StartSidecarWatcher();
+    }
+
+    #endregion
+
+    #region Sidecar Lifecycle
+
+    /// <summary>Starts filesystem watchers and/or polling tasks for local sidecar and <c>!CollectionImages</c> files.</summary>
+    private void StartSidecarWatcher()
+    {
+        var mode = Settings.Advanced.SidecarWatchMode;
+        if (mode == SidecarWatchMode.Disabled)
+            return;
+
+        lock (_sidecarGate)
+        {
+            if (Volatile.Read(ref _isRunning) == 0 || _stopCts is not { IsCancellationRequested: false } stopCts)
+                return;
+
+            _watcherDegraded = false;
+            _dirIndexDirty = true;
+
+            if (mode is SidecarWatchMode.Automatic or SidecarWatchMode.Watcher)
+            {
+                var managedRoots = VfsShared.GetManagedFolderPaths(videoService, onlyVfsEnabled: true, requireExists: true, fileSystem: fileSystem);
+                foreach (var root in managedRoots)
+                    TryAttachWatcher(root, includeSubdirectories: true, isCollectionDir: false);
+
+                if (VfsShared.ResolveCollectionImagesAbsolutePath() is { } absCollectionDir && (fileSystem.DirectoryExists(absCollectionDir) || Directory.Exists(absCollectionDir)))
+                    TryAttachWatcher(absCollectionDir, includeSubdirectories: false, isCollectionDir: true);
+
+                if (_sidecarWatchers.Count > 0)
+                    logger.LogInformation("VFS: SidecarWatcher -> Watching {Count} directory root(s) (Mode: {Mode})", _sidecarWatchers.Count, mode);
+            }
+
+            if (mode is SidecarWatchMode.Automatic or SidecarWatchMode.Polling || (mode == SidecarWatchMode.Watcher && _watcherDegraded))
+            {
+                _sidecarPollCts = CancellationTokenSource.CreateLinkedTokenSource(stopCts.Token);
+                var pollToken = _sidecarPollCts.Token;
+                VfsShared.RunDetached(() => RunSidecarPollingLoopAsync(pollToken));
+            }
+        }
+    }
+
+    /// <summary>Stops and disposes all active sidecar filesystem watchers, polling loops, and collection debouncers.</summary>
+    private void StopSidecarWatcher()
+    {
+        lock (_sidecarGate)
+        {
+            foreach (var watcher in _sidecarWatchers)
+                try
+                {
+                    watcher.EnableRaisingEvents = false;
+                    watcher.Dispose();
+                }
+                catch { }
+            _sidecarWatchers.Clear();
+
+            if (_sidecarPollCts != null)
+            {
+                try
+                {
+                    _sidecarPollCts.Cancel();
+                    _sidecarPollCts.Dispose();
+                }
+                catch { }
+                _sidecarPollCts = null;
+            }
+
+            if (_collectionSyncCts != null)
+            {
+                try
+                {
+                    _collectionSyncCts.Cancel();
+                    _collectionSyncCts.Dispose();
+                }
+                catch { }
+                _collectionSyncCts = null;
+            }
+        }
+    }
+
+    /// <summary>Attempts to attach a <see cref="FileSystemWatcher"/> to <paramref name="rootPath"/> while handling OS watch limits gracefully.</summary>
+    /// <param name="rootPath">The physical root directory to watch.</param>
+    /// <param name="includeSubdirectories">Whether to monitor nested subdirectories recursively.</param>
+    /// <param name="isCollectionDir">Whether the watched root is an external absolute <c>!CollectionImages</c> directory.</param>
+    private void TryAttachWatcher(string rootPath, bool includeSubdirectories, bool isCollectionDir)
+    {
+        string? trimmedRoot = VfsShared.TrimRoot(rootPath);
+        if (string.IsNullOrWhiteSpace(trimmedRoot))
+            return;
+
+        try
+        {
+            var watcher = new FileSystemWatcher(trimmedRoot)
+            {
+                IncludeSubdirectories = includeSubdirectories,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite,
+                InternalBufferSize = 65536,
+            };
+
+            void HandlePathEvent(string fullPath, bool canBeDirectory)
+            {
+                if (isCollectionDir)
+                    OnCollectionWatcherEvent(fullPath);
+                else
+                    OnManagedWatcherEvent(fullPath, canBeDirectory);
+            }
+
+            watcher.Created += (_, eventArgs) => HandlePathEvent(eventArgs.FullPath, true);
+            watcher.Deleted += (_, eventArgs) => HandlePathEvent(eventArgs.FullPath, true);
+            watcher.Changed += (_, eventArgs) => HandlePathEvent(eventArgs.FullPath, false);
+            watcher.Renamed += (_, eventArgs) =>
+            {
+                HandlePathEvent(eventArgs.OldFullPath, true);
+                HandlePathEvent(eventArgs.FullPath, true);
+            };
+            watcher.Error += (_, eventArgs) =>
+            {
+                _watcherDegraded = true;
+                logger.LogWarning(eventArgs.GetException(), "VFS: SidecarWatcher error on '{Root}' -> falling back to periodic sidecar checks", trimmedRoot);
+            };
+
+            watcher.EnableRaisingEvents = true;
+            _sidecarWatchers.Add(watcher);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _watcherDegraded = true;
+            logger.LogWarning(exception, "VFS: Failed to start FileSystemWatcher for '{Root}' (e.g. inotify limit or offline mount) -> using polling fallback", trimmedRoot);
+        }
+    }
+
+    #endregion
+
+    #region Watcher Event Routing
+
+    /// <summary>Evaluates a filesystem event inside a managed folder and queues affected series or collection updates.</summary>
+    /// <param name="fullPath">The changed file or directory path.</param>
+    /// <param name="canBeDirectory">Whether the event may represent a directory creation, rename, or deletion.</param>
+    private void OnManagedWatcherEvent(string fullPath, bool canBeDirectory)
+    {
+        if (Volatile.Read(ref _isRunning) == 0 || string.IsNullOrWhiteSpace(fullPath) || IsSuppressedOrTempPath(fullPath))
+            return;
+
+        if (IsUnderCollectionImagesDir(fullPath))
+        {
+            OnCollectionWatcherEvent(fullPath);
+            return;
+        }
+
+        var settings = Settings;
+        if (settings.Advanced.SidecarWatchMode == SidecarWatchMode.Disabled)
+            return;
+
+        bool isDir = canBeDirectory && (fileSystem.DirectoryExists(fullPath) || Directory.Exists(fullPath));
+        if (VfsShared.IsPathIgnored(fullPath, videoService, settings, isDirectory: isDir, fileSystem: fileSystem, ignorePlexLocalExtras: false))
+            return;
+
+        if (!IsRelevantSidecarPath(fullPath, isDir, canBeDirectory, settings))
+            return;
+
+        var seriesIds = ResolveSeriesIdsForSidecar(fullPath);
+        if (seriesIds.Count == 0)
+            return;
+
+        logger.LogDebug("VFS: Sidecar change detected -> '{Path}' (Series: {SeriesIds})", fullPath, string.Join(", ", seriesIds));
+        EnqueueSeries(seriesIds, invalidateMetadata: true, fromSidecar: true);
+    }
+
+    /// <summary>Evaluates an artwork change inside a <c>!CollectionImages</c> directory and triggers a debounced collection refresh.</summary>
+    /// <param name="fullPath">The changed file path inside a <c>!CollectionImages</c> folder.</param>
+    private void OnCollectionWatcherEvent(string fullPath)
+    {
+        if (Volatile.Read(ref _isRunning) == 0 || string.IsNullOrWhiteSpace(fullPath) || IsSuppressedOrTempPath(fullPath))
+            return;
+
+        string extension = Path.GetExtension(fullPath);
+        if (string.IsNullOrEmpty(extension) || !PlexConstants.LocalMediaAssets.Artwork.ContainsKey(extension))
+            return;
+
+        _pendingCollectionImages[fullPath] = 0;
+        ScheduleDebouncedCollectionSync();
+    }
+
+    /// <summary>Determines whether a changed path represents a plugin-suppressed write, temporary file, or hidden dot-file.</summary>
+    /// <param name="fullPath">The path to check.</param>
+    /// <returns><c>true</c> if the path should be ignored.</returns>
+    private static bool IsSuppressedOrTempPath(string fullPath)
+    {
+        string fileName = Path.GetFileName(fullPath);
+        if (string.IsNullOrWhiteSpace(fileName) || fileName.StartsWith('.') || fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".part", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        string normalized = VfsShared.TrimRoot(fullPath, fullPath: true) ?? fullPath;
+        if (s_suppressedSidecarPaths.TryGetValue(normalized, out long expiresAt))
+        {
+            if (Environment.TickCount64 <= expiresAt)
+                return true;
+            s_suppressedSidecarPaths.TryRemove(new KeyValuePair<string, long>(normalized, expiresAt));
+        }
+
+        return false;
+    }
+
+    /// <summary>Determines whether <paramref name="fullPath"/> lies within an active <c>!CollectionImages</c> directory.</summary>
+    /// <param name="fullPath">The path to test.</param>
+    /// <returns><c>true</c> if the path resides inside a <c>!CollectionImages</c> directory.</returns>
+    private bool IsUnderCollectionImagesDir(string fullPath) => GetCollectionImageDirs().Any(dir => VfsShared.IsPathUnderDirectory(fullPath, dir));
+
+    /// <summary>Determines whether a changed path matches supported <see cref="PlexConstants.LocalMediaAssets"/> sidecar types, attachment folders, or Plex local extras.</summary>
+    /// <param name="fullPath">The changed filesystem path.</param>
+    /// <param name="isDir">Whether the path currently exists on disk as a directory.</param>
+    /// <param name="canBeDirectory">Whether the event source permits directory renames/deletions.</param>
+    /// <param name="settings">Active relay configuration.</param>
+    /// <returns><c>true</c> if the path can affect VFS sidecar links.</returns>
+    private bool IsRelevantSidecarPath(string fullPath, bool isDir, bool canBeDirectory, RelayConfig settings)
+    {
+        if (isDir)
+            return true;
+
+        string fileName = Path.GetFileName(fullPath);
+        string extension = Path.GetExtension(fileName);
+
+        if (string.IsNullOrEmpty(extension))
+            return canBeDirectory;
+
+        // Ignore standard Shoko-managed videos (handled by IVideoService), unless they represent Plex local extras
+        return videoService.IsAllowedVideoExtension(fullPath)
+            ? settings.Advanced.PlexLocalExtras && (IsUnderLocalExtraDir(fullPath) || VfsHelper.IsLocalExtraFile(Path.GetFileNameWithoutExtension(fileName), out _))
+            : s_sidecarExtensions.Contains(extension) || IsUnderAttachmentDir(fullPath);
+    }
+
+    /// <summary>Checks whether any ancestor segment of <paramref name="fullPath"/> ends with a Plex attachment folder suffix.</summary>
+    /// <param name="fullPath">The file path to inspect.</param>
+    /// <returns><c>true</c> if inside an attachment directory.</returns>
+    private static bool IsUnderAttachmentDir(string fullPath)
+    {
+        for (string? dir = Path.GetDirectoryName(fullPath); !string.IsNullOrEmpty(dir); dir = Path.GetDirectoryName(dir))
+        {
+            string name = Path.GetFileName(dir);
+            if (string.IsNullOrEmpty(name))
+                break;
+            if (PlexConstants.LocalMediaAssets.AttachmentFolderSuffixes.Any(suffix => name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Checks whether any ancestor directory segment of <paramref name="fullPath"/> matches a Plex local extra directory.</summary>
+    /// <param name="fullPath">The file path to inspect.</param>
+    /// <returns><c>true</c> if inside a Plex local extra folder.</returns>
+    private static bool IsUnderLocalExtraDir(string fullPath)
+    {
+        for (string? dir = Path.GetDirectoryName(fullPath); !string.IsNullOrEmpty(dir); dir = Path.GetDirectoryName(dir))
+        {
+            string name = Path.GetFileName(dir);
+            if (string.IsNullOrEmpty(name))
+                break;
+            if (VfsHelper.LocalExtraDirRegex().IsMatch(name))
+                return true;
+        }
+        return false;
+    }
+
+    #endregion
+
+    #region Directory Index & Polling
+
+    /// <summary>Resolves primary Shoko series IDs associated with the directory containing <paramref name="fullPath"/>.</summary>
+    /// <param name="fullPath">The changed file or directory path.</param>
+    /// <returns>The resolved primary Shoko series IDs.</returns>
+    private List<int> ResolveSeriesIdsForSidecar(string fullPath)
+    {
+        EnsureSidecarDirectoryIndex();
+
+        string? startDir = VfsShared.TrimRoot(Path.GetDirectoryName(fullPath));
+        for (string? current = startDir; !string.IsNullOrEmpty(current); current = VfsShared.TrimRoot(Path.GetDirectoryName(current)))
+        {
+            if (_managedRootSet.Contains(current))
+                break;
+
+            if (_dirToSeriesIds.TryGetValue(current, out var ids))
+                return ids.Count > 10 ? FilterMixedDirectorySeriesIds(fullPath, ids) : [.. ids];
+        }
+
+        return [];
+    }
+
+    /// <summary>Filters a large multi-series directory down to series whose video files share the sidecar's base filename.</summary>
+    /// <param name="sidecarPath">The changed sidecar file path.</param>
+    /// <param name="candidateIds">Candidate series IDs residing in the shared directory.</param>
+    /// <returns>Matching primary series IDs, or empty if no specific video matched.</returns>
+    private List<int> FilterMixedDirectorySeriesIds(string sidecarPath, HashSet<int> candidateIds)
+    {
+        string sidecarName = Path.GetFileNameWithoutExtension(sidecarPath);
+        if (string.IsNullOrEmpty(sidecarName))
+            return [];
+
+        var matched = new HashSet<int>();
+        foreach (var videoFile in videoService.GetAllVideoFiles() ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(videoFile.Path))
+                continue;
+
+            string videoBase = Path.GetFileNameWithoutExtension(videoFile.Path);
+            if (!sidecarName.StartsWith(videoBase, VfsShared.PathComparison))
+                continue;
+
+            foreach (var series in videoFile.Video?.Series ?? [])
+            {
+                int primaryId = series.GetPrimaryId(metadataService);
+                if (candidateIds.Contains(primaryId))
+                    matched.Add(primaryId);
+            }
+        }
+        return [.. matched];
+    }
+
+    /// <summary>Rebuilds the reverse directory-to-series lookup cache from active Shoko video files when dirty.</summary>
+    private void EnsureSidecarDirectoryIndex()
+    {
+        if (!_dirIndexDirty)
+            return;
+
+        lock (_sidecarGate)
+        {
+            if (!_dirIndexDirty)
+                return;
+
+            var dirMap = new Dictionary<string, HashSet<int>>(VfsShared.PathComparer);
+            var rootSet = new HashSet<string>(VfsShared.PathComparer);
+
+            foreach (var folder in videoService.GetAllManagedFolders() ?? [])
+                if (VfsShared.IsVfsEnabledFolder(folder) && VfsShared.TrimRoot(folder.Path) is { Length: > 0 } managedRoot)
+                    rootSet.Add(managedRoot);
+
+            foreach (var videoFile in videoService.GetAllVideoFiles() ?? [])
+            {
+                if (string.IsNullOrWhiteSpace(videoFile.Path) || !VfsShared.IsVfsEnabledFolder(videoFile.ManagedFolder))
+                    continue;
+
+                var primaryIds = videoFile.Video?.Series?.Select(series => series.GetPrimaryId(metadataService)).Distinct().ToList();
+                if (primaryIds is not { Count: > 0 })
+                    continue;
+
+                string? managedRoot = VfsShared.TrimRoot(videoFile.ManagedFolder.Path);
+                string? dir = VfsShared.TrimRoot(Path.GetDirectoryName(videoFile.Path));
+                if (string.IsNullOrEmpty(dir) || (!string.IsNullOrEmpty(managedRoot) && string.Equals(dir, managedRoot, VfsShared.PathComparison)))
+                    continue;
+
+                if (!dirMap.TryGetValue(dir, out var dirSet))
+                    dirMap[dir] = dirSet = [];
+                foreach (int id in primaryIds)
+                    dirSet.Add(id);
+
+                if (
+                    VfsHelper.IsSeasonSubfolder(Path.GetFileName(dir))
+                    && VfsShared.TrimRoot(Path.GetDirectoryName(dir)) is { Length: > 0 } parentDir
+                    && (string.IsNullOrEmpty(managedRoot) || !string.Equals(parentDir, managedRoot, VfsShared.PathComparison))
+                )
+                {
+                    if (!dirMap.TryGetValue(parentDir, out var parentSet))
+                        dirMap[parentDir] = parentSet = [];
+                    foreach (int id in primaryIds)
+                        parentSet.Add(id);
+                }
+            }
+
+            _managedRootSet = rootSet;
+            _dirToSeriesIds = dirMap;
+            _dirIndexDirty = false;
+        }
+    }
+
+    /// <summary>Periodically scans tracked series directories and <c>!CollectionImages</c> for changes missed by filesystem watchers (such as SMB/NFS mounts).</summary>
+    /// <param name="pollToken">Cancellation token signaled when sidecar watching stops.</param>
+    private async Task RunSidecarPollingLoopAsync(CancellationToken pollToken)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10), pollToken).ConfigureAwait(false);
+            (_sidecarPollSnapshot, _collectionPollSnapshot) = CaptureSidecarSnapshots(pollToken);
+
+            while (!pollToken.IsCancellationRequested)
+            {
+                var interval = Settings.Advanced.SidecarWatchMode == SidecarWatchMode.Polling || _watcherDegraded ? s_fastPollingInterval : s_automaticReconcileInterval;
+                await Task.Delay(interval, pollToken).ConfigureAwait(false);
+
+                var (currentSidecars, currentCollectionImages) = CaptureSidecarSnapshots(pollToken);
+                var affectedSeriesIds = new HashSet<int>();
+
+                foreach (var (filePath, ticks) in currentSidecars)
+                    if (!_sidecarPollSnapshot.TryGetValue(filePath, out long oldTicks) || oldTicks != ticks)
+                        foreach (int id in ResolveSeriesIdsForSidecar(filePath))
+                            affectedSeriesIds.Add(id);
+
+                foreach (var (filePath, _) in _sidecarPollSnapshot)
+                    if (!currentSidecars.ContainsKey(filePath))
+                        foreach (int id in ResolveSeriesIdsForSidecar(filePath))
+                            affectedSeriesIds.Add(id);
+
+                bool collectionChanged = false;
+                foreach (var (filePath, ticks) in currentCollectionImages)
+                    if (!_collectionPollSnapshot.TryGetValue(filePath, out long oldTicks) || oldTicks != ticks)
+                    {
+                        _pendingCollectionImages[filePath] = 0;
+                        collectionChanged = true;
+                    }
+
+                foreach (var (filePath, _) in _collectionPollSnapshot)
+                    if (!currentCollectionImages.ContainsKey(filePath))
+                    {
+                        _pendingCollectionImages[filePath] = 0;
+                        collectionChanged = true;
+                    }
+
+                _sidecarPollSnapshot = currentSidecars;
+                _collectionPollSnapshot = currentCollectionImages;
+
+                if (affectedSeriesIds.Count > 0)
+                {
+                    logger.LogInformation("VFS: Sidecar poll detected updates for {Count} series -> queuing VFS refresh", affectedSeriesIds.Count);
+                    EnqueueSeries(affectedSeriesIds, invalidateMetadata: true, fromSidecar: true);
+                }
+
+                if (collectionChanged)
+                    ScheduleDebouncedCollectionSync();
+            }
+        }
+        catch (OperationCanceledException) when (pollToken.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception, "VFS: Sidecar polling loop terminated unexpectedly");
+        }
+    }
+
+    /// <summary>Captures current file write timestamps for all tracked sidecar files and <c>!CollectionImages</c> artwork.</summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>Dictionaries mapping sidecar and collection image file paths to their last write timestamp ticks.</returns>
+    private (Dictionary<string, long> Sidecars, Dictionary<string, long> CollectionImages) CaptureSidecarSnapshots(CancellationToken cancellationToken)
+    {
+        EnsureSidecarDirectoryIndex();
+        var settings = Settings;
+        var sidecars = new Dictionary<string, long>(VfsShared.PathComparer);
+        var collectionImages = new Dictionary<string, long>(VfsShared.PathComparer);
+        var listingOptions = new FileSystemListingOptions { Recursive = false };
+        var recursiveOptions = new FileSystemListingOptions { Recursive = true };
+
+        void RecordFile(Dictionary<string, long> target, string filePath, DateTime? timestamp = null)
+        {
+            long ticks = timestamp?.Ticks ?? 0;
+            if (ticks == 0)
+                try
+                {
+                    ticks = fileSystem.GetFileStat(filePath)?.LastWriteTime.Ticks ?? 0;
+                }
+                catch { }
+            target[filePath] = ticks;
+        }
+
+        foreach (var dir in _dirToSeriesIds.Keys.ToList())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!fileSystem.DirectoryExists(dir))
+                continue;
+
+            try
+            {
+                foreach (var entry in fileSystem.GetFileSystemEntries(dir, listingOptions, cancellationToken))
+                {
+                    if (entry.IsDirectory)
+                    {
+                        bool isAttach = PlexConstants.LocalMediaAssets.AttachmentFolderSuffixes.Any(suffix => entry.Name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+                        bool isLocalExtra = settings.Advanced.PlexLocalExtras && VfsHelper.LocalExtraDirRegex().IsMatch(entry.Name);
+                        if (!isAttach && !isLocalExtra)
+                            continue;
+
+                        if (VfsShared.IsPathIgnored(entry.Path, videoService, settings, isDirectory: true, fileSystem: fileSystem, ignorePlexLocalExtras: false))
+                            continue;
+
+                        foreach (var subEntry in fileSystem.GetFileEntries(entry.Path, recursiveOptions, cancellationToken))
+                            if (!IsSuppressedOrTempPath(subEntry.Path) && (isAttach || videoService.IsAllowedVideoExtension(subEntry.Path)))
+                                RecordFile(sidecars, subEntry.Path, subEntry.FileStat?.LastWriteTime);
+                        continue;
+                    }
+
+                    if (
+                        !IsSuppressedOrTempPath(entry.Path)
+                        && !VfsShared.IsPathIgnored(entry.Path, videoService, settings, isDirectory: false, fileSystem: fileSystem, ignorePlexLocalExtras: false)
+                        && IsRelevantSidecarPath(entry.Path, isDir: false, canBeDirectory: false, settings)
+                    )
+                        RecordFile(sidecars, entry.Path, entry.FileStat?.LastWriteTime);
+                }
+            }
+            catch { }
+        }
+
+        foreach (var colDir in GetCollectionImageDirs())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!fileSystem.DirectoryExists(colDir))
+                continue;
+
+            try
+            {
+                foreach (var entry in fileSystem.GetFileEntries(colDir, listingOptions, cancellationToken))
+                    if (!IsSuppressedOrTempPath(entry.Path) && PlexConstants.LocalMediaAssets.Artwork.ContainsKey(Path.GetExtension(entry.Path)))
+                        RecordFile(collectionImages, entry.Path, entry.FileStat?.LastWriteTime);
+            }
+            catch { }
+        }
+
+        return (sidecars, collectionImages);
+    }
+
+    #endregion
+
+    #region Collection Image Sync
+
+    /// <summary>Returns all active <c>!CollectionImages</c> directories across VFS-enabled managed folders or the configured absolute path.</summary>
+    /// <returns>Distinct existing or configured <c>!CollectionImages</c> directory paths.</returns>
+    private List<string> GetCollectionImageDirs()
+    {
+        if (VfsShared.ResolveCollectionImagesAbsolutePath() is { } absPath)
+            return [absPath];
+
+        string folderName = VfsShared.ResolveCollectionImagesFolderName();
+        return [.. VfsShared.GetManagedFolderPaths(videoService, onlyVfsEnabled: true).Select(root => Path.Combine(root, folderName)).Distinct(VfsShared.PathComparer)];
+    }
+
+    /// <summary>Schedules a debounced collection artwork update in response to <c>!CollectionImages</c> filesystem changes.</summary>
+    private void ScheduleDebouncedCollectionSync()
+    {
+        CancellationTokenSource cts;
+        lock (_sidecarGate)
+        {
+            if (Volatile.Read(ref _isRunning) == 0 || _stopCts is not { IsCancellationRequested: false } stopCts)
+                return;
+
+            cts = CancellationTokenSource.CreateLinkedTokenSource(stopCts.Token);
+            if (_collectionSyncCts != null)
+                try
+                {
+                    _collectionSyncCts.Cancel();
+                    _collectionSyncCts.Dispose();
+                }
+                catch { }
+            _collectionSyncCts = cts;
+        }
+
+        VfsShared.RunDetached(async () =>
+        {
+            try
+            {
+                await Task.Delay(s_collectionDebounce, cts.Token).ConfigureAwait(false);
+                var changedFiles = _pendingCollectionImages.Keys.ToList();
+                _pendingCollectionImages.Clear();
+                if (changedFiles.Count == 0)
+                    return;
+
+                var matchedSeries = ResolveSeriesForCollectionImages(changedFiles, out bool requiresFullScan);
+                var targetSeries = requiresFullScan ? null : matchedSeries;
+                if (!requiresFullScan && matchedSeries.Count == 0)
+                    return;
+
+                await SyncHelper.SyncLock.WaitAsync(cts.Token).ConfigureAwait(false);
+                try
+                {
+                    if (plexClient.IsEnabled)
+                    {
+                        logger.LogInformation("VFS: Collection image change detected -> refreshing Plex collection artwork...");
+                        await collectionService.BuildCollectionsAsync(targetSeries, applyAssignment: false, clean: false, cancellationToken: cts.Token).ConfigureAwait(false);
+                    }
+
+                    if (Settings.Advanced.EnableImageSync)
+                    {
+                        var targetIds = targetSeries?.Select(series => series.LocalID).ToList();
+                        await imageSyncService.SyncImagesAsync(targetIds, cts.Token).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    SyncHelper.SyncLock.Release();
+                }
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+            catch (Exception exception)
+            {
+                logger.LogWarning(exception, "VFS: Failed to synchronize updated !CollectionImages artwork");
+            }
+        });
+    }
+
+    /// <summary>Attempts to map changed <c>!CollectionImages</c> filenames back to their owning Shoko groups' primary series.</summary>
+    /// <param name="imagePaths">Changed artwork file paths.</param>
+    /// <param name="requiresFullScan">Outputs <c>true</c> if any file could represent a smart collection or unmatched group name.</param>
+    /// <returns>Distinct primary series belonging to matched Shoko groups.</returns>
+    private List<IShokoSeries> ResolveSeriesForCollectionImages(IEnumerable<string> imagePaths, out bool requiresFullScan)
+    {
+        requiresFullScan = false;
+        var matchedSeries = new Dictionary<int, IShokoSeries>();
+        var groups = metadataService.GetAllShokoGroups()?.ToList() ?? [];
+
+        foreach (var path in imagePaths)
+        {
+            string baseName = Path.GetFileNameWithoutExtension(path);
+            foreach (var suffix in s_collectionImageSuffixes)
+                if (baseName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                {
+                    baseName = baseName[..^suffix.Length].Trim();
+                    break;
+                }
+
+            string normalizedKey = NormalizeCollectionFileKey(baseName);
+            IShokoGroup? matchedGroup = null;
+            if (int.TryParse(baseName.StartsWith("c", StringComparison.OrdinalIgnoreCase) ? baseName[1..] : baseName, out int groupId) && groupId > 0)
+                matchedGroup = metadataService.GetShokoGroupByID(groupId);
+
+            matchedGroup ??= groups.FirstOrDefault(group => NormalizeCollectionFileKey(TextHelper.ResolveCollectionTitle(group) ?? group.PreferredTitle?.Value ?? group.DefaultTitle?.Value) == normalizedKey);
+
+            if (matchedGroup == null)
+            {
+                requiresFullScan = true;
+                return [];
+            }
+
+            foreach (var series in matchedGroup.AllSeries)
+            {
+                int primaryId = OverrideHelper.GetPrimary(series.LocalID, metadataService);
+                if (metadataService.GetShokoSeriesByID(primaryId) is { } primarySeries)
+                    matchedSeries.TryAdd(primaryId, primarySeries);
+            }
+        }
+
+        return [.. matchedSeries.Values];
+    }
+
+    /// <summary>Normalizes a collection filename stem into a comparable lowercase key stripped of invalid filename characters.</summary>
+    /// <param name="value">The raw collection title or filename stem.</param>
+    /// <returns>A normalized lowercase key string.</returns>
+    private static string NormalizeCollectionFileKey(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? string.Empty
+            : TextHelper.CondenseSpaces(new string([.. value.Where(static character => !VfsHelper.InvalidFileNameChars.Contains(character))]).Trim()).ToLowerInvariant();
+
+    #endregion
+}

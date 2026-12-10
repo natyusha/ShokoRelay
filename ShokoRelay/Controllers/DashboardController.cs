@@ -30,6 +30,7 @@ namespace ShokoRelay.Controllers;
 /// <param name="userService">Shoko user service.</param>
 /// <param name="throttleService">Shoko throttle service.</param>
 /// <param name="queueScheduler">Shoko queue scheduler.</param>
+/// <param name="vfsWatcher">VFS filesystem and sidecar watcher.</param>
 /// <param name="logger">Logger instance.</param>
 [ApiController]
 [RelayAdminAuthorize]
@@ -45,6 +46,7 @@ public class DashboardController(
     IUserService userService,
     IAuthenticationThrottleService throttleService,
     IQueueScheduler queueScheduler,
+    VfsWatcher vfsWatcher,
     ILogger<DashboardController> logger
 ) : ShokoRelayBaseController(configProvider, metadataService, plexClient, logger)
 {
@@ -278,6 +280,7 @@ public class DashboardController(
             var previousSettings = ConfigProvider.GetSettings();
             ConfigProvider.SaveSettings(config);
             ActionScheduleHelper.SyncTriggers(config, scheduledActionService, previousSettings);
+            vfsWatcher.ReconfigureSidecars();
             if (config.Advanced.RequireAuth == RequireAuthMode.Disabled)
                 RelayAuthSession.SignOut(HttpContext);
             return Ok(

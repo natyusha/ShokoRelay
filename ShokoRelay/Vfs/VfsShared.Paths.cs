@@ -14,9 +14,10 @@ internal static partial class VfsShared
 
     /// <summary>Cached ignored folder names and multi-segment path exclusions for a specific configuration instance.</summary>
     /// <param name="Settings">The configuration instance this cache entry was built from.</param>
-    /// <param name="Names">Single-segment folder names to ignore.</param>
+    /// <param name="Names">Single-segment folder names to ignore including Plex local extra folders.</param>
+    /// <param name="BaseNames">Single-segment folder names to ignore excluding auto-added Plex local extra folders.</param>
     /// <param name="MultiSegments">Multi-segment relative path exclusions normalized with platform separators.</param>
-    private sealed record IgnoreCacheEntry(RelayConfig Settings, HashSet<string> Names, string[] MultiSegments);
+    private sealed record IgnoreCacheEntry(RelayConfig Settings, HashSet<string> Names, HashSet<string> BaseNames, string[] MultiSegments);
 
     /// <summary>The cached ignored folder names and multi-segment path exclusions resolved during the last lookup.</summary>
     private static volatile IgnoreCacheEntry? s_ignoreCache;
@@ -304,11 +305,11 @@ internal static partial class VfsShared
             if (s_ignoreCache is { } rechecked && ReferenceEquals(rechecked.Settings, settings))
                 return rechecked;
 
-            var ignored = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ResolveRootFolderName(settings), ResolveMovieRootFolderName(settings) };
+            var baseIgnored = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ResolveRootFolderName(settings), ResolveMovieRootFolderName(settings) };
             if (ResolveAnimeThemesAbsolutePath(settings) is null)
-                ignored.Add(ResolveAnimeThemesFolderName(settings));
+                baseIgnored.Add(ResolveAnimeThemesFolderName(settings));
             if (ResolveCollectionImagesAbsolutePath(settings) is null)
-                ignored.Add(ResolveCollectionImagesFolderName(settings));
+                baseIgnored.Add(ResolveCollectionImagesFolderName(settings));
             var multi = new List<string>();
             foreach (var folder in (settings.Advanced.FolderExclusions ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
@@ -316,8 +317,10 @@ internal static partial class VfsShared
                 if (trimmed.Contains(Path.DirectorySeparatorChar))
                     multi.Add(trimmed);
                 else if (trimmed.Length > 0)
-                    ignored.Add(trimmed);
+                    baseIgnored.Add(trimmed);
             }
+
+            var ignored = new HashSet<string>(baseIgnored, StringComparer.OrdinalIgnoreCase);
 
             // If Plex Local Extras are enabled, automatically include the standard Plex extra subdirectories in the ignore list.
             // This prevents Shoko from attempting to index these files, removing the need for manual user intervention for show and season-level extras.
@@ -325,7 +328,7 @@ internal static partial class VfsShared
                 foreach (var extraDir in PlexConstants.LocalExtraDirs)
                     ignored.Add(extraDir);
 
-            return s_ignoreCache = new IgnoreCacheEntry(settings, ignored, [.. multi]);
+            return s_ignoreCache = new IgnoreCacheEntry(settings, ignored, baseIgnored, [.. multi]);
         }
     }
 
@@ -353,6 +356,7 @@ internal static partial class VfsShared
     /// <param name="isDirectory">Whether the path represents a directory rather than a file.</param>
     /// <param name="fileSystem">Optional Shoko file system service for long-path-safe sibling checks.</param>
     /// <param name="isDirectoryResolver">Optional lazy resolver evaluated only when inline extra matching needs to distinguish files from directories.</param>
+    /// <param name="ignorePlexLocalExtras">Whether Plex local extra folders and inline extra files should be treated as ignored.</param>
     /// <returns>True if any segment of the path or the filename matches an ignore rule.</returns>
     public static bool IsPathIgnored(
         string path,
@@ -362,7 +366,8 @@ internal static partial class VfsShared
         string? relativeTo = null,
         bool isDirectory = false,
         IFileSystem? fileSystem = null,
-        Func<bool>? isDirectoryResolver = null
+        Func<bool>? isDirectoryResolver = null,
+        bool ignorePlexLocalExtras = true
     )
     {
         if (string.IsNullOrEmpty(path))
@@ -400,10 +405,10 @@ internal static partial class VfsShared
             string fullNormalizedPath = TrimRoot(path) ?? string.Empty;
 
             var matchedRoot = (videoService.GetAllManagedFolders() ?? [])
-                .Select(folder => folder.Path)
-                .Where(folderPath => !string.IsNullOrWhiteSpace(folderPath))
-                .Select(folderPath => TrimRoot(folderPath)!)
-                .OrderByDescending(folderPath => folderPath.Length)
+                .Select(static folder => folder.Path)
+                .Where(static folderPath => !string.IsNullOrWhiteSpace(folderPath))
+                .Select(static folderPath => TrimRoot(folderPath)!)
+                .OrderByDescending(static folderPath => folderPath.Length)
                 .FirstOrDefault(folderPath =>
                     string.Equals(fullNormalizedPath, folderPath, PathComparison)
                     || fullNormalizedPath.StartsWith(folderPath.EndsWith(Path.DirectorySeparatorChar) ? folderPath : folderPath + Path.DirectorySeparatorChar, PathComparison)
@@ -413,18 +418,22 @@ internal static partial class VfsShared
                 path = relativePath;
         }
 
-        var plexLocalExtras = settings.Advanced.PlexLocalExtras;
+        var plexLocalExtras = settings.Advanced.PlexLocalExtras && ignorePlexLocalExtras;
         var absThemePath = ResolveAnimeThemesAbsolutePath(settings);
         var absCollectionPath = ResolveCollectionImagesAbsolutePath(settings);
         if ((absThemePath != null || absCollectionPath != null) && Path.IsPathRooted(originalPath))
         {
-            var managedRoots = (videoService.GetAllManagedFolders() ?? []).Select(folder => TrimRoot(folder.Path)).Where(folderPath => !string.IsNullOrWhiteSpace(folderPath)).ToHashSet(PathComparer);
+            var managedRoots = (videoService.GetAllManagedFolders() ?? [])
+                .Select(static folder => TrimRoot(folder.Path))
+                .Where(static folderPath => !string.IsNullOrWhiteSpace(folderPath))
+                .ToHashSet(PathComparer);
             if (absThemePath != null && !managedRoots.Contains(absThemePath) && IsPathUnderDirectory(originalPath, absThemePath, allowEqual: true))
                 return true;
             if (absCollectionPath != null && !managedRoots.Contains(absCollectionPath) && IsPathUnderDirectory(originalPath, absCollectionPath, allowEqual: true))
                 return true;
         }
-        var names = ignoredNames ?? GetIgnoredFolderNames(settings);
+        var ignoreCache = GetIgnoredCache(settings);
+        var names = ignoredNames ?? (ignorePlexLocalExtras ? ignoreCache.Names : ignoreCache.BaseNames);
         var alternateLookup = names.GetAlternateLookup<ReadOnlySpan<char>>();
         int lastSeparatorIndex = -1;
 
@@ -445,7 +454,7 @@ internal static partial class VfsShared
                 lastSeparatorIndex = end;
         }
 
-        var multiSegments = GetIgnoredCache(settings).MultiSegments;
+        var multiSegments = ignoreCache.MultiSegments;
         if (multiSegments.Length > 0)
         {
             string normalizedRelativePath = NormalizeSeparators(path).Trim(Path.DirectorySeparatorChar);

@@ -366,6 +366,7 @@ public partial class AnimeThemesMp3Generator(
             logger.LogDebug("AnimeThemes MP3: Converting audio for -> {Title} [{LocalId}] ({Slug})", series.GetDisplayTitle(), series.LocalID, slugDisplay);
             tempMp3Path = Path.Combine(Path.GetTempPath(), $"at-{Guid.NewGuid():N}.mp3");
             await ffmpegService.ConvertToMp3FileAsync(tempAudioPath, tempMp3Path, title, slugDisplay, artist, animeTitle, cancellationToken).ConfigureAwait(false);
+            VfsWatcher.SuppressSidecarPath(themePath);
             fileSystem.MoveFile(tempMp3Path, themePath, overwrite: true);
 
             // Create a relative symbolic link for the Theme.mp3 in the Shoko VFS directories

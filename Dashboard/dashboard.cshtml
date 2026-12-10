@@ -754,13 +754,14 @@
               work for your setup (because the files are not stored locally), setting this option to "Symbolic Links" is recommended. Conversely, if your Shoko Server is not on Windows, but is creating links
               for files that a Plex Server on Windows will consume locally, you should set this option to "Hard Links".
             </small>
+            <h4>Sidecar Watch Mode</h4>
+            <small>
+              Controls automatic detection of manually added, modified, or deleted local sidecars (posters, backdrops, logos, subtitles, NFOs, attachments, Plex local extras, and
+              <code>!CollectionImages</code>) outside excluded folders. "Automatic" uses OS filesystem watchers with periodic polling fallback for network mounts, while "Filesystem Watcher" and "Polling" allow
+              forcing a specific mode.
+            </small>
             <h4>Path Mappings</h4>
             <small>Configure this if your Plex server has different mappings than Shoko and you want to bypass auto detection for a marginal performance improvement. Nothing else requires it.</small>
-            <h4>Subtitle Language Mappings</h4>
-            <small>
-              Configure this if your local subtitle files use language codes which Plex does not support. Matches are replaced exactly between dot separators, preserve modifiers like ".forced", and are
-              evaluated top-to-bottom for collision priority.
-            </small>
             <h4>Folder Exclusions</h4>
             <small>
               Allows specific folders within your Shoko managed destinations to be ignored during VFS generation. Any Shoko managed folders that are not marked as "Destination" or "None" as well as

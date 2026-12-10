@@ -425,6 +425,8 @@ Shoko Relay automatically registers a **VFS Browser** external resource link on 
 The VFS will automatically update in the background when Shoko Relay detects any of the following changes in Shoko:
 
 - **File & Release Events:** Video files are added/matched, unlinked, renamed, moved, or deleted
+- **Local Sidecars & Collection Images:** Posters, backdrops, logos, subtitles, NFOs, attachment folders, Plex local extras, and `!CollectionImages` artwork are added, edited, or deleted
+  - Governed by **Sidecar Watch Mode** and folder exclusions
 - **Video & Episode Flags:** Videos are marked/unmarked as ignored/variation, or episodes are hidden/shown
 - **Series Deletion:** Series are removed from Shoko, pruning their orphaned VFS folders and stale blueprint entries
 - **TMDB Links & Ordering:** TMDB metadata cross-references are added, removed, or changed, or a linked TMDB series' preferred episode ordering changes

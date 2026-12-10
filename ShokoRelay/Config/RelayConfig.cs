@@ -193,6 +193,23 @@ public enum VfsGenerationMode
     HardLinks = 2,
 }
 
+/// <summary>Determines how manually added or updated local sidecar files are detected.</summary>
+public enum SidecarWatchMode
+{
+    /// <summary>Automatically uses OS filesystem watchers with periodic polling fallback.</summary>
+    Automatic = 0,
+
+    /// <summary>Uses OS filesystem watchers only.</summary>
+    [Display(Name = "Filesystem Watcher")]
+    Watcher = 1,
+
+    /// <summary>Uses periodic differential polling only.</summary>
+    Polling = 2,
+
+    /// <summary>Disables automatic local sidecar detection.</summary>
+    Disabled = 3,
+}
+
 /// <summary>Determines how movie-type anime are structured within the VFS.</summary>
 public enum MovieGenerationMode
 {
@@ -492,6 +509,11 @@ public class AdvancedConfig
     [DefaultValue(VfsGenerationMode.Automatic)]
     [VfsRebuild]
     public VfsGenerationMode VfsGenerationMode { get; set; } = VfsGenerationMode.Automatic;
+
+    /// <summary>Controls automatic detection for manually added or modified local sidecar files and collection images.</summary>
+    [Display(Name = "Sidecar Watch Mode", Description = "Detect manually added posters, subtitles, NFOs, extras, and collection images")]
+    [DefaultValue(SidecarWatchMode.Automatic)]
+    public SidecarWatchMode SidecarWatchMode { get; set; } = SidecarWatchMode.Automatic;
 
     /// <summary>Directory mappings between Shoko and the working device.</summary>
     [Display(Name = "Path Mappings", Description = "Per line mappings for working base paths to Shoko base paths")]
