@@ -53,14 +53,16 @@ public partial class ConfigProvider
             && Validator.TryValidateObject(settings.Playback, new ValidationContext(settings.Playback), validationResults, true)
             && Validator.TryValidateObject(settings.Advanced, new ValidationContext(settings.Advanced), validationResults, true);
         if (!isValid)
-            throw new ArgumentException($"Config validation failed: {string.Join("; ", validationResults.Select(result => result.ErrorMessage).Where(message => !string.IsNullOrWhiteSpace(message)))}");
+            throw new ArgumentException(
+                $"Config validation failed: {string.Join("; ", validationResults.Select(static result => result.ErrorMessage).Where(static message => !string.IsNullOrWhiteSpace(message)))}"
+            );
     }
 
     /// <summary>Applies default values to string properties on an object hierarchy where [DefaultValue] attributes exist.</summary>
     /// <param name="objectValue">The object to apply default values to.</param>
     private static void ApplyDefaultValues(object objectValue)
     {
-        foreach (var prop in objectValue.GetType().GetProperties().Where(prop => prop.CanRead && prop.CanWrite))
+        foreach (var prop in objectValue.GetType().GetProperties().Where(static prop => prop.CanRead && prop.CanWrite))
         {
             if (prop.PropertyType == typeof(string) && string.IsNullOrWhiteSpace(prop.GetValue(objectValue) as string) && prop.GetCustomAttribute<DefaultValueAttribute>() is { } defaultAttr)
                 prop.SetValue(objectValue, defaultAttr.Value);
@@ -89,8 +91,8 @@ public partial class ConfigProvider
             return;
 
         var mapped = settings
-            .Advanced.PathMappings.Where(mappingPair => !string.IsNullOrWhiteSpace(mappingPair.Key) && !string.IsNullOrWhiteSpace(mappingPair.Value))
-            .Select(mappingPair =>
+            .Advanced.PathMappings.Where(static mappingPair => !string.IsNullOrWhiteSpace(mappingPair.Key) && !string.IsNullOrWhiteSpace(mappingPair.Value))
+            .Select(static mappingPair =>
             {
                 string normKey = VfsShared.NormalizeSeparators(mappingPair.Key).Trim();
                 string key = normKey;
@@ -108,10 +110,12 @@ public partial class ConfigProvider
                         : plexPath;
                 return (Key: key, Value: value);
             })
-            .Where(mapping => !string.IsNullOrEmpty(mapping.Key) && !string.IsNullOrEmpty(mapping.Value));
+            .Where(static mapping => !string.IsNullOrEmpty(mapping.Key) && !string.IsNullOrEmpty(mapping.Value));
 
         // Deduplicate keys before dictionary creation to prevent ArgumentException if duplicate paths were entered
-        settings.Advanced.PathMappings = mapped.DistinctBy(mapping => mapping.Key, VfsShared.PathComparer).ToDictionary(mapping => mapping.Key, mapping => mapping.Value, VfsShared.PathComparer);
+        settings.Advanced.PathMappings = mapped
+            .DistinctBy(static mapping => mapping.Key, VfsShared.PathComparer)
+            .ToDictionary(static mapping => mapping.Key, static mapping => mapping.Value, VfsShared.PathComparer);
     }
 
     /// <summary>Normalizes custom hardlinked VFS base paths keyed by managed folder name, seeding a template entry when empty.</summary>
@@ -157,10 +161,10 @@ public partial class ConfigProvider
     private static void NormalizeAnimeThemesMp3Folders(RelayConfig settings) =>
         settings.Advanced.AnimeThemesMp3Folders = [
             .. (settings.Advanced.AnimeThemesMp3Folders ?? [])
-                .Select(entry => (entry ?? string.Empty).Trim())
-                .Where(entry => entry.Length > 0)
-                .Select(entry => Path.IsPathRooted(entry) ? VfsShared.TrimRoot(entry) ?? entry : VfsShared.NormalizeSeparators(entry).TrimSlashes())
-                .Where(entry => entry.Length > 0)
+                .Select(static entry => (entry ?? string.Empty).Trim())
+                .Where(static entry => entry.Length > 0)
+                .Select(static entry => Path.IsPathRooted(entry) ? VfsShared.TrimRoot(entry) ?? entry : VfsShared.NormalizeSeparators(entry).TrimSlashes())
+                .Where(static entry => entry.Length > 0)
                 .Distinct(VfsShared.PathComparer),
         ];
 

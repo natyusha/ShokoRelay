@@ -229,32 +229,32 @@ public static class OverrideHelper
         if (s_groups.TryGetValue(series.AnidbAnimeID, out var manualGroup) && manualGroup.Count > 0)
             return metadataService.GetShokoSeriesByAnidbID(manualGroup[0]) is null
                 ? [shokoSeriesId]
-                : [.. manualGroup.Select(metadataService.GetShokoSeriesByAnidbID).OfType<IShokoSeries>().Select(shokoSeries => shokoSeries.LocalID)];
+                : [.. manualGroup.Select(metadataService.GetShokoSeriesByAnidbID).OfType<IShokoSeries>().Select(static shokoSeries => shokoSeries.LocalID)];
 
         // 2. Auto TMDB Merge Just-In-Time Resolution
         if (Settings.Advanced.MergeTmdbSeries && series.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault() is { } tmdbSeries && !string.IsNullOrWhiteSpace(tmdbSeries.ID.ID))
         {
             string tmdbIdText = tmdbSeries.ID.ID;
             if (s_tmdbGroups.TryGetValue(tmdbIdText, out var cachedGroup))
-                return [.. cachedGroup.Select(metadataService.GetShokoSeriesByAnidbID).OfType<IShokoSeries>().Select(shokoSeries => shokoSeries.LocalID)];
+                return [.. cachedGroup.Select(metadataService.GetShokoSeriesByAnidbID).OfType<IShokoSeries>().Select(static shokoSeries => shokoSeries.LocalID)];
 
             var xrefs = metadataService.GetCrossReferencesForProviderEntry(tmdbSeries.ID).OfType<IMetadataSeriesCrossReference>().ToList();
             if (xrefs.Count > 1)
             {
                 var groupIds = xrefs
-                    .Select(xref => xref.AnidbAnimeID)
+                    .Select(static xref => xref.AnidbAnimeID)
                     .Distinct()
                     .Select(metadataService.GetShokoSeriesByAnidbID)
                     .OfType<IShokoSeries>()
-                    .OrderBy(seriesItem => seriesItem.AirDate ?? PartialDateOnly.MaxValue)
-                    .ThenBy(seriesItem => seriesItem.AnidbAnimeID)
-                    .Select(seriesItem => seriesItem.AnidbAnimeID)
+                    .OrderBy(static seriesItem => seriesItem.AirDate ?? PartialDateOnly.MaxValue)
+                    .ThenBy(static seriesItem => seriesItem.AnidbAnimeID)
+                    .Select(static seriesItem => seriesItem.AnidbAnimeID)
                     .ToList();
 
                 if (groupIds.Count > 1)
                 {
                     s_tmdbGroups[tmdbIdText] = groupIds;
-                    return [.. groupIds.Select(metadataService.GetShokoSeriesByAnidbID).OfType<IShokoSeries>().Select(seriesItem => seriesItem.LocalID)];
+                    return [.. groupIds.Select(metadataService.GetShokoSeriesByAnidbID).OfType<IShokoSeries>().Select(static seriesItem => seriesItem.LocalID)];
                 }
             }
 

@@ -35,8 +35,8 @@ public partial class ConfigProvider : IDisposable
 
         var declarationOrder = typeInfo
             .Type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Select(prop => (prop.Name, Order: prop.MetadataToken))
-            .ToDictionary(entry => entry.Name, entry => entry.Order, StringComparer.OrdinalIgnoreCase);
+            .Select(static prop => (prop.Name, Order: prop.MetadataToken))
+            .ToDictionary(static entry => entry.Name, static entry => entry.Order, StringComparer.OrdinalIgnoreCase);
 
         foreach (var jsonProperty in typeInfo.Properties)
             if (declarationOrder.TryGetValue(jsonProperty.Name, out int order))
@@ -48,11 +48,11 @@ public partial class ConfigProvider : IDisposable
     [
         .. typeof(RelayConfig)
             .GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(prop => prop.CanWrite && prop.PropertyType != typeof(AdvancedConfig) && prop.PropertyType != typeof(AutomationConfig) && prop.PropertyType != typeof(PlaybackConfig)),
+            .Where(static prop => prop.CanWrite && prop.PropertyType != typeof(AdvancedConfig) && prop.PropertyType != typeof(AutomationConfig) && prop.PropertyType != typeof(PlaybackConfig)),
     ];
 
     /// <summary>Case-insensitive lookup set of overridable provider property names for fast query-parameter detection.</summary>
-    private static readonly HashSet<string> s_overridablePropNames = new(s_overridableProps.Select(prop => prop.Name), StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> s_overridablePropNames = new(s_overridableProps.Select(static prop => prop.Name), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>File path for the plugin preferences file.</summary>
     private readonly string _filePath;

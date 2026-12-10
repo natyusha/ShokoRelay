@@ -242,8 +242,8 @@ public static partial class ReportHelper
             ["Images Already Uploaded"] = result.Skipped,
             ["Errors"] = result.Errors,
         };
-        var items = result.UploadedDetails.OrderBy(detail => detail).Select(detail => $"UPLOADED: {detail}").ToList();
-        items.AddRange(result.ErrorsList.OrderBy(error => error).Select(error => $"ERROR: {error}"));
+        var items = result.UploadedDetails.OrderBy(static detail => detail).Select(static detail => $"UPLOADED: {detail}").ToList();
+        items.AddRange(result.ErrorsList.OrderBy(static error => error).Select(static error => $"ERROR: {error}"));
         BuildReport(builder, "Plex Image Sync Report", stats, "Details:", items);
     }
 
@@ -307,24 +307,29 @@ public static partial class ReportHelper
         if (result.SkippedFolders is { Count: > 0 } skippedManagedFolders)
         {
             items.Add("Skipped Managed Folders:");
-            items.AddRange(skippedManagedFolders.Select(folderInfo => $"  {folderInfo}"));
+            items.AddRange(skippedManagedFolders.Select(static folderInfo => $"  {folderInfo}"));
             items.Add("");
         }
 
         if (result.CleanupDetails.Any())
         {
             items.Add("Cleanup Details:");
-            items.AddRange(result.CleanupDetails.OrderBy(cleanup => cleanup.Path).Select(cleanup => $"[{cleanup.ElapsedMs, 5}ms] {cleanup.Path}"));
+            items.AddRange(result.CleanupDetails.OrderBy(static cleanup => cleanup.Path).Select(static cleanup => $"[{cleanup.ElapsedMs, 5}ms] {cleanup.Path}"));
             items.Add("");
         }
 
-        var tvSeries = result.SeriesDetails.Where(detail => !detail.IsMovie).ToList();
-        var movies = result.SeriesDetails.Where(detail => detail.IsMovie).ToList();
+        var tvSeries = result.SeriesDetails.Where(static detail => !detail.IsMovie).ToList();
+        var movies = result.SeriesDetails.Where(static detail => detail.IsMovie).ToList();
 
         if (tvSeries.Count > 0)
         {
             items.Add("Processed Series Details:");
-            items.AddRange(tvSeries.OrderByDescending(detail => detail.ElapsedMs).ThenBy(detail => detail.Name).Select(detail => $"[{detail.ElapsedMs, 5}ms] {detail.Name} ({detail.CreatedLinks} links)"));
+            items.AddRange(
+                tvSeries
+                    .OrderByDescending(static detail => detail.ElapsedMs)
+                    .ThenBy(static detail => detail.Name)
+                    .Select(static detail => $"[{detail.ElapsedMs, 5}ms] {detail.Name} ({detail.CreatedLinks} links)")
+            );
         }
 
         if (movies.Count > 0)
@@ -332,16 +337,18 @@ public static partial class ReportHelper
             if (tvSeries.Count > 0)
                 items.Add("");
             items.Add("Processed Movie Details:");
-            items.AddRange(movies.OrderByDescending(detail => detail.ElapsedMs).ThenBy(detail => detail.Name).Select(detail => $"[{detail.ElapsedMs, 5}ms] {detail.Name} ({detail.CreatedLinks} links)"));
+            items.AddRange(
+                movies.OrderByDescending(static detail => detail.ElapsedMs).ThenBy(static detail => detail.Name).Select(static detail => $"[{detail.ElapsedMs, 5}ms] {detail.Name} ({detail.CreatedLinks} links)")
+            );
         }
 
         if (result.SkippedDetails.Any())
         {
             items.Add("");
             items.Add("Skipped Items:");
-            items.AddRange(result.SkippedDetails.OrderBy(skippedItem => skippedItem).Select(skippedItem => $"SKIPPED: {skippedItem}"));
+            items.AddRange(result.SkippedDetails.OrderBy(static skippedItem => skippedItem).Select(static skippedItem => $"SKIPPED: {skippedItem}"));
         }
-        items.AddRange(result.Errors.OrderBy(error => error).Select(error => $"ERROR: {error}"));
+        items.AddRange(result.Errors.OrderBy(static error => error).Select(static error => $"ERROR: {error}"));
 
         BuildReport(builder, "VFS Generation Report", stats, "Report Details:", items);
     }
@@ -359,8 +366,8 @@ public static partial class ReportHelper
             ["Orphaned Folders Removed"] = result.OrphanedFoldersRemoved,
             ["Errors"] = result.Errors.Count,
         };
-        var items = result.RemovedItems.OrderBy(removedItem => removedItem).ToList();
-        items.AddRange(result.Errors.OrderBy(error => error).Select(error => $"ERROR: {error}"));
+        var items = result.RemovedItems.OrderBy(static removedItem => removedItem).ToList();
+        items.AddRange(result.Errors.OrderBy(static error => error).Select(static error => $"ERROR: {error}"));
         BuildReport(builder, "VFS Audit Report", stats, "Details:", items);
     }
 
@@ -383,25 +390,25 @@ public static partial class ReportHelper
         if (result.SkippedOfflineFolders?.Count > 0)
         {
             items.Add("Skipped Offline Folders:");
-            items.AddRange(result.SkippedOfflineFolders.OrderBy(folder => folder).Select(folder => $"  {folder}"));
+            items.AddRange(result.SkippedOfflineFolders.OrderBy(static folder => folder).Select(static folder => $"  {folder}"));
             items.Add("");
         }
         if (result.PlexMessages?.Count > 0)
         {
             items.Add("Plex Trash Status:");
-            items.AddRange(result.PlexMessages.Select(message => $"  {message}"));
+            items.AddRange(result.PlexMessages.Select(static message => $"  {message}"));
             items.Add("");
         }
         if (result.Removed?.Count > 0)
         {
             items.Add("Shoko Removed Paths:");
-            items.AddRange(result.Removed.OrderBy(path => path).Select(path => $"  {path}"));
+            items.AddRange(result.Removed.OrderBy(static path => path).Select(static path => $"  {path}"));
             items.Add("");
         }
         if (result.PlexRemoved?.Count > 0)
         {
             items.Add("Plex Trashed Items:");
-            items.AddRange(result.PlexRemoved.OrderBy(path => path).Select(path => $"  {path}"));
+            items.AddRange(result.PlexRemoved.OrderBy(static path => path).Select(static path => $"  {path}"));
         }
 
         BuildReport(builder, "Purge Missing Files Report", stats, "Details:", items);
@@ -445,28 +452,28 @@ public static partial class ReportHelper
         if (result.PerUser.Count > 0)
         {
             items.Add("Per-User Summary:");
-            foreach (var (plexUser, userStats) in result.PerUser.OrderBy(userEntry => userEntry.Key))
+            foreach (var (plexUser, userStats) in result.PerUser.OrderBy(static userEntry => userEntry.Key))
                 items.Add(
                     $"  {plexUser}: Processed={userStats.Processed}, Marked={userStats.MarkedWatched}, Progress={userStats.ProgressUpdated}, Skipped={userStats.Skipped}{(userStats.Errors > 0 ? $", Errors={userStats.Errors}" : "")}"
                 );
             items.Add("");
         }
 
-        foreach (var userGroup in result.PerUserChanges.OrderBy(userEntry => userEntry.Key))
+        foreach (var userGroup in result.PerUserChanges.OrderBy(static userEntry => userEntry.Key))
         {
-            string? shokoUser = userGroup.Value.FirstOrDefault(change => !string.IsNullOrWhiteSpace(change.ShokoUser))?.ShokoUser;
+            string? shokoUser = userGroup.Value.FirstOrDefault(static change => !string.IsNullOrWhiteSpace(change.ShokoUser))?.ShokoUser;
             items.Add(string.IsNullOrWhiteSpace(shokoUser) ? $"User: {userGroup.Key}" : $"User: {userGroup.Key} -> Shoko: {shokoUser}");
-            var byLibrary = userGroup.Value.GroupBy(change => change.LibraryName ?? "Default").OrderBy(group => group.Key);
+            var byLibrary = userGroup.Value.GroupBy(static change => change.LibraryName ?? "Default").OrderBy(static group => group.Key);
 
             foreach (var libraryGroup in byLibrary)
             {
                 items.Add($"  Library: {libraryGroup.Key}");
                 items.AddRange(
                     libraryGroup
-                        .OrderBy(change => change.SeriesTitle)
-                        .ThenBy(change => change.SeasonNumber)
-                        .ThenBy(change => change.EpisodeNumber)
-                        .Select(change =>
+                        .OrderBy(static change => change.SeriesTitle)
+                        .ThenBy(static change => change.SeasonNumber)
+                        .ThenBy(static change => change.EpisodeNumber)
+                        .Select(static change =>
                         {
                             string firstPlaySuffix =
                                 change.UsedEarlierWatchDate && change.LastViewedAt.HasValue
@@ -491,7 +498,7 @@ public static partial class ReportHelper
         {
             items.Add("");
             items.Add("Errors:");
-            items.AddRange(result.ErrorsList.Select(error => $"  ERROR: {error}"));
+            items.AddRange(result.ErrorsList.Select(static error => $"  ERROR: {error}"));
         }
 
         BuildReport(builder, "Sync Watched Report", stats, "Change Details:", items);
@@ -503,7 +510,7 @@ public static partial class ReportHelper
     public static void BuildSourceLinkReport(StringBuilder builder, SourceLinkResult result)
     {
         var stats = new Dictionary<string, object> { ["Mode"] = result.IsPurge ? "Purge" : "Map", ["Operations Completed"] = result.Count };
-        BuildReport(builder, "Source Link Report", stats, result.IsPurge ? "Links Purged:" : "Links Created:", result.Details.OrderBy(detail => detail));
+        BuildReport(builder, "Source Link Report", stats, result.IsPurge ? "Links Purged:" : "Links Created:", result.Details.OrderBy(static detail => detail));
     }
 
     /// <summary>Build the report content for <see cref="ShokoRelayConstants.TaskAtVfsBuild"/>.</summary>
@@ -537,14 +544,14 @@ public static partial class ReportHelper
         if (result.TransferDetails.Count > 0)
         {
             items.Add("Cross-Root Transfers:");
-            items.AddRange(result.TransferDetails.OrderBy(detail => detail).Select(detail => $"  {detail}"));
+            items.AddRange(result.TransferDetails.OrderBy(static detail => detail).Select(static detail => $"  {detail}"));
             items.Add("");
         }
 
         if (result.CacheEntries.Count > 0)
         {
             items.Add("Planned Links:");
-            items.AddRange(result.CacheEntries.OrderBy(entry => entry.VfsPath).Select(entry => $"  {entry.VfsPath} (VideoID: {entry.VideoId})"));
+            items.AddRange(result.CacheEntries.OrderBy(static entry => entry.VfsPath).Select(static entry => $"  {entry.VfsPath} (VideoID: {entry.VideoId})"));
         }
 
         if (result.Errors.Count > 0)
@@ -552,7 +559,7 @@ public static partial class ReportHelper
             if (items.Count > 0)
                 items.Add("");
             items.Add("Errors:");
-            items.AddRange(result.Errors.OrderBy(error => error).Select(error => $"  ERROR: {error}"));
+            items.AddRange(result.Errors.OrderBy(static error => error).Select(static error => $"  ERROR: {error}"));
         }
 
         BuildReport(builder, "AnimeThemes: VFS Build Report", stats, "Details:", items);
@@ -587,13 +594,13 @@ public static partial class ReportHelper
 
         // Sort priority: [ok] (0), [skipped] (1), [error] (2). Secondary sort by Folder path since that is the primary text displayed in the report.
         var items = result
-            .Items.OrderBy(item =>
+            .Items.OrderBy(static item =>
                 item.Status == "ok" ? 0
                 : item.Status == "skipped" ? 1
                 : 2
             )
-            .ThenBy(item => item.Folder)
-            .Select(item =>
+            .ThenBy(static item => item.Folder)
+            .Select(static item =>
             {
                 string line = $"[{item.Status}] {item.Folder}";
                 return item.Status == "ok" ? (!string.IsNullOrWhiteSpace(item.Slug) ? $"{line} | {item.Slug}" : line) : (!string.IsNullOrWhiteSpace(item.Message) ? $"{line} | {item.Message}" : line);
@@ -623,28 +630,28 @@ public static partial class ReportHelper
         if (result.Upgrades.Count > 0)
         {
             items.Add("Non-Standard Themes:");
-            items.AddRange(result.Upgrades.OrderBy(upgrade => upgrade).Select(upgrade => $"  {upgrade}"));
+            items.AddRange(result.Upgrades.OrderBy(static upgrade => upgrade).Select(static upgrade => $"  {upgrade}"));
             items.Add("");
         }
 
         if (result.OverriddenOps.Count > 0)
         {
             items.Add("Overridden Openings:");
-            items.AddRange(result.OverriddenOps.OrderBy(overrideEntry => overrideEntry).Select(overrideEntry => $"  {overrideEntry}"));
+            items.AddRange(result.OverriddenOps.OrderBy(static overrideEntry => overrideEntry).Select(static overrideEntry => $"  {overrideEntry}"));
             items.Add("");
         }
 
         if (result.OverriddenEds.Count > 0)
         {
             items.Add("Overridden Endings:");
-            items.AddRange(result.OverriddenEds.OrderBy(overrideEntry => overrideEntry).Select(overrideEntry => $"  {overrideEntry}"));
+            items.AddRange(result.OverriddenEds.OrderBy(static overrideEntry => overrideEntry).Select(static overrideEntry => $"  {overrideEntry}"));
             items.Add("");
         }
 
         if (result.ErrorsList.Count > 0)
         {
             items.Add("Errors:");
-            items.AddRange(result.ErrorsList.OrderBy(error => error).Select(error => $"ERROR: {error}"));
+            items.AddRange(result.ErrorsList.OrderBy(static error => error).Select(static error => $"ERROR: {error}"));
         }
 
         BuildReport(builder, "AnimeThemes: MP3 Audit Report", stats, "Details:", items);
@@ -661,8 +668,8 @@ public static partial class ReportHelper
             ["Skipped"] = result.Skipped,
             ["Errors"] = result.Errors,
         };
-        var items = result.Downloads.OrderBy(download => download).Select(download => $"DOWNLOADED: {download}").ToList();
-        items.AddRange(result.Messages.OrderBy(message => message).Select(message => $"MESSAGE: {message}"));
+        var items = result.Downloads.OrderBy(static download => download).Select(static download => $"DOWNLOADED: {download}").ToList();
+        items.AddRange(result.Messages.OrderBy(static message => message).Select(static message => $"MESSAGE: {message}"));
         BuildReport(builder, "AnimeThemes: WebM Download Report", stats, "Details:", items);
     }
 

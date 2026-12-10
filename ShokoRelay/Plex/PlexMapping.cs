@@ -129,7 +129,7 @@ public static class PlexMapping
             return null;
 
         var tmdbEpisodes = string.IsNullOrWhiteSpace(preferredOrderingId)
-            ? [.. rawTmdbEpisodes.OrderBy(tmdbEpisode => tmdbEpisode.SeasonNumber ?? 0).ThenBy(tmdbEpisode => tmdbEpisode.EpisodeNumber)]
+            ? [.. rawTmdbEpisodes.OrderBy(static tmdbEpisode => tmdbEpisode.SeasonNumber ?? 0).ThenBy(static tmdbEpisode => tmdbEpisode.EpisodeNumber)]
             : SelectPreferredTmdbOrdering(rawTmdbEpisodes, preferredOrderingId);
 
         if (tmdbEpisodes.Count == 0)

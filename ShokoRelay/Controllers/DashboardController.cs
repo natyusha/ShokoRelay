@@ -69,19 +69,19 @@ public class DashboardController(
 
     private static readonly FrozenDictionary<string, string> s_templateConstants = typeof(ShokoRelayConstants)
         .GetFields(BindingFlags.Public | BindingFlags.Static | BindingFlags.FlattenHierarchy)
-        .Where(field => field.IsLiteral && !field.IsInitOnly)
-        .ToFrozenDictionary(field => field.Name, field => field.GetValue(null)?.ToString() ?? string.Empty, StringComparer.Ordinal);
+        .Where(static field => field.IsLiteral && !field.IsInitOnly)
+        .ToFrozenDictionary(static field => field.Name, static field => field.GetValue(null)?.ToString() ?? string.Empty, StringComparer.Ordinal);
 
     /// <summary>Resolves a build-specific asset cache-busting token from the plugin version and embedded source revision.</summary>
     /// <returns>The version string used in static asset query parameters.</returns>
     private static string ResolveAssetVersion()
     {
         var metadata = typeof(DashboardController).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().ToList();
-        string? releaseTag = metadata.FirstOrDefault(attribute => attribute.Key == "ReleaseTag")?.Value;
+        string? releaseTag = metadata.FirstOrDefault(static attribute => attribute.Key == "ReleaseTag")?.Value;
         if (!string.IsNullOrWhiteSpace(releaseTag))
             return ShokoRelayConstants.Version;
 
-        string? sourceRevision = metadata.FirstOrDefault(attribute => attribute.Key == "SourceRevision")?.Value;
+        string? sourceRevision = metadata.FirstOrDefault(static attribute => attribute.Key == "SourceRevision")?.Value;
         return sourceRevision is { Length: >= 7 } ? $"{ShokoRelayConstants.Version}-{sourceRevision[..7]}" : ShokoRelayConstants.Version;
     }
 
@@ -441,8 +441,8 @@ public class DashboardController(
                     .EnumerateFiles(ConfigProvider.ReportsDirectory, "*.report")
                     .Select(Path.GetFileName)
                     .OfType<string>()
-                    .OrderBy(file => file)
-                    .Select(file => new { name = file, friendlyName = TagHelper.TitleCase(Path.GetFileNameWithoutExtension(file).Replace("-", " ", StringComparison.Ordinal)) })
+                    .OrderBy(static file => file)
+                    .Select(static file => new { name = file, friendlyName = TagHelper.TitleCase(Path.GetFileNameWithoutExtension(file).Replace("-", " ", StringComparison.Ordinal)) })
                     .ToList()
             );
 

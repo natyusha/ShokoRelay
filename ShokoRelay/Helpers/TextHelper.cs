@@ -118,7 +118,9 @@ public static partial class TextHelper
     /// <param name="value">The string containing escape sequences.</param>
     /// <returns>A decoded string.</returns>
     public static string UnescapeUnicode(string value) =>
-        string.IsNullOrEmpty(value) || !value.Contains(@"\u", StringComparison.Ordinal) ? value : UnicodeEscapeRegex().Replace(value, match => ((char)Convert.ToInt32(match.Groups[1].Value, 16)).ToString());
+        string.IsNullOrEmpty(value) || !value.Contains(@"\u", StringComparison.Ordinal)
+            ? value
+            : UnicodeEscapeRegex().Replace(value, static match => ((char)Convert.ToInt32(match.Groups[1].Value, 16)).ToString());
 
     /// <summary>Splits a CSV line on commas.</summary>
     /// <param name="line">The raw CSV line.</param>

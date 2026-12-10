@@ -42,7 +42,7 @@ public static partial class TagHelper
     private static readonly FrozenDictionary<string, string> s_forceSpecial = new[] {
         "-Christian", "-Japanese", "AnimeFesta", "ComicFesta", "d'Etat", "JDrama", "noitaminA",                                          // AniDB
         "VTuber", "YouTuber"                                                                                                             // TMDB
-    }.ToFrozenDictionary(text => text, text => text, StringComparer.OrdinalIgnoreCase);
+    }.ToFrozenDictionary(static text => text, static text => text, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Default blacklisted tag keys loaded from the embedded CSV resource.</summary>
     private static readonly FrozenSet<string> s_defaultTagBlacklist;
@@ -106,7 +106,8 @@ public static partial class TagHelper
         {
             var assembly = typeof(TagHelper).Assembly;
             if (
-                assembly.GetManifestResourceNames().FirstOrDefault(resourceName => resourceName.EndsWith(ShokoRelayConstants.FileDefaultTagOverrides, StringComparison.OrdinalIgnoreCase)) is { } resourceName
+                assembly.GetManifestResourceNames().FirstOrDefault(static resourceName => resourceName.EndsWith(ShokoRelayConstants.FileDefaultTagOverrides, StringComparison.OrdinalIgnoreCase))
+                    is { } resourceName
                 && assembly.GetManifestResourceStream(resourceName) is { } stream
             )
                 using (stream)
@@ -161,9 +162,9 @@ public static partial class TagHelper
     /// <param name="metadataService">The Shoko metadata service used to enumerate all series.</param>
     /// <returns>A CSV-formatted string listing source, tag, and series count, with merged variants appended after semicolons.</returns>
     public static string BuildTagReport(IMetadataService metadataService) =>
-        new ReportHelper.CsvReportBuilder("Tag", "tag", NormalizeTagKey, s_defaultTagMerges, s_defaultTagBlacklist, TitleCase, rawTag => TagCleanupRegex().Replace(rawTag, "")).Build(
+        new ReportHelper.CsvReportBuilder("Tag", "tag", NormalizeTagKey, s_defaultTagMerges, s_defaultTagBlacklist, TitleCase, static rawTag => TagCleanupRegex().Replace(rawTag, "")).Build(
             metadataService.GetAllShokoSeries() ?? [],
-            (series, record) =>
+            static (series, record) =>
             {
                 if (series.AnidbAnime?.Tags is IReadOnlyList<IAnidbTagForAnime> anidbTags)
                     foreach (var tag in anidbTags)
@@ -196,7 +197,7 @@ public static partial class TagHelper
 
         // Primary Pass: Capitalize words and apply Upper/Lower lists
         string result = WordRegex()
-            .Replace(text.ToLowerInvariant(), match =>
+            .Replace(text.ToLowerInvariant(), static match =>
                 s_forceLower.Contains(match.Value) ? match.Value.ToLowerInvariant()
                 : s_forceUpper.Contains(match.Value) ? match.Value.ToUpperInvariant()
                 // Capitalise all words accounting for apostrophes first
@@ -212,7 +213,7 @@ public static partial class TagHelper
             result = result[..(lastSpaceIndex + 1)] + char.ToUpperInvariant(result[lastSpaceIndex + 1]) + result[(lastSpaceIndex + 2)..];
 
         // Apply special case preferences for whole words and hyphenated suffixes as the absolute final step
-        result = WordRegex().Replace(result, match => ApplySpecialCasing(match.Value));
+        result = WordRegex().Replace(result, static match => ApplySpecialCasing(match.Value));
         return result;
     }
 

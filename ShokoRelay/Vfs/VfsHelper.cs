@@ -69,7 +69,7 @@ public static partial class VfsHelper
 
         string processed = name;
         if (name.AsSpan().IndexOfAny(InvalidFileNameChars) >= 0)
-            processed = string.Create(name.Length, name, (chars, state) =>
+            processed = string.Create(name.Length, name, static (chars, state) =>
             {
                 for (int charIndex = 0; charIndex < state.Length; charIndex++)
                     chars[charIndex] = InvalidFileNameChars.Contains(state[charIndex]) ? ' ' : state[charIndex];
@@ -98,7 +98,7 @@ public static partial class VfsHelper
             cleanedTitle = $"E{TextHelper.ZeroWidthSpace}nding{cleanedTitle[6..]}";
 
         if (cleanedTitle.AsSpan().IndexOfAny(s_replacementChars) >= 0)
-            cleanedTitle = string.Create(cleanedTitle.Length, cleanedTitle, (chars, state) =>
+            cleanedTitle = string.Create(cleanedTitle.Length, cleanedTitle, static (chars, state) =>
             {
                 for (int charIndex = 0; charIndex < state.Length; charIndex++)
                     chars[charIndex] = s_replacementCharMap.TryGetValue(state[charIndex], out var replacementChar) ? replacementChar : state[charIndex];

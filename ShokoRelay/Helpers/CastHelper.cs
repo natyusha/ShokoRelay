@@ -70,7 +70,8 @@ public static class CastHelper
         {
             var assembly = typeof(CastHelper).Assembly;
             if (
-                assembly.GetManifestResourceNames().FirstOrDefault(resourceName => resourceName.EndsWith(ShokoRelayConstants.FileDefaultCreditOverrides, StringComparison.OrdinalIgnoreCase)) is { } resourceName
+                assembly.GetManifestResourceNames().FirstOrDefault(static resourceName => resourceName.EndsWith(ShokoRelayConstants.FileDefaultCreditOverrides, StringComparison.OrdinalIgnoreCase))
+                    is { } resourceName
                 && assembly.GetManifestResourceStream(resourceName) is { } stream
             )
                 using (stream)
@@ -180,7 +181,7 @@ public static class CastHelper
                 onCredit(creator.Title, creator.Type == CreatorType.Person, GetSourcePriority(crew.Source));
 
         var resolvedTmdb = tmdbSeries ?? (series as IShokoSeries)?.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault();
-        var networkNames = resolvedTmdb?.Networks?.Select(network => network.Name).Where(name => !string.IsNullOrWhiteSpace(name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var networkNames = resolvedTmdb?.Networks?.Select(static network => network.Name).Where(static name => !string.IsNullOrWhiteSpace(name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         foreach (var studio in series.Studios ?? [])
             if (!string.IsNullOrWhiteSpace(studio.Name) && (networkNames == null || !networkNames.Contains(studio.Name)))
@@ -252,7 +253,7 @@ public static class CastHelper
         string normalizedKey = NormalizeCreditKey(trimmed);
         return normalizedKey.Length == 0 ? trimmed
             : s_creditMerges.TryGetValue(normalizedKey, out var mapped) ? mapped
-            : s_creditNames.GetOrAdd((isPerson, normalizedKey), _ => new CacheHelper.GlobalNameEntry()).ResolveDisplayName(trimmed, priority, record: false);
+            : s_creditNames.GetOrAdd((isPerson, normalizedKey), static _ => new CacheHelper.GlobalNameEntry()).ResolveDisplayName(trimmed, priority, record: false);
     }
 
     /// <summary>Normalizes a studio, company, or creator name for comparison by stripping trailing (JP) tags, diacritics, spaces, and punctuation.</summary>
@@ -398,20 +399,20 @@ public static class CastHelper
     /// <param name="item">Item with cast/crew data.</param>
     /// <param name="metadataService">Optional metadata service used to pre-warm cross-series deduplication.</param>
     /// <returns>An array of anonymous objects containing director names.</returns>
-    public static object[] GetDirectors(IWithCastAndCrew item, IMetadataService? metadataService = null) => FilterCrew(item, crew => crew.RoleType == CrewRoleType.Director, metadataService);
+    public static object[] GetDirectors(IWithCastAndCrew item, IMetadataService? metadataService = null) => FilterCrew(item, static crew => crew.RoleType == CrewRoleType.Director, metadataService);
 
     /// <summary>Retrieve writing credits (series composers or source work) for the item.</summary>
     /// <param name="item">Source item.</param>
     /// <param name="metadataService">Optional metadata service used to pre-warm cross-series deduplication.</param>
     /// <returns>An array of anonymous objects containing writer names.</returns>
     public static object[] GetWriters(IWithCastAndCrew item, IMetadataService? metadataService = null) =>
-        FilterCrew(item, crew => crew.RoleType is CrewRoleType.SeriesComposer or CrewRoleType.SourceWork, metadataService);
+        FilterCrew(item, static crew => crew.RoleType is CrewRoleType.SeriesComposer or CrewRoleType.SourceWork, metadataService);
 
     /// <summary>Retrieve producer credits for the given item.</summary>
     /// <param name="item">Item with cast/crew data.</param>
     /// <param name="metadataService">Optional metadata service used to pre-warm cross-series deduplication.</param>
     /// <returns>An array of anonymous objects containing producer names.</returns>
-    public static object[] GetProducers(IWithCastAndCrew item, IMetadataService? metadataService = null) => FilterCrew(item, crew => crew.RoleType == CrewRoleType.Producer, metadataService);
+    public static object[] GetProducers(IWithCastAndCrew item, IMetadataService? metadataService = null) => FilterCrew(item, static crew => crew.RoleType == CrewRoleType.Producer, metadataService);
 
     #endregion
 
@@ -434,11 +435,11 @@ public static class CastHelper
         return
         [
             .. studios
-                .Where(studio => !string.IsNullOrWhiteSpace(studio.Name) && !IsCreditBlacklisted(studio.Name))
-                .Select(studio => ResolvePreferredCreditName(studio.Name, false, GetSourcePriority(studio.ID.Source)))
-                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Where(static studio => !string.IsNullOrWhiteSpace(studio.Name) && !IsCreditBlacklisted(studio.Name))
+                .Select(static studio => ResolvePreferredCreditName(studio.Name, false, GetSourcePriority(studio.ID.Source)))
+                .Where(static name => !string.IsNullOrWhiteSpace(name))
                 .DistinctBy(NormalizeCreditKey)
-                .Select(name => new TagItem { Tag = name }),
+                .Select(static name => new TagItem { Tag = name }),
         ];
     }
 
@@ -709,9 +710,9 @@ public static class CastHelper
             [
                 .. item
                     .Crew.Where(predicate)
-                    .GroupBy(crew => crew.RoleType)
-                    .SelectMany(group => OrderAndDeduplicateRoles(group, crew => crew.Creator, crew => crew.Source))
-                    .Select(entry =>
+                    .GroupBy(static crew => crew.RoleType)
+                    .SelectMany(static group => OrderAndDeduplicateRoles(group, static crew => crew.Creator, static crew => crew.Source))
+                    .Select(static entry =>
                     {
                         var creator = entry.Role.Creator!;
                         string? rawName = creator.Title;
@@ -722,9 +723,9 @@ public static class CastHelper
                         string tag = ResolvePreferredCreditName(rawName, isPerson, entry.Priority);
                         return IsCreditBlacklisted(tag) ? null : (new { Tag = tag, Thumb = ResolveCreditThumbUrl(creator, entry.TmdbMatch, entry.OtherMatch, tag, isPerson, entry.Priority) });
                     })
-                    .Where(entry => entry != null)
-                    .DistinctBy(entry => NormalizeCreditKey(entry!.Tag))
-                    .Select(entry => (object)new { tag = entry!.Tag, thumb = entry.Thumb }),
+                    .Where(static entry => entry != null)
+                    .DistinctBy(static entry => NormalizeCreditKey(entry!.Tag))
+                    .Select(static entry => (object)new { tag = entry!.Tag, thumb = entry.Thumb }),
             ];
     }
 

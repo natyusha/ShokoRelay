@@ -158,7 +158,7 @@ internal static partial class VfsShared
                 if (JsonSerializer.Deserialize<Dictionary<string, Dictionary<int, VfsBlueprintSeries>>>(stream) is { } existing)
                     foreach (var rootPair in existing)
                     {
-                        var rootDict = blueprint.GetOrAdd(rootPair.Key, _ => new());
+                        var rootDict = blueprint.GetOrAdd(rootPair.Key, static _ => new());
                         foreach (var seriesPair in rootPair.Value)
                             rootDict.TryAdd(seriesPair.Key, seriesPair.Value);
                     }

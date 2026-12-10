@@ -40,15 +40,15 @@ public partial class AnimeThemesMapping(
     {
         string mapPath = Path.Combine(configDirectory, ShokoRelayConstants.FileAtMapping);
         if (!File.Exists(mapPath))
-            return Enumerable.Empty<AnimeThemesMappingEntry>().ToLookup(entry => entry.AniDbId);
+            return Enumerable.Empty<AnimeThemesMappingEntry>().ToLookup(static entry => entry.AniDbId);
 
         try
         {
-            return AnimeThemesHelper.ParseMappingContentWithComments(VfsShared.ReadAllTextShared(mapPath)).Entries.Where(entry => entry.AniDbId > 0).ToLookup(entry => entry.AniDbId);
+            return AnimeThemesHelper.ParseMappingContentWithComments(VfsShared.ReadAllTextShared(mapPath)).Entries.Where(static entry => entry.AniDbId > 0).ToLookup(static entry => entry.AniDbId);
         }
         catch
         {
-            return Enumerable.Empty<AnimeThemesMappingEntry>().ToLookup(entry => entry.AniDbId);
+            return Enumerable.Empty<AnimeThemesMappingEntry>().ToLookup(static entry => entry.AniDbId);
         }
     }
 
@@ -597,7 +597,7 @@ public partial class AnimeThemesMapping(
     /// <returns>The deduplicated and sorted list of entries written to disk.</returns>
     private static async Task<List<AnimeThemesMappingEntry>> SaveMappingFileAsync(string mapPath, List<string> comments, IEnumerable<AnimeThemesMappingEntry> entries, CancellationToken cancellationToken)
     {
-        var finalEntries = entries.DistinctBy(entry => entry.FilePath).OrderBy(entry => GetYearForSort(entry.FilePath)).ThenBy(entry => entry.FilePath).ToList();
+        var finalEntries = entries.DistinctBy(static entry => entry.FilePath).OrderBy(static entry => GetYearForSort(entry.FilePath)).ThenBy(static entry => entry.FilePath).ToList();
         await VfsShared.WriteTextAtomicAsync(mapPath, SerializeMapping(comments, finalEntries), cancellationToken).ConfigureAwait(false);
         return finalEntries;
     }

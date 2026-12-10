@@ -281,7 +281,7 @@ public static partial class SyncHelper
     /// <param name="user">Target Plex username.</param>
     /// <returns>The updated <see cref="PlexWatchedSyncResult"/>.</returns>
     public static PlexWatchedSyncResult IncMarkedWatched(PlexWatchedSyncResult result, Dictionary<string, PlexWatchedUserResult>? perUser, string? user = null) =>
-        UpdateStat(result, perUser, user, entry => entry with { MarkedWatched = entry.MarkedWatched + 1 }, entry => entry with { MarkedWatched = entry.MarkedWatched + 1 });
+        UpdateStat(result, perUser, user, static entry => entry with { MarkedWatched = entry.MarkedWatched + 1 }, static entry => entry with { MarkedWatched = entry.MarkedWatched + 1 });
 
     /// <summary>Increment progress update count.</summary>
     /// <param name="result">Current sync result.</param>
@@ -289,7 +289,7 @@ public static partial class SyncHelper
     /// <param name="user">Target Plex username.</param>
     /// <returns>The updated <see cref="PlexWatchedSyncResult"/>.</returns>
     public static PlexWatchedSyncResult IncProgressUpdated(PlexWatchedSyncResult result, Dictionary<string, PlexWatchedUserResult>? perUser, string? user = null) =>
-        UpdateStat(result, perUser, user, entry => entry with { ProgressUpdated = entry.ProgressUpdated + 1 }, entry => entry with { ProgressUpdated = entry.ProgressUpdated + 1 });
+        UpdateStat(result, perUser, user, static entry => entry with { ProgressUpdated = entry.ProgressUpdated + 1 }, static entry => entry with { ProgressUpdated = entry.ProgressUpdated + 1 });
 
     /// <summary>Increment skip count.</summary>
     /// <param name="result">Current sync result.</param>
@@ -297,7 +297,7 @@ public static partial class SyncHelper
     /// <param name="user">Target Plex username.</param>
     /// <returns>The updated <see cref="PlexWatchedSyncResult"/>.</returns>
     public static PlexWatchedSyncResult IncSkipped(PlexWatchedSyncResult result, Dictionary<string, PlexWatchedUserResult>? perUser, string? user = null) =>
-        UpdateStat(result, perUser, user, entry => entry with { Skipped = entry.Skipped + 1 }, entry => entry with { Skipped = entry.Skipped + 1 });
+        UpdateStat(result, perUser, user, static entry => entry with { Skipped = entry.Skipped + 1 }, static entry => entry with { Skipped = entry.Skipped + 1 });
 
     /// <summary>Increment found votes.</summary>
     /// <param name="result">Current sync result.</param>
@@ -324,7 +324,7 @@ public static partial class SyncHelper
     {
         if (!string.IsNullOrWhiteSpace(message))
             result.ErrorsList.Add(message);
-        return UpdateStat(result, perUser, user, stats => stats with { Errors = stats.Errors + 1 }, stats => stats with { Errors = stats.Errors + 1 });
+        return UpdateStat(result, perUser, user, static stats => stats with { Errors = stats.Errors + 1 }, static stats => stats with { Errors = stats.Errors + 1 });
     }
 
     #endregion
@@ -420,7 +420,7 @@ public static partial class SyncHelper
             return (null, result);
 
         result = result with { DryRun = dryRun };
-        if (!plexClient.IsEnabled || userService.GetUsers().OrderBy(user => user.LocalID).FirstOrDefault() is not { } defaultUser)
+        if (!plexClient.IsEnabled || userService.GetUsers().OrderBy(static user => user.LocalID).FirstOrDefault() is not { } defaultUser)
             return (null, result);
 
         string? adminUsername = await GetOrRefreshAdminUsernameAsync(configProvider, plexAuth, cancellationToken).ConfigureAwait(false);
@@ -428,7 +428,7 @@ public static partial class SyncHelper
         if (!includeAdmin && extraUsers.Count == 0)
             return (null, result);
 
-        result = result with { PerUser = CreatePerUserBuckets(extraUsers.Select(user => user.Name), includeAdmin) };
+        result = result with { PerUser = CreatePerUserBuckets(extraUsers.Select(static user => user.Name), includeAdmin) };
         return (new SyncRunContext(result, defaultUser, includeAdmin, adminShokoUser, extraUsers, dryRun ? "[DRYRUN] " : ""), result);
     }
 

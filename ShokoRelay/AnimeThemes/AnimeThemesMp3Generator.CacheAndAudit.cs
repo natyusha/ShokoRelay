@@ -46,7 +46,7 @@ public partial class AnimeThemesMp3Generator
     /// <param name="entries">Collection of folder paths and standardized slugs to store.</param>
     public void AddBatchToThemeMp3Cache(IEnumerable<(string Folder, string Slug)> entries)
     {
-        var list = entries.Where(entry => !string.IsNullOrWhiteSpace(entry.Folder)).ToList();
+        var list = entries.Where(static entry => !string.IsNullOrWhiteSpace(entry.Folder)).ToList();
         if (list.Count == 0)
             return;
 
@@ -278,7 +278,7 @@ public partial class AnimeThemesMp3Generator
         {
             if (_themeMp3Cache == null)
                 return;
-            VfsShared.WriteLinesAtomic(ThemeCacheFilePath, _themeMp3Cache.Select(entry => string.IsNullOrEmpty(entry.Value) ? entry.Key : $"{entry.Key}|{entry.Value}"));
+            VfsShared.WriteLinesAtomic(ThemeCacheFilePath, _themeMp3Cache.Select(static entry => string.IsNullOrEmpty(entry.Value) ? entry.Key : $"{entry.Key}|{entry.Value}"));
         }
         catch { }
     }

@@ -222,7 +222,9 @@ public static partial class PlexHelper
     /// <param name="value">The raw collection title.</param>
     /// <returns>The normalized collection key, or null if empty.</returns>
     private static string? NormalizeCollectionKey(string? value) =>
-        !string.IsNullOrWhiteSpace(value) && TextHelper.CondenseSpaces(new string([.. value.Where(character => !VfsHelper.InvalidFileNameChars.Contains(character))]).Trim()) is var cleaned && cleaned.Length > 0
+        !string.IsNullOrWhiteSpace(value)
+        && TextHelper.CondenseSpaces(new string([.. value.Where(static character => !VfsHelper.InvalidFileNameChars.Contains(character))]).Trim()) is var cleaned
+        && cleaned.Length > 0
             ? cleaned.ToLowerInvariant()
             : null;
 

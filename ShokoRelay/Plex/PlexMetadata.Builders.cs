@@ -86,8 +86,8 @@ public partial class PlexMetadata
         (tmdbSeries?.ProductionCountries ?? tmdbMovie?.ProductionCountries ?? (series as IShokoSeries)?.GetLinkedMovies(MetadataSource.TMDB)?.FirstOrDefault()?.ProductionCountries) is { } codes
             ? CreateTagArray(
                 codes
-                    .Where(code => !string.IsNullOrWhiteSpace(code))
-                    .Select(code =>
+                    .Where(static code => !string.IsNullOrWhiteSpace(code))
+                    .Select(static code =>
                     {
                         try
                         {
@@ -148,7 +148,7 @@ public partial class PlexMetadata
     /// <summary>Extracts the broadcasting network information for a series.</summary>
     /// <param name="tmdbSeries">The TMDB series metadata object.</param>
     /// <returns>An array of objects containing network tags, or null if none found.</returns>
-    private object[]? BuildNetworkArray(ISeries? tmdbSeries) => tmdbSeries is { } sourceSeries ? CreateTagArray(sourceSeries.Networks.Select(network => network.Name)) : null;
+    private object[]? BuildNetworkArray(ISeries? tmdbSeries) => tmdbSeries is { } sourceSeries ? CreateTagArray(sourceSeries.Networks.Select(static network => network.Name)) : null;
 
     /// <summary>Resolves a positive AniList series rating linked to the specified Shoko series.</summary>
     /// <param name="series">The Shoko series metadata.</param>
@@ -283,13 +283,16 @@ public partial class PlexMetadata
     /// <summary>Generates a deduplicated, non-null array of Plex-compatible external cross-reference object GUIDs.</summary>
     /// <param name="rawIds">A collection of potential raw external resource paths.</param>
     /// <returns>An array of cross-reference objects containing valid GUIDs.</returns>
-    private static object[] CreateXrefGuids(params string?[] rawIds) => [.. rawIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase).Select(id => (object)new { id })];
+    private static object[] CreateXrefGuids(params string?[] rawIds) =>
+        [.. rawIds.Where(static id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase).Select(static id => (object)new { id })];
 
     /// <summary>Deduplicates and formats a collection of strings into an array of anonymous tags for Plex.</summary>
     /// <param name="tags">The source tag names to process.</param>
     /// <returns>An array of anonymous tag objects, or null if empty.</returns>
     private static object[]? CreateTagArray(IEnumerable<string>? tags) =>
-        tags?.Where(tag => !string.IsNullOrWhiteSpace(tag)).Distinct(StringComparer.OrdinalIgnoreCase).Select(tag => (object)new { tag }).ToArray() is { Length: > 0 } arrayValue ? arrayValue : null;
+        tags?.Where(static tag => !string.IsNullOrWhiteSpace(tag)).Distinct(StringComparer.OrdinalIgnoreCase).Select(static tag => (object)new { tag }).ToArray() is { Length: > 0 } arrayValue
+            ? arrayValue
+            : null;
 
     #endregion
 
@@ -396,7 +399,7 @@ public partial class PlexMetadata
             resolvedSeriesTitle = "Unknown";
 
         // Fast-path: Check if there is more than 1 main episode by skipping the first match. This avoids iterating over the entire episode list.
-        bool hasMultipleMainEpisodes = series.Episodes.Where(seriesEpisode => seriesEpisode.Type == EpisodeType.Episode).Skip(1).Any();
+        bool hasMultipleMainEpisodes = series.Episodes.Where(static seriesEpisode => seriesEpisode.Type == EpisodeType.Episode).Skip(1).Any();
         if (!hasMultipleMainEpisodes)
             return resolvedSeriesTitle;
 

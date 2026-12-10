@@ -390,11 +390,11 @@ public class AnimeThemesController(
             AppendMissingMappingWebms(entries, items);
 
         var sortedItems = items
-            .OrderBy(item => item.Group == MissingCollectionLabel ? 0 : 1)
-            .ThenBy(item => item.Group, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(item => item.Series, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(item => item.File, StringComparer.OrdinalIgnoreCase)
-            .Select(item => new
+            .OrderBy(static item => item.Group == MissingCollectionLabel ? 0 : 1)
+            .ThenBy(static item => item.Group, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static item => item.Series, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static item => item.File, StringComparer.OrdinalIgnoreCase)
+            .Select(static item => new
             {
                 group = item.Group,
                 series = item.Series,
@@ -487,7 +487,7 @@ public class AnimeThemesController(
 
             try
             {
-                VfsShared.WriteLinesAtomic(path, ids.Order().Select(id => id.ToString()));
+                VfsShared.WriteLinesAtomic(path, ids.Order().Select(static id => id.ToString()));
                 return Ok(new RelayResponse<object>(Data: new { videoId, isFavourite = ids.Contains(videoId) }));
             }
             catch (Exception exception)
@@ -547,7 +547,7 @@ public class AnimeThemesController(
     private int? ResolveWebmTreeSeriesId(string[] segments)
     {
         // Fast path: determine whether the ID preceding Shorts belongs to a Movie VFS (EpisodeID) or TV VFS (SeriesID)
-        int shortsIndex = Array.FindIndex(segments, segment => string.Equals(segment, "Shorts", StringComparison.OrdinalIgnoreCase));
+        int shortsIndex = Array.FindIndex(segments, static segment => string.Equals(segment, "Shorts", StringComparison.OrdinalIgnoreCase));
         if (shortsIndex > 0 && int.TryParse(segments[shortsIndex - 1], out int directId))
         {
             bool isMovieVfs = shortsIndex > 1 && string.Equals(segments[shortsIndex - 2], VfsShared.ResolveMovieRootFolderName(), StringComparison.OrdinalIgnoreCase);
@@ -612,7 +612,7 @@ public class AnimeThemesController(
         string folderSortKey =
             string.Join(
                 '/',
-                folderSegments.Select(segment =>
+                folderSegments.Select(static segment =>
                     segment.ToLowerInvariant() switch
                     {
                         "winter" => "0001",
@@ -734,7 +734,7 @@ public class AnimeThemesController(
                 return [];
             try
             {
-                return [.. IoFile.ReadAllLines(path).Select(line => line.Trim()).Where(line => !line.StartsWith('#') && int.TryParse(line, out _)).Select(int.Parse)];
+                return [.. IoFile.ReadAllLines(path).Select(static line => line.Trim()).Where(static line => !line.StartsWith('#') && int.TryParse(line, out _)).Select(int.Parse)];
             }
             catch
             {

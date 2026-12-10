@@ -79,7 +79,7 @@ public static class TaskHelper
             if (storeForDashboard)
                 TaskResults.TryRemove(taskName, out _);
 
-            var jobs = s_queuedJobsByTask.GetOrAdd(taskName, _ => new ConcurrentDictionary<string, bool>(StringComparer.Ordinal));
+            var jobs = s_queuedJobsByTask.GetOrAdd(taskName, static _ => new ConcurrentDictionary<string, bool>(StringComparer.Ordinal));
             jobs[jobKey] = storeForDashboard;
             ActiveTasks.TryAdd(taskName, DateTime.UtcNow);
         }

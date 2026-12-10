@@ -59,7 +59,7 @@ public static class MapHelper
     public static SeriesFileData GetSeriesFileData(ISeries series, IMetadataService metadataService)
     {
         var mappings = BuildFileMappings(series, metadataService);
-        return new SeriesFileData(mappings, [.. mappings.Select(mapping => mapping.Coords.Season).Distinct().OrderBy(season => season)]);
+        return new SeriesFileData(mappings, [.. mappings.Select(static mapping => mapping.Coords.Season).Distinct().OrderBy(static season => season)]);
     }
 
     /// <summary>Generate consolidated SeriesFileData for the given series, automatically handling TMDB enforcement and VFS override groupings.</summary>
@@ -110,8 +110,8 @@ public static class MapHelper
                 all.AddRange(BuildFileMappings(extraSeries, metadataService));
 
         // A single physical crossover file linked to multiple Shoko series in an override group will produce duplicate mappings. This ensures the VFS only builds the file once.
-        var deduped = all.DistinctBy(mapping => (mapping.Video.LocalID, mapping.Coords, mapping.PartIndex, mapping.IsVariation)).ToList();
-        return new SeriesFileData(deduped, [.. deduped.Select(mapping => mapping.Coords.Season).Distinct().OrderBy(season => season)]);
+        var deduped = all.DistinctBy(static mapping => (mapping.Video.LocalID, mapping.Coords, mapping.PartIndex, mapping.IsVariation)).ToList();
+        return new SeriesFileData(deduped, [.. deduped.Select(static mapping => mapping.Coords.Season).Distinct().OrderBy(static season => season)]);
     }
 
     /// <summary>Indicates whether an episode should be treated as hidden.</summary>

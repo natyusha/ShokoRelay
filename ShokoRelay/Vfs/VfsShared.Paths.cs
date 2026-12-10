@@ -99,8 +99,8 @@ internal static partial class VfsShared
     public static HashSet<string> GetSeriesManagedRoots(MapHelper.SeriesFileData fileData) =>
         [
             .. fileData
-                .Mappings.SelectMany(mapping => mapping.Video.Files)
-                .Where(file => IsVfsEnabledFolder(file.ManagedFolder) && !string.IsNullOrWhiteSpace(file.Path))
+                .Mappings.SelectMany(static mapping => mapping.Video.Files)
+                .Where(static file => IsVfsEnabledFolder(file.ManagedFolder) && !string.IsNullOrWhiteSpace(file.Path))
                 .Select(ResolveImportRootPath)
                 .OfType<string>(),
         ];
@@ -143,7 +143,7 @@ internal static partial class VfsShared
 
         foreach (var mapping in fileData.Mappings)
         {
-            var location = mapping.Video.Files.FirstOrDefault(file => IsVfsEnabledFolder(file.ManagedFolder) && !string.IsNullOrWhiteSpace(file.Path));
+            var location = mapping.Video.Files.FirstOrDefault(static file => IsVfsEnabledFolder(file.ManagedFolder) && !string.IsNullOrWhiteSpace(file.Path));
             if (location == null)
                 continue;
 
@@ -169,7 +169,7 @@ internal static partial class VfsShared
     /// <param name="fileSystem">Optional Shoko file system service for long-path-safe directory checks.</param>
     /// <returns>A list of managed folder paths.</returns>
     public static List<string> GetManagedFolderPaths(IVideoService videoService, bool onlyVfsEnabled = false, bool requireExists = false, IFileSystem? fileSystem = null) =>
-        SelectManagedFolderPaths(videoService, folder => folder.Path, onlyVfsEnabled, requireExists, fileSystem);
+        SelectManagedFolderPaths(videoService, static folder => folder.Path, onlyVfsEnabled, requireExists, fileSystem);
 
     /// <summary>Projects distinct, non-empty paths across configured managed folders using the supplied selector.</summary>
     /// <param name="videoService">Shoko video service.</param>

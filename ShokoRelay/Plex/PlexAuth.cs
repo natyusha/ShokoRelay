@@ -316,7 +316,7 @@ public class PlexAuth(HttpClient httpClient, ConfigProvider configProvider, ILog
         if (discovery.TokenValid && discovery.Servers?.Count > 0)
         {
             var servers = discovery
-                .Servers.Select(server => new PlexAvailableServer
+                .Servers.Select(static server => new PlexAvailableServer
                 {
                     Id = server.Id,
                     Name = server.Name,

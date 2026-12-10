@@ -79,7 +79,7 @@ public sealed class AtWebmDownloadJob(AnimeThemesWebmDownloader webmDownloader, 
     public override string Title =>
         Recent is > 0 ? $"{ShokoRelayConstants.Name}: Download Recent AnimeThemes ({Recent})"
         : !string.IsNullOrWhiteSpace(Name) ? $"{ShokoRelayConstants.Name}: Download AnimeThemes ({Name})"
-        : $"{ShokoRelayConstants.Name}: Download AnimeThemes ({string.Join(" ", new[] { Season, Year?.ToString() }.Where(part => !string.IsNullOrWhiteSpace(part)))})";
+        : $"{ShokoRelayConstants.Name}: Download AnimeThemes ({string.Join(" ", new[] { Season, Year?.ToString() }.Where(static part => !string.IsNullOrWhiteSpace(part)))})";
 
     /// <inheritdoc/>
     public override Task Process() =>
