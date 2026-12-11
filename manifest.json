@@ -3,8 +3,13 @@
   "id": "2b0f5a7e-3d2b-4f3d-9e6b-7f0a6b2d8c9a",
   "name": "Shoko Relay",
   "overview": "A custom metadata provider and automation toolset for integrating Plex and AnimeThemes with Shoko Server.",
+  "namespace": "shoko-relay",
   "authors": "natyusha",
   "repository_url": "https://github.com/natyusha/ShokoRelay",
+  "docs_url": "https://docs.shokoanime.com/plex/installing-shoko-relay",
+  "issues_url": "https://github.com/natyusha/ShokoRelay/issues",
+  "thumbnail_url": "https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Assets/shoko-relay-logo.png",
+  "icon_url": "https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Assets/shoko-relay-icon.png",
   "tags": [
     "hosted-service",
     "vfs",
@@ -12,8 +17,7 @@
     "plex-metadata-provider",
     "animethemes"
   ],
-  "thumbnail_url": "https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Assets/shoko-relay-logo.png",
-  "icon_url": "https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Assets/shoko-relay-icon.png",
+  "is_meta": false,
   "releases": [
     {
       "version": "1.0.7",
