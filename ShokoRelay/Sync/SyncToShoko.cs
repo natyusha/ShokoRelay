@@ -59,7 +59,7 @@ public class SyncToShoko(
         if (syncContext == null)
             return earlyResult;
 
-        var (result, defaultUser, includeAdmin, adminShokoUser, extraUsers, logPrefix) = syncContext;
+        var (result, defaultUser, hasMultipleAccounts, logPrefix) = syncContext;
         bool actualVotes = includeVotes ?? auto.ShokoSyncWatchedIncludeRatings;
         bool actualProgress = includeProgress ?? auto.ShokoSyncWatchedIncludeProgress;
         bool actualIgnoreRewatches = ignoreRewatches ?? auto.ShokoSyncWatchedIgnoreRewatches;
@@ -69,7 +69,8 @@ public class SyncToShoko(
         var appliedRatedIds = new HashSet<(int ShokoUserId, int EpisodeId)>();
         var tokenCache = new SyncHelper.PlexUserTokenCache();
         var shokoUserLookup = new Dictionary<string, IUser?>(StringComparer.OrdinalIgnoreCase);
-
+        var resolvedUsers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unresolvedUsers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var targets = plexClient.GetConfiguredTargets().ToList();
         bool isLegacyFallback = false;
 
@@ -171,15 +172,41 @@ public class SyncToShoko(
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            var (targetIncludeAdmin, adminBucketName, targetAdminShokoUser, targetExtraUsers) = SyncHelper.ResolveTargetUsers(configProvider, userType, target, hasMultipleAccounts);
+            if (!targetIncludeAdmin && targetExtraUsers.Count == 0)
+            {
+                targetStages.NextStage();
+                continue;
+            }
+
             var (userBuckets, newResult) = await SyncHelper
-                .FetchUserBucketsAsync(plexAuth, plexClient, configProvider, target, includeAdmin, adminShokoUser, extraUsers, tokenCache, false, null, sinceHours, result, logger, cancellationToken)
+                .FetchUserBucketsAsync(
+                    plexAuth,
+                    plexClient,
+                    configProvider,
+                    target,
+                    targetIncludeAdmin,
+                    adminBucketName,
+                    targetAdminShokoUser,
+                    targetExtraUsers,
+                    tokenCache,
+                    false,
+                    null,
+                    sinceHours,
+                    result,
+                    logger,
+                    cancellationToken,
+                    suppressMissingTokenError: hasMultipleAccounts,
+                    resolvedUsers: resolvedUsers,
+                    unresolvedUsers: unresolvedUsers
+                )
                 .ConfigureAwait(false);
             result = newResult;
 
             if (actualProgress && userBuckets.Count > 0)
             {
-                bool progressIncludeAdmin = includeAdmin && userBuckets.Any(bucket => string.Equals(bucket.Name, "admin", StringComparison.OrdinalIgnoreCase));
-                var progressExtraUsers = extraUsers.Where(extraUser => userBuckets.Any(bucket => string.Equals(bucket.Name, extraUser.Name, StringComparison.OrdinalIgnoreCase))).ToList();
+                bool progressIncludeAdmin = targetIncludeAdmin && userBuckets.Any(bucket => string.Equals(bucket.Name, adminBucketName, StringComparison.OrdinalIgnoreCase));
+                var progressExtraUsers = targetExtraUsers.Where(extraUser => userBuckets.Any(bucket => string.Equals(bucket.Name, extraUser.Name, StringComparison.OrdinalIgnoreCase))).ToList();
 
                 if (progressIncludeAdmin || progressExtraUsers.Count > 0)
                 {
@@ -190,7 +217,8 @@ public class SyncToShoko(
                             configProvider,
                             target,
                             progressIncludeAdmin,
-                            adminShokoUser,
+                            adminBucketName,
+                            targetAdminShokoUser,
                             progressExtraUsers,
                             tokenCache,
                             true,
@@ -198,7 +226,8 @@ public class SyncToShoko(
                             sinceHours,
                             result,
                             logger,
-                            cancellationToken
+                            cancellationToken,
+                            suppressMissingTokenError: hasMultipleAccounts
                         )
                         .ConfigureAwait(false);
                     result = progressResult;
@@ -439,6 +468,15 @@ public class SyncToShoko(
             targetStages.NextStage();
         }
         targetStages.Complete();
+        foreach (var (missingUser, serverName) in unresolvedUsers)
+            if (!resolvedUsers.Contains(missingUser))
+            {
+                SyncHelper.EnsurePerUserBucket(result.PerUser, missingUser);
+                string message = $"Could not resolve Plex access token for configured user '{missingUser}' on '{serverName}'";
+                logger.LogWarning("WatchedSyncService: {Message}", message);
+                result = SyncHelper.RecordError(result, result.PerUser, missingUser, message);
+            }
+
         return result;
     }
 
@@ -461,15 +499,19 @@ public class SyncToShoko(
         CancellationToken cancellationToken = default
     )
     {
-        if (string.Equals(userName, "admin", StringComparison.OrdinalIgnoreCase))
+        if (
+            string.Equals(userName, "admin", StringComparison.OrdinalIgnoreCase)
+            || (!string.IsNullOrWhiteSpace(target.AccountName) && string.Equals(userName, target.AccountName, StringComparison.OrdinalIgnoreCase))
+        )
             return 1;
 
         var cacheKey = (target.ServerId, userName);
         if (tokenCache.ResolvedAccountIds.TryGetValue(cacheKey, out var cachedId))
             return cachedId;
 
-        var homeUser = SyncHelper.FindHomeUser(tokenCache.HomeUsers, userName);
-        var matchedFriend = SyncHelper.FindFriendUser(tokenCache.Friends, userName);
+        string accountKey = string.IsNullOrWhiteSpace(target.AccountId) ? "primary" : target.AccountId;
+        var homeUser = SyncHelper.FindHomeUser(tokenCache.HomeUsersByAccount.GetValueOrDefault(accountKey), userName);
+        var matchedFriend = SyncHelper.FindFriendUser(tokenCache.FriendsByAccount.GetValueOrDefault(accountKey), userName);
 
         int? resolvedId = null;
         if (!string.IsNullOrWhiteSpace(target.ServerUrl))

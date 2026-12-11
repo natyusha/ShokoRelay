@@ -143,7 +143,7 @@ public class AnimeThemesController(
     }
 
     /// <summary>Downloads and imports the curated mapping CSV from GitHub.</summary>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The number of entries imported.</returns>
     [HttpPost("animethemes/vfs/import")]
     public async Task<IActionResult> ImportAnimeThemesMapping(CancellationToken cancellationToken = default)

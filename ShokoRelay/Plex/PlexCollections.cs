@@ -64,7 +64,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
             using var findRequest = plexClient.CreateRequest(
                 HttpMethod.Get,
                 $"/library/sections/{target.SectionId}/collections?title%3D={Uri.EscapeDataString(collectionName)}&X-Plex-Container-Size=50",
-                target.ServerUrl
+                target
             );
             using var findResponse = await httpClient.SendAsync(findRequest, cancellationToken).ConfigureAwait(false);
             var findContainer = await PlexApi.ReadContainerAsync(findResponse, cancellationToken).ConfigureAwait(false);
@@ -74,7 +74,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
 
             // Create a new collection in the specified target library
             string path = $"/library/collections?title={Uri.EscapeDataString(collectionName)}&titleSort={Uri.EscapeDataString(collectionName)}&sectionId={target.SectionId}&type={(int)target.LibraryType}";
-            using var createRequest = plexClient.CreateRequest(HttpMethod.Post, path, target.ServerUrl);
+            using var createRequest = plexClient.CreateRequest(HttpMethod.Post, path, target);
             using var createResponse = await httpClient.SendAsync(createRequest, cancellationToken).ConfigureAwait(false);
             if (!createResponse.IsSuccessStatusCode)
             {
@@ -124,7 +124,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
             }
 
             using var fileStream = fileSystem.OpenFile(imagePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var request = plexClient.CreateRequest(HttpMethod.Post, $"/library/metadata/{collectionId}/{subEndpoint}", target.ServerUrl);
+            using var request = plexClient.CreateRequest(HttpMethod.Post, $"/library/metadata/{collectionId}/{subEndpoint}", target);
 
             var content = new StreamContent(fileStream);
             content.Headers.ContentType = new MediaTypeHeaderValue(ImageHelper.GetMimeType(Path.GetExtension(imagePath)) ?? "image/jpeg");
@@ -182,7 +182,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
         if (!skipCheck)
             try
             {
-                using var checkRequest = plexClient.CreateRequest(HttpMethod.Get, $"/library/metadata/{ratingKey}?X-Plex-Container-Size=1", target.ServerUrl);
+                using var checkRequest = plexClient.CreateRequest(HttpMethod.Get, $"/library/metadata/{ratingKey}?X-Plex-Container-Size=1", target);
                 using var checkResponse = await httpClient.SendAsync(checkRequest, cancellationToken).ConfigureAwait(false);
                 if (
                     checkResponse.IsSuccessStatusCode

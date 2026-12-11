@@ -308,26 +308,33 @@ public class PlexAuth(HttpClient httpClient, ConfigProvider configProvider, ILog
         return collected;
     }
 
-    /// <summary>Persists the results of a Plex discovery run into the plugin secrets file.</summary>
+    /// <summary>Persists the results of a Plex discovery run into the plugin secrets file for the specified account.</summary>
     /// <param name="configProvider">Configuration provider.</param>
     /// <param name="discovery">The discovery result payload containing servers and libraries.</param>
-    public static void PersistDiscoveryResults(ConfigProvider configProvider, (bool TokenValid, List<PlexServerInfo> Servers, List<(PlexLibraryInfo Library, PlexServerInfo Server)> ShokoLibraries) discovery)
+    /// <param name="accountId">Target account ID (<c>"primary"</c> by default).</param>
+    /// <param name="adminName">Optional resolved Plex account username or title.</param>
+    public static void PersistDiscoveryResults(
+        ConfigProvider configProvider,
+        (bool TokenValid, List<PlexServerInfo> Servers, List<(PlexLibraryInfo Library, PlexServerInfo Server)> ShokoLibraries) discovery,
+        string accountId = "primary",
+        string? adminName = null
+    )
     {
-        if (discovery.TokenValid && discovery.Servers?.Count > 0)
-        {
-            var servers = discovery
-                .Servers.Select(static server => new PlexAvailableServer
-                {
-                    Id = server.Id,
-                    Name = server.Name,
-                    PreferredUri = server.PreferredUri ?? string.Empty,
-                    HttpsRequired = server.HttpsRequired,
-                })
-                .ToList();
-            configProvider.UpdatePlexTokenInfo(servers: servers);
-        }
+        List<PlexAvailableServer>? servers =
+            discovery.TokenValid && discovery.Servers?.Count > 0
+                ?
+                [
+                    .. discovery.Servers.Select(static server => new PlexAvailableServer
+                    {
+                        Id = server.Id,
+                        Name = server.Name,
+                        PreferredUri = server.PreferredUri ?? string.Empty,
+                        HttpsRequired = server.HttpsRequired,
+                    }),
+                ]
+                : null;
 
-        configProvider.UpdatePlexTokenInfo(libraries: CollectDiscoveredLibraries(discovery.ShokoLibraries));
+        configProvider.UpdatePlexTokenInfo(adminName: adminName, servers: servers, libraries: CollectDiscoveredLibraries(discovery.ShokoLibraries), accountId: accountId);
     }
 
     #endregion

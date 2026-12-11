@@ -81,6 +81,14 @@
 
   <!-- #region MARK: Controls
   -->
+  <symbol id="account-box" viewBox="0 0 24 24">
+    <title>Plex Accounts</title>
+    <path
+      d="M6,17C6,15 10,13.9 12,13.9C14,13.9 18,15 18,17V18H6M15,9A3,3 0 0,1 12,12A3,3 0 0,1 9,9A3,3 0 0,1 12,6A3,3 0 0,1 15,9
+         M3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5A2,2 0 0,0 19,3H5C3.89,3 3,3.9 3,5Z"
+    />
+  </symbol>
+
   <symbol id="plex" viewBox="0 0 24 24">
     <title>Open Plex Web App</title>
     <path d="M4,2C2.89,2 2,2.89 2,4V20C2,21.11 2.89,22 4,22H20C21.11,22 22,21.11 22,20V4C22,2.89 21.11,2 20,2H4M8.56,6H12.06L15.5,12L12.06,18H8.56L12,12L8.56,6Z" />

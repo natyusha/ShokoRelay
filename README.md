@@ -56,14 +56,16 @@ Installation can be completed via Shoko's WebUI (Recommended) or Manually. Both 
     - You can download the report via the dashboard's "Task Reports" section or a toast that will appear on task completion
   - Automatic VFS updates run in the background and everything that triggers them is documented under [VFS Updates](#vfs-updates)
 - ##### Recommended:
-  - Link the plugin to your Plex account via the **Start Plex Auth** button in the "Plex Authentication" section
+  - Link the plugin to your Plex account via the **Start Plex Auth** button in the "Plex Authentication" panel
     - Once clicked it will change to a **Login** link which will redirect you to `app.plex.tv/auth`
     - From there you can login to Plex as normal using your credentials and then close the tab
     - This will enable: Auto Scanning, Scrobbling (via sync or webhook) and enhanced collection/ratings support
+    - Separate Plex accounts and servers are also supported, click the **Plex Accounts** icon once linked to add them
+      - The icon is located to the left of the Plex Web button at the top right of the dashboard's "Plex Authentication" panel
   - Configure the **Sync Users** under the **Quick Actions > Watch Sync Menu** (Sync Watched States Menu) to enable webhooks and syncing ([more info](#shoko-actions))
     - Note that watched state syncing only works with libraries configured to use the Shoko Relay metadata provider (unless the **Temporary Library Filter** is configured)
     - The other settings in the watched sync menu can also be configured now as desired
-- There are additional options at the bottom under "Provider Settings" which also contains a "Help" button in the top right
+- There are additional options available in the "Provider Settings" panel which also contains a **Help** button in the top right
   - Once clicked the help button opens a modal containing more information about some of the more complex options
 
 > [!TIP]
@@ -114,7 +116,7 @@ Enable the following options in Shoko to ensure that Plex has at least one sourc
 - Navigate to **Settings > Metadata Agents**
 - Click **Add Provider** in the Metadata Providers header and supply the following URL:
   - `http(s)://{ShokoHost}:{ShokoPort}/api/plugin/ShokoRelay`
-  - This can be quickly copied from the **Provider Links** modal by clicking the link button (to the left of the settings help) at the top right of the dashboard's **Provider Settings**
+  - This can be quickly copied from the **Provider Links** modal by clicking the link button (to the left of the settings help) at the top right of the dashboard's "Provider Settings" section
 - Click **Add Agent** in the Metadata Agents header, name it `Shoko Relay` and select it as the primary provider
 - Optional: Under **additional providers** select **Plex NFO Series** then click the **+**
 - Under **additional providers** select **Plex Local Media** then click the **+**
@@ -141,7 +143,7 @@ Enable the following options in Shoko to ensure that Plex has at least one sourc
   - Collections: **Hide items which are in collections**
   - Seasons: **Hide for single-season series**
 
-Once all of the desired libraries have been created, return to the Shoko Relay dashboard and click the **Refresh Plex Libraries** (**⟳**) button in the **Plex Authentication** section. This ensures that said libraries are all discovered before running **Watch Sync** or Plex automations.
+Once all of the desired libraries have been created, return to the Shoko Relay dashboard and click the **Refresh Plex Libraries** (**⟳**) button in the "Plex Authentication" panel. This ensures that said libraries are all discovered before running **Watch Sync** or Plex automations.
 
 <details>
 <summary><b>Legacy Library Conversion</b></summary><br />
@@ -228,7 +230,7 @@ com.plexapp.agents.shokorelay
 
 #### Run Plex Automation Now
 
-The button in the top right of the Automation Controls panel will run all three Plex automations sequentially without waiting for the scheduled interval.
+The button in the top right of the "Automation Controls" panel will run all three Plex automations sequentially without waiting for the scheduled interval.
 
 ## Quick Actions
 

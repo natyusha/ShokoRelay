@@ -334,10 +334,12 @@ public partial class ConfigProvider : IDisposable
                 UpdatePlexTokenInfo(autoUrl: detectedUrl);
         }
 
+        var accounts = GetAllPlexAccounts();
+        var primaryAccount = accounts.FirstOrDefault(static account => account.IsPrimary);
         var servers = GetPlexDiscoveredServers();
         var libraries = GetPlexDiscoveredLibraries();
         string? configuredPlexUrl = !string.IsNullOrWhiteSpace(settings.Advanced.PlexServerUrl) ? settings.Advanced.PlexServerUrl.Trim().TrimEnd('/') : null;
-        string webUrl = configuredPlexUrl ?? libraries.FirstOrDefault()?.ServerUrl ?? servers.FirstOrDefault()?.PreferredUri ?? string.Empty;
+        string webUrl = configuredPlexUrl ?? primaryAccount?.Libraries.FirstOrDefault()?.ServerUrl ?? primaryAccount?.Servers.FirstOrDefault()?.PreferredUri ?? string.Empty;
         string statusText = libraries.Count == 1 ? "1 Relay Library" : $"{libraries.Count} Relay Libraries";
 
         var dict = JsonSerializer.Deserialize<Dictionary<string, object>>(JsonSerializer.Serialize(settings, s_options))!;
@@ -358,6 +360,13 @@ public partial class ConfigProvider : IDisposable
                 library.ServerUrl,
                 library.Locations,
                 DisplayLabel = $"{(string.IsNullOrWhiteSpace(library.ServerName) ? "Plex" : library.ServerName)} ❯ {library.Title} ❯ {(string.IsNullOrWhiteSpace(library.Agent) ? "Unknown Agent" : library.Agent)}",
+            }),
+            Accounts = accounts.Select(static account => new
+            {
+                account.Id,
+                account.IsPrimary,
+                Username = string.IsNullOrWhiteSpace(account.AdminUsername) ? "Plex Account" : account.AdminUsername,
+                SummaryText = $"{account.Servers.Count} Server{(account.Servers.Count == 1 ? "" : "s")} \u2022 {account.Libraries.Count} Librar{(account.Libraries.Count == 1 ? "y" : "ies")}",
             }),
             StatusText = statusText,
             WebUrl = webUrl,

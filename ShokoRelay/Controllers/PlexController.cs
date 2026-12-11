@@ -55,7 +55,7 @@ public class PlexController(
     #region Authentication
 
     /// <summary>Initiates the PIN‑based Plex authentication flow.</summary>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>Auth response containing code and URL.</returns>
     [HttpGet("plex/auth")]
     public async Task<IActionResult> StartPlexAuth(CancellationToken cancellationToken = default)
@@ -86,10 +86,11 @@ public class PlexController(
 
     /// <summary>Polls the Plex authentication status for a previously created PIN.</summary>
     /// <param name="pinId">PIN ID.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="secondary">When <c>true</c>, links the authenticated token as an additional secondary Plex account instead of replacing the primary account.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>Status response.</returns>
     [HttpGet("plex/auth/status")]
-    public async Task<IActionResult> GetPlexAuthStatus([FromQuery] string pinId, CancellationToken cancellationToken = default)
+    public async Task<IActionResult> GetPlexAuthStatus([FromQuery] string pinId, [FromQuery] bool secondary = false, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(pinId))
             return BadRequest(new RelayResponse<object>(Status: "error", Message: "pinId is required"));
@@ -100,27 +101,40 @@ public class PlexController(
             if (string.IsNullOrWhiteSpace(pin.AuthToken))
                 return Ok(new RelayResponse<object>(Status: "pending"));
 
-            Logger.LogInformation("Plex: Authentication successful -> Saving token and discovering libraries...");
-            ConfigProvider.UpdatePlexTokenInfo(token: pin.AuthToken);
+            string clientId = ConfigProvider.GetPlexClientIdentifier();
+            var accountInfo = await plexAuth.GetAccountInfoAsync(pin.AuthToken, cancellationToken).ConfigureAwait(false);
+            string? accountName = accountInfo?.Title ?? accountInfo?.Username;
+            var discovery = await plexAuth.DiscoverShokoLibrariesAsync(pin.AuthToken, clientId, cancellationToken).ConfigureAwait(false);
 
-            try
+            if (secondary)
             {
-                await ConfigProvider.RefreshAdminUsername(plexAuth, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception exception)
-            {
-                Logger.LogWarning(exception, "Plex: Failed to fetch admin name");
+                var servers =
+                    discovery.TokenValid && discovery.Servers?.Count > 0
+                        ? discovery
+                            .Servers.Select(static server => new PlexAvailableServer
+                            {
+                                Id = server.Id,
+                                Name = server.Name,
+                                PreferredUri = server.PreferredUri ?? string.Empty,
+                                HttpsRequired = server.HttpsRequired,
+                            })
+                            .ToList()
+                        : [];
+                var libraries = PlexAuth.CollectDiscoveredLibraries(discovery.ShokoLibraries);
+
+                if (ConfigProvider.AddOrUpdateSecondaryAccount(pin.AuthToken, accountName, servers, libraries) is not { } secondaryId)
+                {
+                    await plexAuth.RevokePlexTokenAsync(pin.AuthToken, clientId, cancellationToken).ConfigureAwait(false);
+                    return Conflict(new RelayResponse<object>(Status: "error", Message: "This Plex account is already linked as the primary account."));
+                }
+
+                Logger.LogInformation("Plex: Secondary account linked -> {AccountName} ({AccountId})", accountName ?? "Plex Account", secondaryId);
+                return Ok(new RelayResponse<object>(Data: new { tokenSaved = true, accountId = secondaryId }));
             }
 
-            try
-            {
-                var discovery = await plexAuth.DiscoverShokoLibrariesAsync(pin.AuthToken, ConfigProvider.GetPlexClientIdentifier(), cancellationToken).ConfigureAwait(false);
-                PersistDiscoveryResults(discovery);
-            }
-            catch (Exception exception)
-            {
-                Logger.LogWarning(exception, "Plex: Discovery failed");
-            }
+            Logger.LogInformation("Plex: Authentication successful -> Saving primary token and discovering libraries...");
+            ConfigProvider.UpdatePlexTokenInfo(token: pin.AuthToken, adminName: accountName);
+            PersistDiscoveryResults(discovery);
 
             return Ok(new RelayResponse<object>(Data: new { tokenSaved = true }));
         }
@@ -139,47 +153,55 @@ public class PlexController(
             ? Task.FromResult<IActionResult>(Unauthorized(new RelayResponse<object>(Status: "error", Message: "Plex token is missing.")))
             : ExecuteQueuedJobAsync<PlexDiscoveryJob>(ShokoRelayConstants.TaskPlexAuthRefresh, queue);
 
-    /// <summary>Revokes the current Plex token.</summary>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <summary>Revokes all linked Plex tokens and deletes the token file.</summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>Success status.</returns>
     [HttpPost("plex/auth/unlink")]
     public async Task<IActionResult> UnlinkPlex(CancellationToken cancellationToken = default)
     {
-        var token = ConfigProvider.GetPlexToken();
-        if (string.IsNullOrWhiteSpace(token))
+        var accounts = ConfigProvider.GetAllPlexAccounts();
+        if (accounts.Count == 0)
             return Ok(new RelayResponse<object>());
 
-        Logger.LogInformation("Plex: Unlinking account and revoking token...");
-        await plexAuth.RevokePlexTokenAsync(token, ConfigProvider.GetPlexClientIdentifier(), cancellationToken).ConfigureAwait(false);
-        ConfigProvider.DeleteTokenFile();
+        Logger.LogInformation("Plex: Unlinking primary account and revoking tokens...");
+        string clientId = ConfigProvider.GetPlexClientIdentifier();
+        foreach (var account in accounts)
+            await plexAuth.RevokePlexTokenAsync(account.Token, clientId, cancellationToken).ConfigureAwait(false);
 
+        ConfigProvider.DeleteTokenFile();
         return Ok(new RelayResponse<object>());
     }
 
-    /// <summary>Lists Plex accounts accessible to the authenticated token (Admin, Home, Friend, and Shared Server users) for watch-sync mapping.</summary>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <summary>Revokes and removes a secondary linked Plex account by identifier.</summary>
+    /// <param name="accountId">The secondary account identifier.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>Success or error status.</returns>
+    [HttpDelete("plex/auth/accounts/{accountId}")]
+    public async Task<IActionResult> RemovePlexAccount(string accountId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(accountId) || string.Equals(accountId, "primary", StringComparison.OrdinalIgnoreCase))
+            return BadRequest(new RelayResponse<object>(Status: "error", Message: "The primary account cannot be removed from this menu."));
+
+        if (ConfigProvider.RemoveSecondaryAccount(accountId) is not { } removedToken)
+            return NotFound(new RelayResponse<object>(Status: "error", Message: "Secondary Plex account not found."));
+
+        Logger.LogInformation("Plex: Removing secondary account ({AccountId}) and revoking token...", accountId);
+        await plexAuth.RevokePlexTokenAsync(removedToken, ConfigProvider.GetPlexClientIdentifier(), cancellationToken).ConfigureAwait(false);
+        return Ok(new RelayResponse<object>());
+    }
+
+    /// <summary>Lists Plex accounts accessible across all linked tokens (Admin, Home, Friend, and Shared Server users) for watch-sync mapping.</summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A list of discovered Plex user descriptors.</returns>
     [HttpGet("plex/users")]
     public async Task<IActionResult> GetPlexUsers(CancellationToken cancellationToken = default)
     {
-        string token = ConfigProvider.GetPlexToken();
-        if (string.IsNullOrWhiteSpace(token))
+        var accounts = ConfigProvider.GetAllPlexAccounts();
+        if (accounts.Count == 0)
             return Unauthorized(new RelayResponse<object>(Status: "error", Message: "Plex token is missing."));
 
         try
         {
-            if (string.IsNullOrWhiteSpace(ConfigProvider.GetAdminUsername()))
-                await ConfigProvider.RefreshAdminUsername(plexAuth, cancellationToken).ConfigureAwait(false);
-
-            string? adminName = ConfigProvider.GetAdminUsername()?.Trim();
-            var homeUsers = await plexAuth.GetHomeUsersAsync(token, cancellationToken).ConfigureAwait(false);
-            var friends = await plexAuth.GetFriendsAsync(token, cancellationToken).ConfigureAwait(false);
-            var sharedUsers = new List<PlexSharedServerUser>();
-
-            foreach (var server in ConfigProvider.GetPlexDiscoveredServers())
-                if (!string.IsNullOrWhiteSpace(server.Id))
-                    sharedUsers.AddRange(await plexAuth.GetSharedServersAsync(server.Id, token, cancellationToken).ConfigureAwait(false));
-
             var results = new List<object>();
             var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -192,46 +214,67 @@ public class PlexController(
                     displayName = !string.IsNullOrWhiteSpace(title) && !title.Equals(name, StringComparison.OrdinalIgnoreCase) ? $"{title} ({name})" : name,
                 };
 
-            results.Add(CreateUserEntry("admin", string.IsNullOrWhiteSpace(adminName) ? "Admin" : adminName, "Admin"));
-            seenNames.Add("admin");
-            if (!string.IsNullOrWhiteSpace(adminName))
-                seenNames.Add(adminName);
-
-            foreach (var homeUser in homeUsers)
+            foreach (var account in accounts)
             {
-                string? identifier = !string.IsNullOrWhiteSpace(homeUser.Username) ? homeUser.Username.Trim() : homeUser.Title?.Trim();
-                if (
-                    string.IsNullOrWhiteSpace(identifier)
-                    || (!string.IsNullOrWhiteSpace(adminName) && string.Equals(homeUser.Title?.Trim(), adminName, StringComparison.OrdinalIgnoreCase))
-                    || !seenNames.Add(identifier)
-                )
-                    continue;
+                string? adminName = account.AdminUsername?.Trim();
+                if (string.IsNullOrWhiteSpace(adminName) && await plexAuth.GetAccountInfoAsync(account.Token, cancellationToken).ConfigureAwait(false) is { } info)
+                {
+                    adminName = (info.Title ?? info.Username)?.Trim();
+                    if (!string.IsNullOrWhiteSpace(adminName))
+                        ConfigProvider.UpdatePlexTokenInfo(adminName: adminName, accountId: account.Id);
+                }
 
-                if (!string.IsNullOrWhiteSpace(homeUser.Title))
-                    seenNames.Add(homeUser.Title.Trim());
+                string ownerIdentifier = account.IsPrimary ? "admin" : (adminName ?? $"account-{account.Id}");
+                if (seenNames.Add(ownerIdentifier))
+                    results.Add(CreateUserEntry(ownerIdentifier, string.IsNullOrWhiteSpace(adminName) ? "Admin" : adminName, "Admin"));
 
-                results.Add(CreateUserEntry(identifier, homeUser.Title?.Trim() ?? identifier, "Home"));
-            }
+                if (!string.IsNullOrWhiteSpace(adminName))
+                    seenNames.Add(adminName);
 
-            foreach (var friend in friends)
-            {
-                string? identifier = !string.IsNullOrWhiteSpace(friend.Username) ? friend.Username.Trim() : friend.Title?.Trim();
-                if (string.IsNullOrWhiteSpace(identifier) || !seenNames.Add(identifier))
-                    continue;
+                var homeUsers = await plexAuth.GetHomeUsersAsync(account.Token, cancellationToken).ConfigureAwait(false);
+                var friends = await plexAuth.GetFriendsAsync(account.Token, cancellationToken).ConfigureAwait(false);
+                var sharedUsers = new List<PlexSharedServerUser>();
 
-                if (!string.IsNullOrWhiteSpace(friend.Title))
-                    seenNames.Add(friend.Title.Trim());
+                foreach (var server in account.Servers)
+                    if (!string.IsNullOrWhiteSpace(server.Id))
+                        sharedUsers.AddRange(await plexAuth.GetSharedServersAsync(server.Id, account.Token, cancellationToken).ConfigureAwait(false));
 
-                results.Add(CreateUserEntry(identifier, friend.Title?.Trim() ?? identifier, "Friend"));
-            }
+                foreach (var homeUser in homeUsers)
+                {
+                    string? identifier = !string.IsNullOrWhiteSpace(homeUser.Username) ? homeUser.Username.Trim() : homeUser.Title?.Trim();
+                    if (
+                        string.IsNullOrWhiteSpace(identifier)
+                        || (!string.IsNullOrWhiteSpace(adminName) && string.Equals(homeUser.Title?.Trim(), adminName, StringComparison.OrdinalIgnoreCase))
+                        || !seenNames.Add(identifier)
+                    )
+                        continue;
 
-            foreach (var shared in sharedUsers)
-            {
-                string? identifier = !string.IsNullOrWhiteSpace(shared.Username) ? shared.Username.Trim() : shared.Email?.Trim();
-                if (string.IsNullOrWhiteSpace(identifier) || !seenNames.Add(identifier))
-                    continue;
+                    if (!string.IsNullOrWhiteSpace(homeUser.Title))
+                        seenNames.Add(homeUser.Title.Trim());
 
-                results.Add(CreateUserEntry(identifier, identifier, "Shared"));
+                    results.Add(CreateUserEntry(identifier, homeUser.Title?.Trim() ?? identifier, "Home"));
+                }
+
+                foreach (var friend in friends)
+                {
+                    string? identifier = !string.IsNullOrWhiteSpace(friend.Username) ? friend.Username.Trim() : friend.Title?.Trim();
+                    if (string.IsNullOrWhiteSpace(identifier) || !seenNames.Add(identifier))
+                        continue;
+
+                    if (!string.IsNullOrWhiteSpace(friend.Title))
+                        seenNames.Add(friend.Title.Trim());
+
+                    results.Add(CreateUserEntry(identifier, friend.Title?.Trim() ?? identifier, "Friend"));
+                }
+
+                foreach (var shared in sharedUsers)
+                {
+                    string? identifier = !string.IsNullOrWhiteSpace(shared.Username) ? shared.Username.Trim() : shared.Email?.Trim();
+                    if (string.IsNullOrWhiteSpace(identifier) || !seenNames.Add(identifier))
+                        continue;
+
+                    results.Add(CreateUserEntry(identifier, identifier, "Shared"));
+                }
             }
 
             return Ok(new RelayResponse<object>(Data: results));
@@ -454,7 +497,8 @@ public class PlexController(
         string reason = "";
         string? mappedShokoUser = null;
 
-        if (!ConfigProvider.IsManagedServer(webhookEvent.Server?.Uuid))
+        var owningAccount = ConfigProvider.FindAccountByServerUuid(webhookEvent.Server?.Uuid);
+        if (owningAccount == null)
             reason = "unrecognized_server_uuid";
         else
         {
@@ -464,20 +508,24 @@ public class PlexController(
             else
             {
                 var userType = Settings.Automation.ShokoSyncWatchedUserType;
-                string? adminName = ConfigProvider.GetAdminUsername();
+                string? adminName = string.IsNullOrWhiteSpace(owningAccount.AdminUsername) ? null : owningAccount.AdminUsername;
                 if (string.IsNullOrEmpty(adminName) && (webhookEvent.Owner == true || ConfigProvider.GetUserMappingEntries().Count > 0))
                 {
                     try
                     {
-                        await ConfigProvider.RefreshAdminUsername(plexAuth, HttpContext.RequestAborted).ConfigureAwait(false);
+                        if (await plexAuth.GetAccountInfoAsync(owningAccount.Token, HttpContext.RequestAborted).ConfigureAwait(false) is { } accountInfo)
+                        {
+                            adminName = accountInfo.Title ?? accountInfo.Username;
+                            if (!string.IsNullOrWhiteSpace(adminName))
+                                ConfigProvider.UpdatePlexTokenInfo(adminName: adminName, accountId: owningAccount.Id);
+                        }
                     }
                     catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, HttpContext.RequestAborted)) { }
-                    adminName = ConfigProvider.GetAdminUsername();
                 }
 
                 string? accountIdText = webhookEvent.Account?.Id is > 0 ? webhookEvent.Account.Id.Value.ToString() : null;
-                mappedShokoUser = ConfigProvider.ResolveMappedShokoUsername(plexUser, adminName, webhookEvent.Owner == true)
-                    ?? (accountIdText != null ? ConfigProvider.ResolveMappedShokoUsername(accountIdText, adminName, webhookEvent.Owner == true) : null);
+                mappedShokoUser = ConfigProvider.ResolveMappedShokoUsername(plexUser, adminName, webhookEvent.Owner == true, owningAccount.IsPrimary)
+                    ?? (accountIdText != null ? ConfigProvider.ResolveMappedShokoUsername(accountIdText, adminName, webhookEvent.Owner == true, owningAccount.IsPrimary) : null);
                 bool isMapped = mappedShokoUser != null;
 
                 if (userType == SyncUserType.None)

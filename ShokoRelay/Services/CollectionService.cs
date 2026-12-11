@@ -71,7 +71,7 @@ public class CollectionService(
     /// <param name="seriesList">Optional collection of series to process, or <c>null</c> to process all libraries in bulk.</param>
     /// <param name="applyAssignment">If true, perform metadata assignment; otherwise, only refresh collection image assets.</param>
     /// <param name="clean">If true, prunes old cached custom posters from Plex's local metadata directory.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="progress">Optional progress reporter (0 to 100).</param>
     /// <param name="dryRun">If true, previews collection assignments, image uploads, and empty-collection deletions without modifying Plex.</param>
     /// <returns>A result object containing statistics on the operation.</returns>
@@ -529,7 +529,7 @@ public class CollectionService(
 
     /// <summary>Prunes stale collection artwork files inside Plex's local metadata directory, keeping only the newest upload per type.</summary>
     /// <param name="targets">Configured Plex library targets.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task representing the pruning operation.</returns>
     private async Task PrunePlexCollectionImagesAsync(IReadOnlyList<PlexLibraryTarget> targets, CancellationToken cancellationToken)
     {
@@ -686,7 +686,7 @@ public class CollectionService(
     /// <param name="logContext">Log prefix for uploaded details.</param>
     /// <param name="cache">Mutable upload cache dictionary.</param>
     /// <param name="uploadedDetails">Target list for recording uploaded artwork details.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="dryRun">Indicates whether to perform a dry run and skip image uploads.</param>
     /// <returns>The <see cref="ImageUploadOutcome"/> indicating whether the image was uploaded, skipped, or absent.</returns>
     private async Task<ImageUploadOutcome> TryUploadCollectionImageAsync(

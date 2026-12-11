@@ -12,10 +12,9 @@ public partial class PlexClient(HttpClient httpClient, ConfigProvider configProv
 
     private string Token => configProvider.GetPlexToken();
     private string ClientIdentifier => configProvider.GetPlexClientIdentifier();
-    private IReadOnlyList<PlexAvailableLibrary> DiscoveredLibraries => configProvider.GetPlexDiscoveredLibraries();
 
-    /// <summary>True when a Plex token exists and at least one library target has been discovered.</summary>
-    public bool IsEnabled => !string.IsNullOrWhiteSpace(Token) && GetConfiguredTargets().Count > 0;
+    /// <summary>True when at least one linked account has a token and at least one library target has been discovered.</summary>
+    public bool IsEnabled => configProvider.GetAllPlexAccounts().Any(static account => !string.IsNullOrWhiteSpace(account.Token)) && GetConfiguredTargets().Count > 0;
 
     /// <summary>Cached array of prioritized Shoko-to-Plex path mappings.</summary>
     private (string Source, string Target)[] _shokoToPlexMappings = [];
@@ -45,6 +44,15 @@ public partial class PlexClient(HttpClient httpClient, ConfigProvider configProv
 
     #region Request Construction
 
+    /// <summary>Create an HttpRequestMessage pre-configured with Plex authentication headers for a specific library target.</summary>
+    /// <param name="method">HTTP method.</param>
+    /// <param name="path">Relative API path.</param>
+    /// <param name="target">The target Plex library providing server URL and default account token.</param>
+    /// <param name="plexUserToken">Optional per-user token override.</param>
+    /// <returns>A configured HttpRequestMessage.</returns>
+    public HttpRequestMessage CreateRequest(HttpMethod method, string path, PlexLibraryTarget target, string? plexUserToken = null) =>
+        CreateRequest(method, path, target?.ServerUrl, !string.IsNullOrWhiteSpace(plexUserToken) ? plexUserToken : target?.AccessToken);
+
     /// <summary>Create an HttpRequestMessage pre-configured with Plex authentication headers.</summary>
     /// <param name="method">HTTP method.</param>
     /// <param name="path">Relative API path.</param>
@@ -65,7 +73,7 @@ public partial class PlexClient(HttpClient httpClient, ConfigProvider configProv
 
     /// <summary>Sends an HTTP request to the Plex server.</summary>
     /// <param name="request">The configured request message.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The HTTP response message.</returns>
     public Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken = default) => httpClient.SendAsync(request, cancellationToken);
 
@@ -74,13 +82,13 @@ public partial class PlexClient(HttpClient httpClient, ConfigProvider configProv
     /// <param name="path">Relative Plex API path.</param>
     /// <param name="target">The target Plex library.</param>
     /// <param name="actionName">Human-readable action label used in log messages.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns><c>true</c> if the request returned a success status code; otherwise, <c>false</c>.</returns>
     public async Task<bool> SendActionAsync(HttpMethod method, string path, PlexLibraryTarget target, string actionName, CancellationToken cancellationToken = default)
     {
         try
         {
-            using var request = CreateRequest(method, path, target.ServerUrl);
+            using var request = CreateRequest(method, path, target);
             using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
             {
@@ -130,115 +138,167 @@ public partial class PlexClient(HttpClient httpClient, ConfigProvider configProv
 
     #region Target Discovery
 
-    /// <summary>Returns a list of library targets based on discovered configuration, caching the compiled list to prevent redundant allocations.</summary>
+    /// <summary>Returns a list of library targets across all linked accounts, caching the compiled list to prevent redundant allocations.</summary>
     /// <returns>A read-only list of configured library targets.</returns>
     public IReadOnlyList<PlexLibraryTarget> GetConfiguredTargets()
     {
-        var libraries = DiscoveredLibraries;
+        var accounts = configProvider.GetAllPlexAccounts();
         var customUrl = Settings.Advanced.PlexServerUrl;
         lock (_targetsLock)
         {
-            if (!ReferenceEquals(_lastDiscoveredLibraries, libraries) || _lastConfiguredPlexUrl != customUrl)
+            if (_lastDiscoveredLibraries == null || _lastConfiguredPlexUrl != customUrl || !TargetsMatchAccounts(accounts))
             {
-                _lastDiscoveredLibraries = libraries;
                 _lastConfiguredPlexUrl = customUrl;
                 string? trimmedUrl = !string.IsNullOrWhiteSpace(customUrl) ? customUrl.Trim().TrimEnd('/') : null;
-                _cachedTargets =
-                [
-                    .. libraries.Select(library => new PlexLibraryTarget
-                    {
-                        SectionId = library.Id,
-                        Title = library.Title,
-                        Type = library.Type,
-                        Agent = library.Agent,
-                        Uuid = library.Uuid,
-                        ServerId = library.ServerId,
-                        ServerName = library.ServerName,
-                        ServerUrl = trimmedUrl ?? library.ServerUrl,
-                        LibraryType = (library.Type ?? "").ToLowerInvariant() switch
+                var compiled = new List<PlexLibraryTarget>();
+                var librariesSnapshot = new List<PlexAvailableLibrary>();
+
+                foreach (var account in accounts)
+                foreach (var library in account.Libraries)
+                {
+                    librariesSnapshot.Add(library);
+                    compiled.Add(
+                        new PlexLibraryTarget
                         {
-                            "movie" => PlexLibraryType.Movie,
-                            "artist" => PlexLibraryType.Music,
-                            "photo" => PlexLibraryType.Photo,
-                            _ => PlexLibraryType.Show,
-                        },
-                        Locations = library.Locations ?? [],
-                    }),
-                ];
+                            SectionId = library.Id,
+                            Title = library.Title,
+                            Type = library.Type ?? string.Empty,
+                            Agent = library.Agent,
+                            Uuid = library.Uuid,
+                            ServerId = library.ServerId,
+                            ServerName = library.ServerName,
+                            ServerUrl = trimmedUrl ?? library.ServerUrl ?? string.Empty,
+                            LibraryType = (library.Type ?? "").ToLowerInvariant() switch
+                            {
+                                "movie" => PlexLibraryType.Movie,
+                                "artist" => PlexLibraryType.Music,
+                                "photo" => PlexLibraryType.Photo,
+                                _ => PlexLibraryType.Show,
+                            },
+                            Locations = library.Locations ?? [],
+                            AccountId = account.Id,
+                            AccountName = account.AdminUsername ?? string.Empty,
+                            IsPrimaryAccount = account.IsPrimary,
+                            AccessToken = account.Token ?? string.Empty,
+                        }
+                    );
+                }
+
+                _lastDiscoveredLibraries = librariesSnapshot;
+                _cachedTargets = compiled;
             }
             return _cachedTargets;
         }
     }
 
-    /// <summary>Retrieves a library target by name directly from the Plex server, bypassing the Shoko Relay agent filter.</summary>
-    /// <param name="libraryName">The exact name of the Plex library.</param>
+    /// <summary>Checks whether the currently cached library target list still matches the active linked accounts.</summary>
+    /// <param name="accounts">Current linked accounts.</param>
+    /// <returns><c>true</c> if the cached targets reflect all account tokens and libraries; otherwise, <c>false</c>.</returns>
+    private bool TargetsMatchAccounts(List<ConfigProvider.PlexAccountInfoEntry> accounts)
+    {
+        var expectedCount = accounts.Sum(static account => account.Libraries.Count);
+        if (_cachedTargets.Count != expectedCount)
+            return false;
+
+        int index = 0;
+        foreach (var account in accounts)
+        foreach (var library in account.Libraries)
+        {
+            var cached = _cachedTargets[index++];
+            if (
+                cached.SectionId != library.Id
+                || !string.Equals(cached.ServerId, library.ServerId, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(cached.AccessToken, account.Token, StringComparison.Ordinal)
+                || !string.Equals(cached.AccountName, account.AdminUsername, StringComparison.Ordinal)
+            )
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Queries all linked Plex servers to locate a library section by title as a fallback when no Shoko Relay agent match exists.</summary>
+    /// <param name="libraryName">The Plex library title to find.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A configured library target or null if not found.</returns>
+    /// <returns>A <see cref="PlexLibraryTarget"/> for the matched library, or <c>null</c> if not found.</returns>
     public async Task<PlexLibraryTarget?> GetFallbackLibraryTargetAsync(string libraryName, CancellationToken cancellationToken = default)
     {
         if (!IsEnabled || string.IsNullOrWhiteSpace(libraryName))
             return null;
 
-        var server = configProvider.GetPlexDiscoveredServers().FirstOrDefault(server => !string.IsNullOrWhiteSpace(server.PreferredUri));
-        if (server == null && string.IsNullOrWhiteSpace(Settings.Advanced.PlexServerUrl))
-            return null;
+        string? customUrl = !string.IsNullOrWhiteSpace(Settings.Advanced.PlexServerUrl) ? Settings.Advanced.PlexServerUrl.Trim().TrimEnd('/') : null;
+        var candidates = configProvider
+            .GetAllPlexAccounts()
+            .SelectMany(account =>
+                (
+                    account.Servers.Count > 0 ? account.Servers
+                    : customUrl != null ? [new PlexAvailableServer { Name = "Plex Server", PreferredUri = customUrl }]
+                    : []
+                ).Select(server => (Account: account, Server: server, Uri: customUrl ?? server.PreferredUri))
+            )
+            .Where(static candidate => !string.IsNullOrWhiteSpace(candidate.Uri))
+            .ToList();
 
-        string preferredUri = !string.IsNullOrWhiteSpace(Settings.Advanced.PlexServerUrl) ? Settings.Advanced.PlexServerUrl.Trim().TrimEnd('/') : server!.PreferredUri;
-
-        string content;
-        try
+        foreach (var (account, server, preferredUri) in candidates)
         {
-            using var request = CreateRequest(HttpMethod.Get, "/library/sections", preferredUri);
-            using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-                return null;
-
-            content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception exception) when (IsNetworkOrTimeoutError(exception, cancellationToken))
-        {
-            logger.LogWarning("PlexClient: Failed to query fallback library '{LibraryName}' -> {Message}", libraryName, FormatNetworkError(exception));
-            return null;
-        }
-        try
-        {
-            using var jsonDocument = JsonDocument.Parse(content);
-            if (!jsonDocument.RootElement.TryGetProperty("MediaContainer", out var metadataClient) || !metadataClient.TryGetProperty("Directory", out var directories))
-                return null;
-
-            foreach (var directory in directories.EnumerateArray())
+            string content;
+            try
             {
-                if (directory.TryGetProperty("title", out var titleProp) && string.Equals(titleProp.GetString(), libraryName, StringComparison.OrdinalIgnoreCase))
-                {
-                    int id = directory.TryGetProperty("key", out var keyProp) && int.TryParse(keyProp.GetString(), out int parsedKey) ? parsedKey : 0;
-                    if (id == 0)
-                        continue;
+                using var request = CreateRequest(HttpMethod.Get, "/library/sections", preferredUri, account.Token);
+                using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode)
+                    continue;
 
-                    string type = directory.TryGetProperty("type", out var typeProp) ? typeProp.GetString() ?? "" : "";
-                    var locations = new List<string>();
-                    if (directory.TryGetProperty("Location", out var locationEntries))
-                        foreach (var location in locationEntries.EnumerateArray())
-                            if (location.TryGetProperty("path", out var pathProp) && pathProp.GetString() is { } pathValue)
-                                locations.Add(pathValue);
-
-                    return new PlexLibraryTarget
-                    {
-                        SectionId = id,
-                        Title = titleProp.GetString() ?? libraryName,
-                        Type = type,
-                        Uuid = directory.TryGetProperty("uuid", out var uuidProp) ? uuidProp.GetString() ?? "" : "",
-                        ServerId = server?.Id ?? "",
-                        ServerName = server?.Name ?? "Plex Server",
-                        ServerUrl = preferredUri,
-                        LibraryType = type.Equals("movie", StringComparison.OrdinalIgnoreCase) ? PlexLibraryType.Movie : PlexLibraryType.Show,
-                        Locations = locations,
-                    };
-                }
+                content = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             }
-        }
-        catch (Exception exception)
-        {
-            logger.LogWarning(exception, "PlexClient: Failed to parse sections for fallback library target '{LibraryName}'", libraryName);
+            catch (Exception exception) when (IsNetworkOrTimeoutError(exception, cancellationToken))
+            {
+                logger.LogWarning("PlexClient: Failed to query fallback library '{LibraryName}' -> {Message}", libraryName, FormatNetworkError(exception));
+                continue;
+            }
+
+            try
+            {
+                using var jsonDocument = JsonDocument.Parse(content);
+                if (!jsonDocument.RootElement.TryGetProperty("MediaContainer", out var metadataClient) || !metadataClient.TryGetProperty("Directory", out var directories))
+                    continue;
+
+                foreach (var directory in directories.EnumerateArray())
+                    if (directory.TryGetProperty("title", out var titleProp) && string.Equals(titleProp.GetString(), libraryName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        int id = directory.TryGetProperty("key", out var keyProp) && int.TryParse(keyProp.GetString(), out int parsedKey) ? parsedKey : 0;
+                        if (id == 0)
+                            continue;
+
+                        string type = directory.TryGetProperty("type", out var typeProp) ? typeProp.GetString() ?? "" : "";
+                        var locations = new List<string>();
+                        if (directory.TryGetProperty("Location", out var locationEntries))
+                            foreach (var location in locationEntries.EnumerateArray())
+                                if (location.TryGetProperty("path", out var pathProp) && pathProp.GetString() is { } pathValue)
+                                    locations.Add(pathValue);
+
+                        return new PlexLibraryTarget
+                        {
+                            SectionId = id,
+                            Title = titleProp.GetString() ?? libraryName,
+                            Type = type,
+                            Uuid = directory.TryGetProperty("uuid", out var uuidProp) ? uuidProp.GetString() ?? "" : "",
+                            ServerId = server.Id,
+                            ServerName = server.Name,
+                            ServerUrl = preferredUri ?? string.Empty,
+                            LibraryType = type.Equals("movie", StringComparison.OrdinalIgnoreCase) ? PlexLibraryType.Movie : PlexLibraryType.Show,
+                            Locations = locations,
+                            AccountId = account.Id,
+                            AccountName = account.AdminUsername,
+                            IsPrimaryAccount = account.IsPrimary,
+                            AccessToken = account.Token,
+                        };
+                    }
+            }
+            catch (Exception exception)
+            {
+                logger.LogWarning(exception, "PlexClient: Failed to parse sections for fallback library target '{LibraryName}'", libraryName);
+            }
         }
 
         return null;

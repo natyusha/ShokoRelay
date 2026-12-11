@@ -133,6 +133,57 @@
   box-shadow: 0 0 4px 2px var(--glow);
   border-color: var(--highlight-color);
 }
+.plex-accounts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.plex-account-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 0.25em;
+  background: var(--inset-color);
+  padding: 8px 10px;
+}
+.plex-account-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.plex-account-name {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plex-account-meta {
+  color: color-mix(in srgb, currentColor 60%, transparent);
+  font-size: 0.8em;
+}
+.plex-account-badge {
+  border: 1px solid var(--border-color);
+  border-radius: 0.25em;
+  background: var(--panel-color);
+  padding: 4px 8px;
+  color: color-mix(in srgb, currentColor 70%, transparent);
+  font-size: 0.8em;
+  white-space: nowrap;
+}
+.plex-account-remove {
+  padding: 0 10px;
+  height: 2.1rem;
+  font-size: 0.8em;
+}
+#plex-secondary-auth {
+  margin: 8px 0;
+}
 #provider-links-modal .modal-body .divider {
   margin: 12px 0 6px 0;
 }

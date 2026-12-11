@@ -53,7 +53,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
 
     /// <summary>Scans all configured Plex libraries and local VFS paths to upload missing or updated screenshots, posters, backdrops, and logos back to Shoko.</summary>
     /// <param name="allowedSeriesIds">Optional collection of series IDs to limit processing to.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="progress">Optional progress reporter (0 to 100).</param>
     /// <returns>A summary result containing statistics on the synchronization run.</returns>
     public async Task<ImageSyncResult> SyncImagesAsync(IEnumerable<int>? allowedSeriesIds = null, CancellationToken cancellationToken = default, IProgress<decimal>? progress = null)
@@ -167,7 +167,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
     /// <param name="uploadDetail">Optional detail label recorded on successful upload.</param>
     /// <param name="uploadedBag">Thread-safe collection for recording uploaded asset details.</param>
     /// <param name="errorsBag">Thread-safe collection for recording upload errors.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A tuple indicating whether the file exists, was uploaded, was skipped, or errored.</returns>
     private async Task<(bool FileExists, bool Uploaded, bool Skipped, bool Error)> ProcessLocalAssetAsync(
         string? foundFile,
@@ -267,7 +267,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
     /// <param name="target">The source Plex library target.</param>
     /// <param name="errorsBag">Thread-safe collection for recording download or upload errors.</param>
     /// <param name="uploadedBag">Thread-safe collection for recording uploaded thumbnail details.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A tuple indicating whether the thumbnail was handled, uploaded, skipped, or errored.</returns>
     private async Task<(bool Handled, bool Uploaded, bool Skipped, bool Error)> ProcessPlexThumbnailAsync(
         string thumbUrl,
@@ -298,7 +298,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
         {
             using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             requestCts.CancelAfter(TimeSpan.FromSeconds(15));
-            using var request = plexClient.CreateRequest(HttpMethod.Get, thumbUrl, target.ServerUrl);
+            using var request = plexClient.CreateRequest(HttpMethod.Get, thumbUrl, target);
             using var response = await plexClient.SendAsync(request, requestCts.Token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
@@ -353,7 +353,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
     /// <param name="entity">The Shoko metadata entity.</param>
     /// <param name="imageType">The target image entity type.</param>
     /// <param name="xrefSource">The cross-reference metadata source to purge.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task representing the asynchronous purge operation.</returns>
     private Task PurgeEntityImagesAsync(IWithImages entity, ImageEntityType imageType, MetadataSource xrefSource, CancellationToken cancellationToken = default) =>
         PurgeEntityImagesAsync(entity, imageType, xref => xref.Source == xrefSource, xrefSource, cancellationToken);
@@ -363,7 +363,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
     /// <param name="imageType">The target image entity type.</param>
     /// <param name="predicate">Filter predicate to select cross-references for purging.</param>
     /// <param name="xrefSource">Optional cross-reference metadata source to filter on at the database level.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task representing the asynchronous purge operation.</returns>
     private async Task PurgeEntityImagesAsync(
         IWithImages entity,

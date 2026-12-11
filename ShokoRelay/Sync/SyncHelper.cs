@@ -334,18 +334,9 @@ public static partial class SyncHelper
     /// <summary>Initialized execution context shared across Plex and Shoko watched-state sync runs.</summary>
     /// <param name="Result">The initialized sync result with per-user buckets populated.</param>
     /// <param name="DefaultUser">The fallback Shoko user.</param>
-    /// <param name="IncludeAdmin">Whether the Plex admin user is included.</param>
-    /// <param name="AdminShokoUser">Optional mapped Shoko username for the Plex admin.</param>
-    /// <param name="ExtraUsers">Active non-admin Plex users with optional PINs and mapped Shoko usernames.</param>
+    /// <param name="HasMultipleAccounts">Whether more than one Plex account is linked.</param>
     /// <param name="LogPrefix">Dry-run prefix applied to informational log messages.</param>
-    public sealed record SyncRunContext(
-        PlexWatchedSyncResult Result,
-        IUser DefaultUser,
-        bool IncludeAdmin,
-        string? AdminShokoUser,
-        List<(string Name, string? Pin, string? ShokoUser)> ExtraUsers,
-        string LogPrefix
-    );
+    public sealed record SyncRunContext(PlexWatchedSyncResult Result, IUser DefaultUser, bool HasMultipleAccounts, string LogPrefix);
 
     /// <summary>Executes a watched-state synchronization run in the requested direction.</summary>
     /// <param name="syncToShoko">Plex-to-Shoko sync service.</param>
@@ -423,13 +414,14 @@ public static partial class SyncHelper
         if (!plexClient.IsEnabled || userService.GetUsers().OrderBy(static user => user.LocalID).FirstOrDefault() is not { } defaultUser)
             return (null, result);
 
+        bool hasMultipleAccounts = configProvider.GetAllPlexAccounts().Count > 1;
         string? adminUsername = await GetOrRefreshAdminUsernameAsync(configProvider, plexAuth, cancellationToken).ConfigureAwait(false);
         var (includeAdmin, adminShokoUser, extraUsers) = ResolveActiveSyncUsers(configProvider, userType, adminUsername);
-        if (!includeAdmin && extraUsers.Count == 0)
+        if (!hasMultipleAccounts && !includeAdmin && extraUsers.Count == 0)
             return (null, result);
 
-        result = result with { PerUser = CreatePerUserBuckets(extraUsers.Select(static user => user.Name), includeAdmin) };
-        return (new SyncRunContext(result, defaultUser, includeAdmin, adminShokoUser, extraUsers, dryRun ? "[DRYRUN] " : ""), result);
+        result = result with { PerUser = hasMultipleAccounts ? new(StringComparer.OrdinalIgnoreCase) : CreatePerUserBuckets(extraUsers.Select(static user => user.Name), includeAdmin) };
+        return (new SyncRunContext(result, defaultUser, hasMultipleAccounts, dryRun ? "[DRYRUN] " : ""), result);
     }
 
     /// <summary>Determines whether a Shoko episode user-data record is actively watched.</summary>

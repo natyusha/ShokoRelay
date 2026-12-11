@@ -66,6 +66,22 @@ public class PlexLibraryTarget
     /// <summary>The list of physical root paths assigned to this library in Plex.</summary>
     [Browsable(false)]
     public List<string> Locations { get; set; } = [];
+
+    /// <summary>Owning linked account identifier (<c>"primary"</c> or secondary account ID).</summary>
+    [Browsable(false)]
+    public string AccountId { get; set; } = "primary";
+
+    /// <summary>Owning Plex account username or display title.</summary>
+    [Browsable(false)]
+    public string AccountName { get; set; } = "";
+
+    /// <summary>Whether this target belongs to the primary linked Plex account.</summary>
+    [Browsable(false)]
+    public bool IsPrimaryAccount { get; set; } = true;
+
+    /// <summary>Plex authentication token for the account owning this server.</summary>
+    [Browsable(false)]
+    public string AccessToken { get; set; } = "";
 }
 
 #endregion
@@ -120,6 +136,14 @@ public class PlexAvailableLibrary
 
     /// <summary>The list of physical root paths assigned to this library in Plex.</summary>
     public List<string> Locations { get; set; } = [];
+
+    /// <summary>Owning linked account identifier (<c>"primary"</c> or secondary account ID).</summary>
+    [Browsable(false)]
+    public string AccountId { get; set; } = "primary";
+
+    /// <summary>Owning Plex account username or display title.</summary>
+    [Browsable(false)]
+    public string AccountName { get; set; } = "";
 }
 
 #endregion

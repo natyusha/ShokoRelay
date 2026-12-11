@@ -85,7 +85,7 @@ public partial class PlexClient
 
     /// <summary>Request Plex to refresh a specific filesystem path, optimized to matching sections with an automatic path mapping fallback.</summary>
     /// <param name="path">The Shoko-side filesystem path.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if at least one refresh request was successful.</returns>
     public async Task<bool> RefreshSectionPathAsync(string path, CancellationToken cancellationToken = default)
     {
@@ -99,7 +99,7 @@ public partial class PlexClient
         {
             try
             {
-                using var request = CreateRequest(HttpMethod.Post, $"/library/sections/{target.SectionId}/refresh?path={Uri.EscapeDataString(guessedPath)}", target.ServerUrl);
+                using var request = CreateRequest(HttpMethod.Post, $"/library/sections/{target.SectionId}/refresh?path={Uri.EscapeDataString(guessedPath)}", target);
                 using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
                 if (response.IsSuccessStatusCode)
                 {
@@ -177,7 +177,7 @@ public partial class PlexClient
             int typeId = target.LibraryType == PlexLibraryType.Movie ? PlexConstants.TypeMovie : PlexConstants.TypeEpisode;
 
             // Get Total Library Size at the episode/movie level
-            using var totalRequest = CreateRequest(HttpMethod.Get, $"/library/sections/{target.SectionId}/all?type={typeId}&X-Plex-Container-Start=0&X-Plex-Container-Size=0", target.ServerUrl);
+            using var totalRequest = CreateRequest(HttpMethod.Get, $"/library/sections/{target.SectionId}/all?type={typeId}&X-Plex-Container-Start=0&X-Plex-Container-Size=0", target);
             using var totalResponse = await httpClient.SendAsync(totalRequest, cancellationToken).ConfigureAwait(false);
             var totalContainer = await PlexApi.ReadContainerAsync(totalResponse, cancellationToken).ConfigureAwait(false);
             int totalSize = totalContainer?.TotalSize ?? totalContainer?.Size ?? 0;
@@ -190,11 +190,7 @@ public partial class PlexClient
             var (start, trashedSize) = (0, 0);
             while (true)
             {
-                using var trashRequest = CreateRequest(
-                    HttpMethod.Get,
-                    $"/library/sections/{target.SectionId}/all?type={typeId}&trash=1&X-Plex-Container-Start={start}&X-Plex-Container-Size=200",
-                    target.ServerUrl
-                );
+                using var trashRequest = CreateRequest(HttpMethod.Get, $"/library/sections/{target.SectionId}/all?type={typeId}&trash=1&X-Plex-Container-Start={start}&X-Plex-Container-Size=200", target);
                 using var trashResponse = await httpClient.SendAsync(trashRequest, cancellationToken).ConfigureAwait(false);
                 var trashContainer = await PlexApi.ReadContainerAsync(trashResponse, cancellationToken).ConfigureAwait(false);
 
@@ -230,7 +226,7 @@ public partial class PlexClient
 
             if (!dryRun)
             {
-                using var emptyRequest = CreateRequest(HttpMethod.Put, $"/library/sections/{target.SectionId}/emptyTrash", target.ServerUrl);
+                using var emptyRequest = CreateRequest(HttpMethod.Put, $"/library/sections/{target.SectionId}/emptyTrash", target);
                 using var emptyResponse = await httpClient.SendAsync(emptyRequest, cancellationToken).ConfigureAwait(false);
                 if (!emptyResponse.IsSuccessStatusCode)
                     return (false, trashedItems, $"Plex API rejected the empty trash request: {emptyResponse.StatusCode}");
@@ -267,7 +263,7 @@ public partial class PlexClient
 
         try
         {
-            using var request = CreateRequest(HttpMethod.Get, path, target.ServerUrl);
+            using var request = CreateRequest(HttpMethod.Get, path, target);
             using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
             return (await PlexApi.ReadContainerAsync(response, cancellationToken).ConfigureAwait(false))?.Metadata ?? [];
         }
@@ -403,7 +399,7 @@ public partial class PlexClient
             if (minLastViewed.HasValue)
                 queryParams.Add($"lastViewedAt>={minLastViewed.Value}");
 
-            using var request = CreateRequest(HttpMethod.Get, $"/library/sections/{target.SectionId}/all?{string.Join("&", queryParams)}", target.ServerUrl, token);
+            using var request = CreateRequest(HttpMethod.Get, $"/library/sections/{target.SectionId}/all?{string.Join("&", queryParams)}", target, token);
             using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
@@ -484,7 +480,7 @@ public partial class PlexClient
 
         try
         {
-            using var request = CreateRequest(HttpMethod.Get, "/accounts", target.ServerUrl);
+            using var request = CreateRequest(HttpMethod.Get, "/accounts", target);
             using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
             return (await PlexApi.ReadContainerAsync(response, cancellationToken).ConfigureAwait(false))?.Account ?? [];
         }
@@ -511,7 +507,7 @@ public partial class PlexClient
         {
             string accountQuery = accountId is > 0 ? $"&accountID={accountId.Value}" : "";
             string path = $"/status/sessions/history/all?metadataItemID={Uri.EscapeDataString(ratingKey)}{accountQuery}&sort=viewedAt:asc&X-Plex-Container-Start=0&X-Plex-Container-Size=100";
-            using var request = CreateRequest(HttpMethod.Get, path, target.ServerUrl, accountId is > 0 ? null : userToken);
+            using var request = CreateRequest(HttpMethod.Get, path, target, accountId is > 0 ? null : userToken);
             using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
             var historyItems = (await PlexApi.ReadContainerAsync(response, cancellationToken).ConfigureAwait(false))?.Metadata ?? [];
 
@@ -548,7 +544,7 @@ public partial class PlexClient
             try
             {
                 string path = $"/status/sessions/history/all?librarySectionID={target.SectionId}{accountQuery}&sort=viewedAt:asc&X-Plex-Container-Start={start}&X-Plex-Container-Size=500";
-                using var request = CreateRequest(HttpMethod.Get, path, target.ServerUrl, effectiveToken);
+                using var request = CreateRequest(HttpMethod.Get, path, target, effectiveToken);
                 using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
                     break;

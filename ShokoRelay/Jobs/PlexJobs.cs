@@ -35,16 +35,26 @@ public sealed class PlexDiscoveryJob(PlexAuth plexAuth, ConfigProvider configPro
             ReportHelper.BuildDiscoveryReport,
             async () =>
             {
-                await configProvider.RefreshAdminUsername(plexAuth, CancellationToken).ConfigureAwait(false);
-                Progress.Report(40);
-                var discovery = await plexAuth.DiscoverShokoLibrariesAsync(configProvider.GetPlexToken(), configProvider.GetPlexClientIdentifier(), CancellationToken).ConfigureAwait(false);
-                PlexAuth.PersistDiscoveryResults(configProvider, discovery);
-                return new PlexDiscoveryResult(
-                    PlexAuth.CollectDiscoveredLibraries(discovery.ShokoLibraries),
-                    configProvider.GetSettings().Advanced.PlexServerUrl,
-                    discovery.Servers,
-                    configProvider.GetAgentOverrides()
-                );
+                var accounts = configProvider.GetAllPlexAccounts();
+                var allLibraries = new List<PlexAvailableLibrary>();
+                var allServers = new List<PlexServerInfo>();
+                string clientIdentifier = configProvider.GetPlexClientIdentifier();
+
+                for (int accountIndex = 0; accountIndex < accounts.Count; accountIndex++)
+                {
+                    var account = accounts[accountIndex];
+                    var accountInfo = await plexAuth.GetAccountInfoAsync(account.Token, CancellationToken).ConfigureAwait(false);
+                    string? adminName = accountInfo?.Title ?? accountInfo?.Username;
+                    var discovery = await plexAuth.DiscoverShokoLibrariesAsync(account.Token, clientIdentifier, CancellationToken).ConfigureAwait(false);
+                    PlexAuth.PersistDiscoveryResults(configProvider, discovery, account.Id, adminName);
+
+                    if (discovery.Servers != null)
+                        allServers.AddRange(discovery.Servers);
+                    allLibraries.AddRange(PlexAuth.CollectDiscoveredLibraries(discovery.ShokoLibraries));
+                    Progress.Report(100m * (accountIndex + 1) / Math.Max(1, accounts.Count));
+                }
+
+                return new PlexDiscoveryResult(allLibraries, configProvider.GetSettings().Advanced.PlexServerUrl, allServers, configProvider.GetAgentOverrides());
             },
             semaphore: SyncHelper.SyncLock
         );

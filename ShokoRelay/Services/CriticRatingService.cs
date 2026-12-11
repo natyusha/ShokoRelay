@@ -55,7 +55,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
 
     /// <summary>Compute and push ratings for shows and episodes, optionally restricted to a subset of series IDs.</summary>
     /// <param name="allowedSeriesIds">Optional collection of series IDs to limit processing to.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="progress">Optional progress reporter (0 to 100).</param>
     /// <param name="dryRun">If true, previews rating changes without modifying Plex.</param>
     /// <returns>An <see cref="ApplyRatingsResult"/> with counters and error details.</returns>
@@ -480,7 +480,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
 
         try
         {
-            using var request = plexClient.CreateRequest(HttpMethod.Put, path, target.ServerUrl);
+            using var request = plexClient.CreateRequest(HttpMethod.Put, path, target);
             using var response = await plexClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
             return response.IsSuccessStatusCode;
         }

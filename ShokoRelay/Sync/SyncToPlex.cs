@@ -53,13 +53,15 @@ public class SyncToPlex(
         if (syncContext == null)
             return earlyResult;
 
-        var (result, defaultUser, includeAdmin, adminShokoUser, extraUsers, logPrefix) = syncContext;
+        var (result, defaultUser, hasMultipleAccounts, logPrefix) = syncContext;
         bool actualVotes = includeVotes ?? auto.ShokoSyncWatchedIncludeRatings;
         bool actualProgress = includeProgress ?? auto.ShokoSyncWatchedIncludeProgress;
 
         var shokoWatchedByUser = new Dictionary<int, List<(IEpisodeUserData UserData, IShokoEpisode Episode)>>();
         var shokoUserLookup = new Dictionary<string, IUser?>(StringComparer.OrdinalIgnoreCase);
         var tokenCache = new SyncHelper.PlexUserTokenCache();
+        var resolvedUsers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unresolvedUsers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         List<(IEpisodeUserData UserData, IShokoEpisode Episode)> GetShokoWatchedForUser(IUser shokoUser)
         {
@@ -104,6 +106,13 @@ public class SyncToPlex(
                 continue;
             }
 
+            var (targetIncludeAdmin, adminBucketName, targetAdminShokoUser, targetExtraUsers) = SyncHelper.ResolveTargetUsers(configProvider, userType, target, hasMultipleAccounts);
+            if (!targetIncludeAdmin && targetExtraUsers.Count == 0)
+            {
+                targetStages.NextStage();
+                continue;
+            }
+
             // Keep onlyUnwatched=true when rating sync is disabled so Plex queries remain fast; only fetch already-watched items when ratings must be synced to them
             var (userBuckets, newResult) = await SyncHelper
                 .FetchUserBucketsAsync(
@@ -111,16 +120,20 @@ public class SyncToPlex(
                     plexClient,
                     configProvider,
                     target,
-                    includeAdmin,
-                    adminShokoUser,
-                    extraUsers,
+                    targetIncludeAdmin,
+                    adminBucketName,
+                    targetAdminShokoUser,
+                    targetExtraUsers,
                     tokenCache,
                     actualVotes ? null : true,
                     null,
                     null,
                     result,
                     logger,
-                    cancellationToken
+                    cancellationToken,
+                    suppressMissingTokenError: hasMultipleAccounts,
+                    resolvedUsers: resolvedUsers,
+                    unresolvedUsers: unresolvedUsers
                 )
                 .ConfigureAwait(false);
             result = newResult;
@@ -205,7 +218,7 @@ public class SyncToPlex(
                                 if (!dryRun)
                                     try
                                     {
-                                        using var request = plexClient.CreateRequest(HttpMethod.Put, $"/:/scrobble?identifier=com.plexapp.plugins.library&key={plexItem.RatingKey}", target.ServerUrl, userToken);
+                                        using var request = plexClient.CreateRequest(HttpMethod.Put, $"/:/scrobble?identifier=com.plexapp.plugins.library&key={plexItem.RatingKey}", target, userToken);
                                         using var response = await plexClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
                                         if (!response.IsSuccessStatusCode)
                                         {
@@ -262,7 +275,7 @@ public class SyncToPlex(
                                             using var rateRequest = plexClient.CreateRequest(
                                                 HttpMethod.Put,
                                                 $"/:/rate?identifier=com.plexapp.plugins.library&key={plexItem.RatingKey}&rating={userData.UserRating.Value.ToString(CultureInfo.InvariantCulture)}",
-                                                target.ServerUrl,
+                                                target,
                                                 userToken
                                             );
                                             using var rateResponse = await plexClient.SendAsync(rateRequest, cancellationToken).ConfigureAwait(false);
@@ -389,7 +402,7 @@ public class SyncToPlex(
                                     {
                                         string timelinePath =
                                             $"/:/timeline?ratingKey={plexItem.RatingKey}&key={Uri.EscapeDataString($"/library/metadata/{plexItem.RatingKey}")}&state=stopped&time={shokoProgressMs}&duration={durationMs}";
-                                        using var timelineRequest = plexClient.CreateRequest(HttpMethod.Post, timelinePath, target.ServerUrl, userToken);
+                                        using var timelineRequest = plexClient.CreateRequest(HttpMethod.Post, timelinePath, target, userToken);
                                         using var timelineResponse = await plexClient.SendAsync(timelineRequest, cancellationToken).ConfigureAwait(false);
                                         if (!timelineResponse.IsSuccessStatusCode)
                                         {
@@ -472,6 +485,15 @@ public class SyncToPlex(
             targetStages.NextStage();
         }
         targetStages.Complete();
+        foreach (var (missingUser, serverName) in unresolvedUsers)
+            if (!resolvedUsers.Contains(missingUser))
+            {
+                SyncHelper.EnsurePerUserBucket(result.PerUser, missingUser);
+                string message = $"Could not resolve Plex access token for configured user '{missingUser}' on '{serverName}'";
+                logger.LogWarning("WatchedSyncService: {Message}", message);
+                result = SyncHelper.RecordError(result, result.PerUser, missingUser, message);
+            }
+
         foreach (var (plexUser, _) in activeSourceEpisodes.Where(key => !matchedGlobal.Contains(key)))
             result = SyncHelper.IncSkipped(result, result.PerUser, plexUser);
 

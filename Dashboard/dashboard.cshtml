@@ -83,6 +83,9 @@
               <svg class="icon-svg plex-svg"><use href="img/icons.svg#chevron-right-mod"></use></svg>
               Plex Authentication
             </h2>
+            <button id="plex-accounts-open" class="img-btn plex-auth" title="Plex Accounts" type="button" aria-label="Manage Plex Accounts">
+              <svg class="icon-svg"><use href="img/icons.svg#account-box"></use></svg>
+            </button>
             <button id="plex-web-link" class="img-btn plex-auth" title="Open Plex Web App" data-tooltip-truncate="true" aria-label="Open Plex Web App">
               <svg class="icon-svg"><use href="img/icons.svg#plex"></use></svg>
             </button>
@@ -474,6 +477,26 @@
     </div>
     <!-- #endregion -->
 
+    <!-- #region MARK: Plex Accounts Modal
+    -->
+    <div id="plex-accounts-modal" class="modal-overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="plex-accounts-modal-title">
+      <div class="modal confirmation" role="document">
+        <header id="plex-accounts-modal-title">Plex Accounts</header>
+        <div class="modal-body">
+          <div id="plex-accounts-list" class="plex-accounts-list"></div>
+          <hr class="divider" />
+          <div id="plex-secondary-auth" class="full">
+            <button id="plex-add-account" class="plex-secondary-state" type="button">Add Secondary Account</button>
+          </div>
+          <small>The primary account can only be unlinked from the main Plex Authentication panel</small>
+        </div>
+        <footer>
+          <button id="plex-accounts-close" class="cancel" type="button" data-autofocus>Close</button>
+        </footer>
+      </div>
+    </div>
+    <!-- #endregion -->
+
     <!-- #region MARK: Overrides Modal
     -->
     <div id="overrides-modal" class="modal-overlay" aria-hidden="true" role="dialog" aria-modal="true">
@@ -490,7 +513,7 @@
     </div>
     <!-- #endregion -->
 
-    <!-- #region MARK: AnimeThemes Downloader Modal
+    <!-- #region MARK: AnimeThemes Modal
     -->
     <div id="webm-download-modal" class="modal-overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="webm-download-modal-title">
       <div class="modal sync" role="document">

@@ -7,6 +7,34 @@ public partial class ConfigProvider
 {
     #region Plex Secrets & Tokens
 
+    /// <summary>Represents a secondary linked Plex account stored in <c>plex.token</c>.</summary>
+    public sealed class PlexAccountData
+    {
+        /// <summary>Unique identifier for the secondary account.</summary>
+        public string Id { get; set; } = string.Empty;
+
+        /// <summary>Plex authentication token for this account.</summary>
+        public string Token { get; set; } = string.Empty;
+
+        /// <summary>Resolved Plex username or display title for this account.</summary>
+        public string AdminUsername { get; set; } = string.Empty;
+
+        /// <summary>Owned Plex servers discovered for this account.</summary>
+        public List<PlexAvailableServer> Servers { get; set; } = [];
+
+        /// <summary>Shoko Relay libraries discovered for this account.</summary>
+        public List<PlexAvailableLibrary> Libraries { get; set; } = [];
+    }
+
+    /// <summary>Snapshot of a linked Plex account (primary or secondary).</summary>
+    /// <param name="Id">Unique identifier (<c>"primary"</c> or secondary ID).</param>
+    /// <param name="IsPrimary">Whether this is the primary linked account.</param>
+    /// <param name="Token">Plex authentication token.</param>
+    /// <param name="AdminUsername">Resolved Plex username or display title.</param>
+    /// <param name="Servers">Discovered owned servers.</param>
+    /// <param name="Libraries">Discovered Shoko Relay libraries.</param>
+    public sealed record PlexAccountInfoEntry(string Id, bool IsPrimary, string Token, string AdminUsername, IReadOnlyList<PlexAvailableServer> Servers, IReadOnlyList<PlexAvailableLibrary> Libraries);
+
     /// <summary>Data structure representing saved Plex tokens and server discovery details on disk.</summary>
     private sealed class TokenFile
     {
@@ -27,6 +55,9 @@ public partial class ConfigProvider
 
         /// <summary>The auto-detected base URL of the Shoko server.</summary>
         public string? AutoShokoServerUrl { get; set; }
+
+        /// <summary>Additional linked secondary Plex accounts.</summary>
+        public List<PlexAccountData>? SecondaryAccounts { get; set; }
     }
 
     /// <summary>Deletes the Plex token/secrets file from disk.</summary>
@@ -64,23 +95,67 @@ public partial class ConfigProvider
             if (string.IsNullOrWhiteSpace(tokenFile.ClientIdentifier))
             {
                 tokenFile.ClientIdentifier = Guid.NewGuid().ToString("N");
-                WriteTokenFile(tokenFile.Token, tokenFile.ClientIdentifier, tokenFile.AdminUsername, tokenFile.Servers, tokenFile.Libraries, tokenFile.AutoShokoServerUrl);
+                WriteTokenFile(tokenFile.Token, tokenFile.ClientIdentifier, tokenFile.AdminUsername, tokenFile.Servers, tokenFile.Libraries, tokenFile.AutoShokoServerUrl, tokenFile.SecondaryAccounts);
             }
             return tokenFile.ClientIdentifier;
         }
     }
 
-    /// <summary>Retrieves the list of discovered Plex servers from the token file.</summary>
+    /// <summary>Returns all linked Plex accounts with non-empty tokens, primary account first.</summary>
+    /// <returns>A list of linked <see cref="PlexAccountInfoEntry"/> records.</returns>
+    public List<PlexAccountInfoEntry> GetAllPlexAccounts()
+    {
+        lock (_settingsLock)
+        {
+            var tokenFile = ReadTokenFile();
+            var accounts = new List<PlexAccountInfoEntry>();
+            if (!string.IsNullOrWhiteSpace(tokenFile.Token))
+                accounts.Add(new PlexAccountInfoEntry("primary", IsPrimary: true, tokenFile.Token, tokenFile.AdminUsername ?? string.Empty, tokenFile.Servers ?? [], tokenFile.Libraries ?? []));
+
+            foreach (var secondary in tokenFile.SecondaryAccounts ?? [])
+                if (!string.IsNullOrWhiteSpace(secondary.Token))
+                    accounts.Add(new PlexAccountInfoEntry(secondary.Id, IsPrimary: false, secondary.Token, secondary.AdminUsername ?? string.Empty, secondary.Servers ?? [], secondary.Libraries ?? []));
+
+            return accounts;
+        }
+    }
+
+    /// <summary>Retrieves the list of discovered Plex servers across all linked accounts.</summary>
     /// <returns>A list of <see cref="PlexAvailableServer"/> instances.</returns>
     public List<PlexAvailableServer> GetPlexDiscoveredServers()
     {
         lock (_settingsLock)
-            return _cachedServers ??= ReadTokenFile().Servers ?? [];
+            return _cachedServers ??= [.. GetAllPlexAccounts().SelectMany(static account => account.Servers).DistinctBy(static server => server.Id, StringComparer.OrdinalIgnoreCase)];
     }
 
-    /// <summary>Retrieves the list of discovered Plex libraries from the token file.</summary>
+    /// <summary>Retrieves the list of discovered Plex libraries across all linked accounts with account ownership metadata.</summary>
     /// <returns>A list of <see cref="PlexAvailableLibrary"/> instances.</returns>
-    public List<PlexAvailableLibrary> GetPlexDiscoveredLibraries() => ReadTokenFile().Libraries ?? [];
+    public List<PlexAvailableLibrary> GetPlexDiscoveredLibraries()
+    {
+        lock (_settingsLock)
+        {
+            var libraries = new List<PlexAvailableLibrary>();
+            foreach (var account in GetAllPlexAccounts())
+            foreach (var library in account.Libraries)
+                libraries.Add(
+                    new PlexAvailableLibrary
+                    {
+                        Id = library.Id,
+                        Title = library.Title,
+                        Type = library.Type,
+                        Agent = library.Agent,
+                        Uuid = library.Uuid,
+                        ServerId = library.ServerId,
+                        ServerName = library.ServerName,
+                        ServerUrl = library.ServerUrl,
+                        Locations = library.Locations ?? [],
+                        AccountId = account.Id,
+                        AccountName = account.AdminUsername,
+                    }
+                );
+            return libraries;
+        }
+    }
 
     /// <summary>Retrieves the cached Plex admin username.</summary>
     /// <returns>The admin username, or null if not yet discovered.</returns>
@@ -103,40 +178,141 @@ public partial class ConfigProvider
         }
     }
 
-    /// <summary>Updates specific fields in the Plex token/secrets file.</summary>
+    /// <summary>Updates specific fields for the primary or a specified secondary account in <c>plex.token</c>.</summary>
     /// <param name="token">Optional new Plex token.</param>
     /// <param name="clientIdentifier">Optional new client identifier.</param>
     /// <param name="adminName">Optional new admin username.</param>
     /// <param name="servers">Optional list of discovered servers.</param>
     /// <param name="libraries">Optional list of discovered libraries.</param>
     /// <param name="autoUrl">Optional auto-detected Shoko Server URL.</param>
+    /// <param name="accountId">Target account ID (<c>"primary"</c> by default).</param>
     public void UpdatePlexTokenInfo(
         string? token = null,
         string? clientIdentifier = null,
         string? adminName = null,
         List<PlexAvailableServer>? servers = null,
         List<PlexAvailableLibrary>? libraries = null,
-        string? autoUrl = null
+        string? autoUrl = null,
+        string accountId = "primary"
     )
     {
         lock (_settingsLock)
         {
             var existing = ReadTokenFile();
+            var secondaries = existing.SecondaryAccounts ?? [];
+            if (
+                !string.Equals(accountId, "primary", StringComparison.OrdinalIgnoreCase)
+                && secondaries.FirstOrDefault(account => string.Equals(account.Id, accountId, StringComparison.OrdinalIgnoreCase)) is { } targetSecondary
+            )
+            {
+                if (token != null)
+                    targetSecondary.Token = token;
+                if (adminName != null)
+                    targetSecondary.AdminUsername = adminName;
+                if (servers != null)
+                    targetSecondary.Servers = servers;
+                if (libraries != null)
+                    targetSecondary.Libraries = libraries;
+
+                WriteTokenFile(existing.Token, clientIdentifier ?? existing.ClientIdentifier, existing.AdminUsername, existing.Servers, existing.Libraries, autoUrl ?? existing.AutoShokoServerUrl, secondaries);
+                return;
+            }
+
             WriteTokenFile(
                 token ?? existing.Token,
                 clientIdentifier ?? existing.ClientIdentifier,
                 adminName ?? existing.AdminUsername,
                 servers ?? existing.Servers,
                 libraries ?? existing.Libraries,
-                autoUrl ?? existing.AutoShokoServerUrl
+                autoUrl ?? existing.AutoShokoServerUrl,
+                secondaries
             );
         }
     }
 
-    /// <summary>Checks if the provided server UUID matches a managed server known to the provider.</summary>
+    /// <summary>Adds or updates a secondary Plex account in <c>plex.token</c>, rejecting duplicates of the primary account.</summary>
+    /// <param name="token">The Plex authentication token.</param>
+    /// <param name="adminName">The resolved Plex username or title.</param>
+    /// <param name="servers">Discovered servers owned by this account.</param>
+    /// <param name="libraries">Discovered Shoko Relay libraries owned by this account.</param>
+    /// <returns>The created or updated account ID, or <c>null</c> if the account matches the primary account.</returns>
+    public string? AddOrUpdateSecondaryAccount(string token, string? adminName, List<PlexAvailableServer> servers, List<PlexAvailableLibrary> libraries)
+    {
+        lock (_settingsLock)
+        {
+            var existing = ReadTokenFile();
+            string resolvedName = adminName?.Trim() ?? string.Empty;
+            if (
+                string.Equals(existing.Token, token, StringComparison.Ordinal)
+                || (!string.IsNullOrWhiteSpace(resolvedName) && string.Equals(existing.AdminUsername?.Trim(), resolvedName, StringComparison.OrdinalIgnoreCase))
+            )
+                return null;
+
+            var secondaries = existing.SecondaryAccounts?.ToList() ?? [];
+            var existingSecondary = secondaries.FirstOrDefault(account =>
+                string.Equals(account.Token, token, StringComparison.Ordinal)
+                || (!string.IsNullOrWhiteSpace(resolvedName) && string.Equals(account.AdminUsername?.Trim(), resolvedName, StringComparison.OrdinalIgnoreCase))
+            );
+
+            if (existingSecondary != null)
+            {
+                existingSecondary.Token = token;
+                if (!string.IsNullOrWhiteSpace(resolvedName))
+                    existingSecondary.AdminUsername = resolvedName;
+                existingSecondary.Servers = servers;
+                existingSecondary.Libraries = libraries;
+                WriteTokenFile(existing.Token, existing.ClientIdentifier, existing.AdminUsername, existing.Servers, existing.Libraries, existing.AutoShokoServerUrl, secondaries);
+                return existingSecondary.Id;
+            }
+
+            string newId = Guid.NewGuid().ToString("N")[..8];
+            secondaries.Add(
+                new PlexAccountData
+                {
+                    Id = newId,
+                    Token = token,
+                    AdminUsername = resolvedName,
+                    Servers = servers,
+                    Libraries = libraries,
+                }
+            );
+            WriteTokenFile(existing.Token, existing.ClientIdentifier, existing.AdminUsername, existing.Servers, existing.Libraries, existing.AutoShokoServerUrl, secondaries);
+            return newId;
+        }
+    }
+
+    /// <summary>Removes a secondary Plex account by ID from <c>plex.token</c> and returns its revoked token if found.</summary>
+    /// <param name="accountId">The secondary account identifier.</param>
+    /// <returns>The removed account's Plex token, or <c>null</c> if not found.</returns>
+    public string? RemoveSecondaryAccount(string accountId)
+    {
+        if (string.IsNullOrWhiteSpace(accountId) || string.Equals(accountId, "primary", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        lock (_settingsLock)
+        {
+            var existing = ReadTokenFile();
+            var secondaries = existing.SecondaryAccounts?.ToList() ?? [];
+            var target = secondaries.FirstOrDefault(account => string.Equals(account.Id, accountId, StringComparison.OrdinalIgnoreCase));
+            if (target == null)
+                return null;
+
+            secondaries.Remove(target);
+            WriteTokenFile(existing.Token, existing.ClientIdentifier, existing.AdminUsername, existing.Servers, existing.Libraries, existing.AutoShokoServerUrl, secondaries);
+            return target.Token;
+        }
+    }
+
+    /// <summary>Finds the linked Plex account owning the specified server UUID, or <c>null</c> if unrecognized.</summary>
+    /// <param name="uuid">The Plex server machine UUID.</param>
+    /// <returns>The owning <see cref="PlexAccountInfoEntry"/>, or <c>null</c>.</returns>
+    public PlexAccountInfoEntry? FindAccountByServerUuid(string? uuid) =>
+        string.IsNullOrWhiteSpace(uuid) ? null : GetAllPlexAccounts().FirstOrDefault(account => account.Servers.Any(server => string.Equals(server.Id, uuid, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>Checks if the provided server UUID matches any managed server known across all linked accounts.</summary>
     /// <param name="uuid">The server UUID to check.</param>
-    /// <returns>True if the server is in the discovered list.</returns>
-    public bool IsManagedServer(string? uuid) => !string.IsNullOrWhiteSpace(uuid) && GetPlexDiscoveredServers().Any(server => string.Equals(server.Id, uuid, StringComparison.OrdinalIgnoreCase));
+    /// <returns>True if the server belongs to any linked account.</returns>
+    public bool IsManagedServer(string? uuid) => FindAccountByServerUuid(uuid) != null;
 
     #endregion
 
@@ -187,22 +363,23 @@ public partial class ConfigProvider
             return _cachedUserMappings ??= ParseUserMappings(GetSettings().Automation.UserMappings);
     }
 
-    /// <summary>Resolves the mapped Shoko username for a given Plex user, checking both literal names and the Plex admin alias.</summary>
+    /// <summary>Resolves the mapped Shoko username for a given Plex user, checking both literal names and the primary Plex admin alias.</summary>
     /// <param name="plexUser">The Plex username or <c>admin</c>.</param>
-    /// <param name="adminUsername">Optional resolved Plex admin username.</param>
-    /// <param name="isOwner">Whether the caller represents the Plex server owner/admin.</param>
+    /// <param name="adminUsername">Optional resolved Plex admin username for the target account.</param>
+    /// <param name="isOwner">Whether the caller represents the owning Plex account.</param>
+    /// <param name="isPrimaryOwner">Whether the owning account is the primary linked Plex account.</param>
     /// <returns>The mapped Shoko username, or <c>null</c> if unmapped.</returns>
-    public string? ResolveMappedShokoUsername(string plexUser, string? adminUsername = null, bool isOwner = false)
+    public string? ResolveMappedShokoUsername(string plexUser, string? adminUsername = null, bool isOwner = false, bool isPrimaryOwner = true)
     {
         foreach (var group in GetUserMappingEntries())
         foreach (var (mappedPlex, _) in group.PlexUsers)
         {
-            if ((isOwner || !string.Equals(mappedPlex, "admin", StringComparison.OrdinalIgnoreCase)) && string.Equals(mappedPlex, plexUser, StringComparison.OrdinalIgnoreCase))
+            if (((isOwner && isPrimaryOwner) || !string.Equals(mappedPlex, "admin", StringComparison.OrdinalIgnoreCase)) && string.Equals(mappedPlex, plexUser, StringComparison.OrdinalIgnoreCase))
                 return group.ShokoUser;
             if (
                 isOwner
                 && (
-                    string.Equals(mappedPlex, "admin", StringComparison.OrdinalIgnoreCase)
+                    (isPrimaryOwner && string.Equals(mappedPlex, "admin", StringComparison.OrdinalIgnoreCase))
                     || (!string.IsNullOrWhiteSpace(adminUsername) && string.Equals(mappedPlex, adminUsername, StringComparison.OrdinalIgnoreCase))
                 )
             )
@@ -295,7 +472,16 @@ public partial class ConfigProvider
     /// <param name="servers">Discovered servers list.</param>
     /// <param name="libraries">Discovered libraries list.</param>
     /// <param name="autoUrl">Auto-detected Shoko Server URL.</param>
-    private void WriteTokenFile(string? token, string? clientIdentifier, string? adminUsername, List<PlexAvailableServer>? servers = null, List<PlexAvailableLibrary>? libraries = null, string? autoUrl = null)
+    /// <param name="secondaryAccounts">Optional secondary linked Plex accounts.</param>
+    private void WriteTokenFile(
+        string? token,
+        string? clientIdentifier,
+        string? adminUsername,
+        List<PlexAvailableServer>? servers = null,
+        List<PlexAvailableLibrary>? libraries = null,
+        string? autoUrl = null,
+        List<PlexAccountData>? secondaryAccounts = null
+    )
     {
         var tokenFile = new TokenFile
         {
@@ -305,13 +491,14 @@ public partial class ConfigProvider
             Servers = servers ?? [],
             Libraries = libraries ?? [],
             AutoShokoServerUrl = autoUrl ?? "",
+            SecondaryAccounts = secondaryAccounts ?? _cachedTokenFile?.SecondaryAccounts ?? [],
         };
         lock (_settingsLock)
         {
             Volatile.Write(ref _suppressTokenWatcherUntil, Environment.TickCount64 + 500);
             VfsShared.WriteTextAtomic(_tokenPath, JsonSerializer.Serialize(tokenFile, s_options));
             _cachedTokenFile = tokenFile;
-            _cachedServers = tokenFile.Servers;
+            _cachedServers = null;
             _cachedAdminUsername = tokenFile.AdminUsername;
         }
     }

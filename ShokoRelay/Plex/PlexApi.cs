@@ -19,7 +19,7 @@ public static class PlexApi
 
     /// <summary>Read and deserialize a PlexMediaContainer from an HTTP response.</summary>
     /// <param name="response">The HTTP response message.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The parsed container, or null if deserialization fails.</returns>
     public static async Task<PlexMediaContainer?> ReadContainerAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {

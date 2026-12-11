@@ -82,7 +82,8 @@ hr {
   height: 1px;
 }
 button,
-#plex-login {
+#plex-login,
+#plex-secondary-login {
   display: inline-flex;
   justify-content: center;
   align-items: center;
@@ -116,7 +117,8 @@ button.cancel:hover {
   background: color-mix(in srgb, var(--inset-color), white 5%);
 }
 button:hover,
-#plex-login:hover {
+#plex-login:hover,
+#plex-secondary-login:hover {
   background: var(--hover-color);
 }
 input[type="number"] {
@@ -188,7 +190,7 @@ a {
   color: var(--highlight-color);
   text-decoration-style: dotted;
 }
-a:hover:not(#plex-login) {
+a:hover:not(#plex-login, #plex-secondary-login) {
   opacity: 1;
   color: var(--hover-color);
 }

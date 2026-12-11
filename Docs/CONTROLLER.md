@@ -199,17 +199,19 @@ Endpoints are managed by `PlexController`
 
 ```
 GET  /plex/auth                                                -> StartPlexAuth
-GET  /plex/auth/status?pinId={id}                              -> GetPlexAuthStatus
+GET  /plex/auth/status?pinId={id}&secondary={true|false}       -> GetPlexAuthStatus
 POST /plex/auth/refresh?queue={true|false}                     -> RefreshPlexLibraries
 POST /plex/auth/unlink                                         -> UnlinkPlex
+DELETE /plex/auth/accounts/{accountId}                         -> RemovePlexAccount
 GET  /plex/users                                               -> GetPlexUsers
 ```
 
 - `StartPlexAuth` initiates the PIN-based OAuth flow by requesting a unique pairing code and authorization URL from Plex.tv.
-- `GetPlexAuthStatus` polls for PIN completion; upon success, it saves the authentication token and triggers the initial discovery of servers and Shoko Relay libraries.
-- `RefreshPlexLibraries` uses the saved token to force re-discovery of all accessible Plex servers then updates server URIs and the list of Shoko Relay libraries.
-- `UnlinkPlex` revokes the token at Plex.tv and deletes the `plex.token` file.
-- `GetPlexUsers` queries Plex.tv and discovered servers to list available Admin, Home, Friend, and Shared Server accounts for watch-sync user mapping.
+- `GetPlexAuthStatus` polls for PIN completion; upon success, it saves the authentication token to the primary account and triggers discovery of servers and Shoko Relay libraries.
+  - `secondary`: when true allows adding an account as a secondary
+- `RefreshPlexLibraries` uses all saved tokens to force re-discovery of accessible Plex servers then updates server URIs and the list of Shoko Relay libraries.
+- `UnlinkPlex` revokes all linked tokens at Plex.tv and deletes the `plex.token` file.
+- `RemovePlexAccount` revokes a secondary account's token at Plex.tv and removes it from `plex.token`.
 
 ---
 

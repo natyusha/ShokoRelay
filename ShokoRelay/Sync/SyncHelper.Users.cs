@@ -7,20 +7,20 @@ public static partial class SyncHelper
 {
     #region User Cache & Models
 
-    /// <summary>Caches Plex Home and Shared Server token lookups for the duration of a single sync run.</summary>
+    /// <summary>Caches Plex Home and Shared Server token lookups per linked account for the duration of a single sync run.</summary>
     public sealed class PlexUserTokenCache
     {
-        /// <summary>Cached list of Plex Home users.</summary>
-        public List<PlexHomeUser>? HomeUsers { get; set; }
+        /// <summary>Cached lists of Plex Home users keyed by linked account ID.</summary>
+        public Dictionary<string, List<PlexHomeUser>> HomeUsersByAccount { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>Cached list of Plex devices for the admin account.</summary>
-        public List<PlexDevice>? AdminDevices { get; set; }
+        /// <summary>Cached lists of Plex devices keyed by linked account ID.</summary>
+        public Dictionary<string, List<PlexDevice>> AdminDevicesByAccount { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>Cached list of shared server entries keyed by Plex server ID.</summary>
+        /// <summary>Cached lists of shared server entries keyed by Plex server ID.</summary>
         public Dictionary<string, List<PlexSharedServerUser>> SharedServersByServer { get; } = new(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>Cached list of Plex friends/users for display-title matching.</summary>
-        public List<PlexFriendUser>? Friends { get; set; }
+        /// <summary>Cached lists of Plex friends/users keyed by linked account ID.</summary>
+        public Dictionary<string, List<PlexFriendUser>> FriendsByAccount { get; } = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Cached resolved tokens keyed by (ServerId, PlexUserName).</summary>
         public Dictionary<(string ServerId, string UserName), (string? Token, bool IsSharedFriend)> ResolvedTokens { get; } = [];
@@ -44,10 +44,62 @@ public static partial class SyncHelper
 
     #region User & Token Res.
 
+    /// <summary>Ensures a per-user counter bucket exists in <paramref name="perUser"/>.</summary>
+    /// <param name="perUser">The per-user dictionary.</param>
+    /// <param name="userName">The Plex user key.</param>
+    public static void EnsurePerUserBucket(Dictionary<string, PlexWatchedUserResult> perUser, string userName)
+    {
+        if (!string.IsNullOrWhiteSpace(userName))
+            perUser.TryAdd(userName, new());
+    }
+
+    /// <summary>Builds the active admin and mapped user list scoped to a specific <see cref="PlexLibraryTarget"/>.</summary>
+    /// <param name="configProvider">Configuration provider.</param>
+    /// <param name="userType">Active sync user mode.</param>
+    /// <param name="target">Target Plex library.</param>
+    /// <param name="hasMultipleAccounts">Whether multiple Plex accounts are linked.</param>
+    /// <returns>Whether the target's owning admin is included, its bucket/Shoko user names, and remaining mapped Plex users.</returns>
+    public static (bool IncludeAdmin, string AdminBucketName, string? AdminShokoUser, List<(string Name, string? Pin, string? ShokoUser)> ExtraUsers) ResolveTargetUsers(
+        ConfigProvider configProvider,
+        SyncUserType userType,
+        PlexLibraryTarget target,
+        bool hasMultipleAccounts
+    )
+    {
+        string adminBucketName = !string.IsNullOrWhiteSpace(target.AccountName) && (hasMultipleAccounts || !target.IsPrimaryAccount) ? target.AccountName : "admin";
+
+        if (userType == SyncUserType.None)
+            return (false, adminBucketName, null, []);
+
+        if (userType == SyncUserType.Admin)
+            return (target.IsPrimaryAccount, adminBucketName, null, []);
+
+        string? targetAdminName = !string.IsNullOrWhiteSpace(target.AccountName) ? target.AccountName : configProvider.GetAdminUsername();
+        bool IsAdminAlias(string name) =>
+            (target.IsPrimaryAccount && string.Equals(name, "admin", StringComparison.OrdinalIgnoreCase))
+            || (!string.IsNullOrWhiteSpace(targetAdminName) && string.Equals(name, targetAdminName, StringComparison.OrdinalIgnoreCase));
+
+        string? adminShokoUser = null;
+        var mappedUsers = new List<(string Name, string? Pin, string? ShokoUser)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var group in configProvider.GetUserMappingEntries())
+        foreach (var (plexUser, pin) in group.PlexUsers)
+        {
+            if (IsAdminAlias(plexUser))
+                adminShokoUser ??= group.ShokoUser;
+            else if (seen.Add(plexUser))
+                mappedUsers.Add((plexUser, pin, group.ShokoUser));
+        }
+
+        bool includeAdmin = userType == SyncUserType.All || (userType == SyncUserType.Mapped && adminShokoUser != null);
+        return (includeAdmin, adminBucketName, adminShokoUser, mappedUsers);
+    }
+
     /// <summary>Retrieves the cached Plex admin username or refreshes it from Plex.tv when user mappings require it.</summary>
     /// <param name="configProvider">Configuration provider.</param>
     /// <param name="plexAuth">Plex authentication service.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The resolved Plex admin username, or <c>null</c> if unavailable.</returns>
     private static async Task<string?> GetOrRefreshAdminUsernameAsync(ConfigProvider configProvider, PlexAuth plexAuth, CancellationToken cancellationToken = default)
     {
@@ -146,7 +198,7 @@ public static partial class SyncHelper
     /// <param name="pin">Optional 4-digit Home PIN.</param>
     /// <param name="tokenCache">Per-sync-run token cache.</param>
     /// <param name="logger">Optional logger.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The resolved access token and whether it originated from a shared server entry.</returns>
     private static async Task<(string? Token, bool IsSharedFriend)> ResolvePlexUserTokenAsync(
         PlexAuth plexAuth,
@@ -163,7 +215,8 @@ public static partial class SyncHelper
         if (tokenCache.ResolvedTokens.TryGetValue(cacheKey, out var cached))
             return cached;
 
-        var adminToken = configProvider.GetPlexToken();
+        string accountKey = string.IsNullOrWhiteSpace(target.AccountId) ? "primary" : target.AccountId;
+        var adminToken = !string.IsNullOrWhiteSpace(target.AccessToken) ? target.AccessToken : configProvider.GetPlexToken();
         if (string.IsNullOrWhiteSpace(adminToken))
         {
             logger?.LogInformation("WatchedSyncService: admin Plex token missing; cannot fetch token for Plex user '{User}'", userName);
@@ -173,8 +226,9 @@ public static partial class SyncHelper
         PlexHomeUser? matchedHome = null;
         try
         {
-            tokenCache.HomeUsers ??= await plexAuth.GetHomeUsersAsync(adminToken, cancellationToken).ConfigureAwait(false);
-            matchedHome = FindHomeUser(tokenCache.HomeUsers, userName);
+            if (!tokenCache.HomeUsersByAccount.TryGetValue(accountKey, out var homeUsers))
+                tokenCache.HomeUsersByAccount[accountKey] = homeUsers = await plexAuth.GetHomeUsersAsync(adminToken, cancellationToken).ConfigureAwait(false);
+            matchedHome = FindHomeUser(homeUsers, userName);
 
             if (matchedHome != null)
             {
@@ -244,9 +298,12 @@ public static partial class SyncHelper
         {
             try
             {
-                tokenCache.AdminDevices ??= (await plexAuth.GetPlexServerListAsync(adminToken, configProvider.GetPlexClientIdentifier(), cancellationToken).ConfigureAwait(false)).Devices;
+                if (!tokenCache.AdminDevicesByAccount.TryGetValue(accountKey, out var adminDevices))
+                    tokenCache.AdminDevicesByAccount[accountKey] = adminDevices = (
+                        await plexAuth.GetPlexServerListAsync(adminToken, configProvider.GetPlexClientIdentifier(), cancellationToken).ConfigureAwait(false)
+                    ).Devices;
                 string normalizedTarget = target.ServerUrl.TrimEnd('/');
-                var ownedServers = tokenCache.AdminDevices.Where(device => device.Owned && device.Provides?.Contains("server", StringComparison.OrdinalIgnoreCase) == true).ToList();
+                var ownedServers = adminDevices.Where(device => device.Owned && device.Provides?.Contains("server", StringComparison.OrdinalIgnoreCase) == true).ToList();
                 serverId = ownedServers
                     .FirstOrDefault(device =>
                         device.Connections?.Any(connection => !string.IsNullOrWhiteSpace(connection.Uri) && string.Equals(connection.Uri.TrimEnd('/'), normalizedTarget, StringComparison.OrdinalIgnoreCase))
@@ -266,8 +323,9 @@ public static partial class SyncHelper
                 if (!tokenCache.SharedServersByServer.TryGetValue(serverId, out var sharedUsers))
                     tokenCache.SharedServersByServer[serverId] = sharedUsers = await plexAuth.GetSharedServersAsync(serverId, adminToken, cancellationToken).ConfigureAwait(false);
 
-                tokenCache.Friends ??= await plexAuth.GetFriendsAsync(adminToken, cancellationToken).ConfigureAwait(false);
-                var matchedFriend = FindFriendUser(tokenCache.Friends, userName);
+                if (!tokenCache.FriendsByAccount.TryGetValue(accountKey, out var friends))
+                    tokenCache.FriendsByAccount[accountKey] = friends = await plexAuth.GetFriendsAsync(adminToken, cancellationToken).ConfigureAwait(false);
+                var matchedFriend = FindFriendUser(friends, userName);
                 if (FindSharedServerUser(sharedUsers, userName, matchedFriend, matchedHome, requireAccessToken: true) is { } sharedMatch)
                 {
                     logger?.LogDebug("WatchedSyncService: resolved Shared Server token for regular Plex user '{User}'", userName);
@@ -293,6 +351,7 @@ public static partial class SyncHelper
     /// <param name="configProvider">Configuration provider.</param>
     /// <param name="target">Target library.</param>
     /// <param name="includeAdmin">Whether to include the Plex admin user.</param>
+    /// <param name="adminBucketName">Display/report bucket name for the owning account admin.</param>
     /// <param name="adminShokoUser">Optional mapped Shoko username for the admin user.</param>
     /// <param name="extraUsers">Active non-admin Plex users, optional PINs, and mapped Shoko usernames.</param>
     /// <param name="tokenCache">Per-sync-run token cache.</param>
@@ -302,6 +361,9 @@ public static partial class SyncHelper
     /// <param name="result">Current sync results state.</param>
     /// <param name="logger">Optional logger.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="suppressMissingTokenError">When <c>true</c>, defers missing-token errors for users that may belong to another linked account.</param>
+    /// <param name="resolvedUsers">Optional set populated with Plex usernames resolved on this target.</param>
+    /// <param name="unresolvedUsers">Optional map recording unresolved Plex usernames and their server name for deferred reporting.</param>
     /// <returns>A tuple containing the mapped user buckets and the updated sync result.</returns>
     public static async Task<(List<PlexUserBucket> Buckets, PlexWatchedSyncResult Result)> FetchUserBucketsAsync(
         PlexAuth plexAuth,
@@ -309,6 +371,7 @@ public static partial class SyncHelper
         ConfigProvider configProvider,
         PlexLibraryTarget target,
         bool includeAdmin,
+        string adminBucketName,
         string? adminShokoUser,
         List<(string Name, string? Pin, string? ShokoUser)> extraUsers,
         PlexUserTokenCache tokenCache,
@@ -317,7 +380,10 @@ public static partial class SyncHelper
         int? sinceHours,
         PlexWatchedSyncResult result,
         ILogger? logger,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool suppressMissingTokenError = false,
+        HashSet<string>? resolvedUsers = null,
+        Dictionary<string, string>? unresolvedUsers = null
     )
     {
         var userBuckets = new List<PlexUserBucket>();
@@ -327,28 +393,31 @@ public static partial class SyncHelper
         if (includeAdmin)
             try
             {
+                resolvedUsers?.Add(adminBucketName);
+                EnsurePerUserBucket(result.PerUser, adminBucketName);
                 List<PlexMetadataItem> adminItems =
                     target.LibraryType == PlexLibraryType.Movie
                         ? await plexClient.GetSectionMoviesAsync(target, null, cancellationToken, onlyUnwatched, hasProgress, null, minLast).ConfigureAwait(false) ?? []
                         : await plexClient.GetSectionEpisodesAsync(target, null, cancellationToken, onlyUnwatched, hasProgress, null, minLast).ConfigureAwait(false) ?? [];
 
                 logger?.LogInformation(
-                    "WatchedSyncService: fetched {Count} {TypeLabel} for user admin in library '{Library}' on {Server} (since={Since})",
+                    "WatchedSyncService: fetched {Count} {TypeLabel} for user {User} in library '{Library}' on {Server} (since={Since})",
                     adminItems.Count,
                     typeLabel,
+                    adminBucketName,
                     target.Title,
                     target.ServerName,
                     minLast?.ToString() ?? "NULL"
                 );
 
-                userBuckets.Add(new PlexUserBucket("admin", adminShokoUser, adminItems, null, false));
+                userBuckets.Add(new PlexUserBucket(adminBucketName, adminShokoUser, adminItems, null, false));
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 string errorDetail = PlexClient.FormatNetworkError(exception);
-                string message = $"Failed to fetch {typeLabel} for Plex user 'admin' in '{target.Title}' on '{target.ServerName}'";
+                string message = $"Failed to fetch {typeLabel} for Plex user '{adminBucketName}' in '{target.Title}' on '{target.ServerName}'";
                 logger?.LogWarning("WatchedSyncService: {Message} -> {Error}", message, errorDetail);
-                result = RecordError(result, result.PerUser, "admin", $"{message} -> {errorDetail}");
+                result = RecordError(result, result.PerUser, adminBucketName, $"{message} -> {errorDetail}");
 
                 // Abort remaining user lookups against this target if the Plex server itself is unreachable or timed out
                 if (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
@@ -361,11 +430,21 @@ public static partial class SyncHelper
                 var (effectiveToken, isSharedFriend) = await ResolvePlexUserTokenAsync(plexAuth, configProvider, target, name, pin, tokenCache, logger, cancellationToken).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(effectiveToken))
                 {
+                    if (suppressMissingTokenError)
+                    {
+                        unresolvedUsers?.TryAdd(name, target.ServerName);
+                        continue;
+                    }
+
+                    EnsurePerUserBucket(result.PerUser, name);
                     string message = $"Could not resolve Plex access token for configured user '{name}' on '{target.ServerName}'";
                     logger?.LogWarning("WatchedSyncService: {Message}", message);
                     result = RecordError(result, result.PerUser, name, message);
                     continue;
                 }
+
+                resolvedUsers?.Add(name);
+                EnsurePerUserBucket(result.PerUser, name);
 
                 List<PlexMetadataItem> list =
                     target.LibraryType == PlexLibraryType.Movie
@@ -395,61 +474,6 @@ public static partial class SyncHelper
             }
 
         return (userBuckets, result);
-    }
-
-    /// <summary>Resolves the Plex Media Server numeric <c>accountID</c> for a configured Plex user to scope session history queries.</summary>
-    /// <param name="plexClient">Plex Client service.</param>
-    /// <param name="target">Target Plex library.</param>
-    /// <param name="userName">Plex username, title, email, or ID.</param>
-    /// <param name="tokenCache">Per-sync-run token and account cache.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>The resolved PMS account ID, or <c>null</c> if unavailable.</returns>
-    public static async Task<int?> ResolvePlexAccountIdAsync(PlexClient plexClient, PlexLibraryTarget target, string userName, PlexUserTokenCache tokenCache, CancellationToken cancellationToken = default)
-    {
-        if (string.Equals(userName, "admin", StringComparison.OrdinalIgnoreCase))
-            return 1;
-
-        var cacheKey = (target.ServerId, userName);
-        if (tokenCache.ResolvedAccountIds.TryGetValue(cacheKey, out var cachedId))
-            return cachedId;
-
-        var homeUser = FindHomeUser(tokenCache.HomeUsers, userName);
-        var matchedFriend = FindFriendUser(tokenCache.Friends, userName);
-
-        int? resolvedId = null;
-        if (!string.IsNullOrWhiteSpace(target.ServerUrl))
-        {
-            if (!tokenCache.SystemAccountsByServer.TryGetValue(target.ServerUrl, out var systemAccounts))
-                tokenCache.SystemAccountsByServer[target.ServerUrl] = systemAccounts = await plexClient.GetSystemAccountsAsync(target, cancellationToken).ConfigureAwait(false);
-
-            var candidateNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { userName };
-            if (!string.IsNullOrWhiteSpace(homeUser?.Title))
-                candidateNames.Add(homeUser.Title.Trim());
-            if (!string.IsNullOrWhiteSpace(homeUser?.Username))
-                candidateNames.Add(homeUser.Username.Trim());
-            if (!string.IsNullOrWhiteSpace(matchedFriend?.Username))
-                candidateNames.Add(matchedFriend.Username.Trim());
-            if (!string.IsNullOrWhiteSpace(matchedFriend?.Title))
-                candidateNames.Add(matchedFriend.Title.Trim());
-
-            if (systemAccounts.FirstOrDefault(account => !string.IsNullOrWhiteSpace(account.Name) && candidateNames.Contains(account.Name.Trim())) is { Id: > 0 } matchedAccount)
-                resolvedId = matchedAccount.Id;
-        }
-
-        if (!resolvedId.HasValue && homeUser is { Id: > 0 })
-            resolvedId = homeUser.Id;
-
-        if (
-            !resolvedId.HasValue
-            && !string.IsNullOrWhiteSpace(target.ServerId)
-            && tokenCache.SharedServersByServer.TryGetValue(target.ServerId, out var sharedUsers)
-            && FindSharedServerUser(sharedUsers, userName, matchedFriend) is { } sharedMatch
-            && int.TryParse(sharedMatch.UserId, out int sharedUserId)
-            && sharedUserId > 0
-        )
-            resolvedId = sharedUserId;
-
-        return tokenCache.ResolvedAccountIds[cacheKey] = resolvedId;
     }
 
     #endregion
