@@ -378,7 +378,7 @@ public class CollectionService(
                                             posterPath,
                                             prefix,
                                             $"custom {label}",
-                                            $"{target.SectionId}|sc{collectionId}|{prefix}",
+                                            $"{target.SectionId}|{PlexConstants.SmartCollectionPrefix}{collectionId}|{prefix}",
                                             plexHasPoster,
                                             isMovieTarget,
                                             "Applied smart collection",
@@ -430,7 +430,8 @@ public class CollectionService(
                 foreach (
                     var cacheKey in cache
                         .Keys.Where(key =>
-                            key.StartsWith($"{deletion.SectionId}|{deletion.RatingKey}|", StringComparison.Ordinal) || key.StartsWith($"{deletion.SectionId}|sc{deletion.RatingKey}|", StringComparison.Ordinal)
+                            key.StartsWith($"{deletion.SectionId}|{deletion.RatingKey}|", StringComparison.Ordinal)
+                            || key.StartsWith($"{deletion.SectionId}|{PlexConstants.SmartCollectionPrefix}{deletion.RatingKey}|", StringComparison.Ordinal)
                         )
                         .ToList()
                 )
@@ -595,7 +596,9 @@ public class CollectionService(
             .Keys.Where(cacheKey =>
                 cacheKey.StartsWith(targetPrefix, StringComparison.Ordinal)
                 && cacheKey.Split('|') is { Length: 3 } parts
-                && !collectionRatingKeyMap.ContainsKey(parts[1].StartsWith("sc", StringComparison.OrdinalIgnoreCase) ? parts[1][2..] : parts[1])
+                && !collectionRatingKeyMap.ContainsKey(
+                    parts[1].StartsWith(PlexConstants.SmartCollectionPrefix, StringComparison.OrdinalIgnoreCase) ? parts[1][PlexConstants.SmartCollectionPrefix.Length..] : parts[1]
+                )
             )
             .ToList();
 

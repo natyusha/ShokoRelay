@@ -688,7 +688,10 @@ public partial class VfsWatcher
 
             string? normalizedKey = PlexHelper.NormalizeCollectionKey(baseName);
             IShokoGroup? matchedGroup = null;
-            if (int.TryParse(baseName.StartsWith("c", StringComparison.OrdinalIgnoreCase) ? baseName[1..] : baseName, out int groupId) && groupId > 0)
+            if (
+                int.TryParse(baseName.StartsWith(PlexConstants.CollectionPrefix, StringComparison.OrdinalIgnoreCase) ? baseName[PlexConstants.CollectionPrefix.Length..] : baseName, out int groupId)
+                && groupId > 0
+            )
                 matchedGroup = metadataService.GetShokoGroupByID(groupId);
 
             matchedGroup ??=

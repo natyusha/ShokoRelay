@@ -33,12 +33,18 @@ internal static partial class VfsShared
     /// <summary>Determines if a managed folder is eligible for VFS generation (i.e., not strictly a source folder and not excluded in settings).</summary>
     /// <param name="folder">The managed folder to evaluate.</param>
     /// <returns>True if the folder should have a VFS generated inside it; otherwise, false.</returns>
-    public static bool IsVfsEnabledFolder(IManagedFolder? folder)
+    public static bool IsVfsEnabledFolder(IManagedFolder? folder) => IsVfsEnabledFolder(folder, null);
+
+    /// <summary>Determines if a managed folder is eligible for VFS generation (i.e., not strictly a source folder and not excluded in settings).</summary>
+    /// <param name="folder">The managed folder to evaluate.</param>
+    /// <param name="settings">Optional configuration settings override.</param>
+    /// <returns>True if the folder should have a VFS generated inside it; otherwise, false.</returns>
+    public static bool IsVfsEnabledFolder(IManagedFolder? folder, RelayConfig? settings)
     {
         if (folder == null || (folder.DropFolderType.HasFlag(DropFolderType.Source) && !folder.DropFolderType.HasFlag(DropFolderType.Destination)))
             return false;
 
-        var exclusions = GetIgnoredCache(Settings).ManagedExclusions;
+        var exclusions = GetIgnoredCache(settings ?? Settings).ManagedExclusions;
         return exclusions.Count == 0 || (!exclusions.Contains(folder.Name ?? string.Empty) && !exclusions.Contains(folder.ID.ToString()));
     }
 

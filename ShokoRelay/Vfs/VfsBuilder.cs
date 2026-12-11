@@ -433,7 +433,7 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
             }
         }
 
-        CleanupOrphanedFilesAndFolders(state.ResolvedVfsSeriesPaths, state.ExpectedFiles);
+        CleanupOrphanedFilesAndFolders(state.ResolvedVfsSeriesPaths, state.ExpectedFiles, session);
 
         return (state.Created, state.Skipped, state.SkippedDetails, state.Errors, state.Planned);
     }
@@ -624,14 +624,15 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
     /// <summary>Performs diff-based cleanup of unexpected files and empty directories left behind by renames or moves.</summary>
     /// <param name="resolvedVfsSeriesPaths">The unique set of VFS paths involved in the build.</param>
     /// <param name="expectedFiles">The tracked set of files that should exist.</param>
-    private void CleanupOrphanedFilesAndFolders(HashSet<string> resolvedVfsSeriesPaths, HashSet<string> expectedFiles)
+    /// <param name="session">Active build session context containing pre-resolved configuration values.</param>
+    private void CleanupOrphanedFilesAndFolders(HashSet<string> resolvedVfsSeriesPaths, HashSet<string> expectedFiles, VfsBuildSession session)
     {
-        if (Settings.Advanced.DisableVfsGeneration)
+        if (session.SettingsSnapshot.Advanced.DisableVfsGeneration)
             return;
 
         var recursiveOptions = new FileSystemListingOptions { Recursive = true };
-        string themeRootName = VfsShared.ResolveAnimeThemesFolderName();
-        string? absoluteThemeRoot = VfsShared.ResolveAnimeThemesAbsolutePath();
+        string themeRootName = session.ThemeRootName;
+        string? absoluteThemeRoot = session.AbsoluteThemeRoot;
         foreach (var seriesPath in resolvedVfsSeriesPaths)
         {
             if (!fileSystem.DirectoryExists(seriesPath))

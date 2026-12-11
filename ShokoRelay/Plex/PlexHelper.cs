@@ -40,11 +40,14 @@ public static partial class PlexHelper
             return null;
 
         var idPart = span[(slashIndex + 1)..];
-        if (idPart[0] is not ('e' or 'm'))
+        var numSpan =
+            idPart.StartsWith(PlexConstants.EpisodePrefix, StringComparison.OrdinalIgnoreCase) ? idPart[PlexConstants.EpisodePrefix.Length..]
+            : idPart.StartsWith(PlexConstants.MoviePrefix, StringComparison.OrdinalIgnoreCase) ? idPart[PlexConstants.MoviePrefix.Length..]
+            : [];
+        if (numSpan.IsEmpty)
             return null;
 
-        var numSpan = idPart[1..];
-        int partIndex = numSpan.IndexOf('p');
+        int partIndex = numSpan.IndexOf(PlexConstants.PartPrefix, StringComparison.OrdinalIgnoreCase);
         if (partIndex >= 0)
             numSpan = numSpan[..partIndex];
 
@@ -268,7 +271,7 @@ public static partial class PlexHelper
             text = text[..^suffix.Length].Trim();
         else if (suffix != "")
             return false;
-        return int.TryParse(text.StartsWith("c", StringComparison.OrdinalIgnoreCase) ? text[1..] : text, out int parsed) && parsed == id;
+        return int.TryParse(text.StartsWith(PlexConstants.CollectionPrefix, StringComparison.OrdinalIgnoreCase) ? text[PlexConstants.CollectionPrefix.Length..] : text, out int parsed) && parsed == id;
     }
 
     /// <summary>Determines if a filename base matches a specific normalized title and suffix.</summary>

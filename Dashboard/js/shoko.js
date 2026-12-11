@@ -59,6 +59,8 @@
   let detectedPlexUsers = [];
   /** @type {boolean} Tracks whether the detected Plex users picker is currently visible. */
   let isDetectedUsersVisible = false;
+  /** @type {Animation|null} Active Web Animation instance for expanding/collapsing detected Plex users. */
+  let detectedUsersAnimation = null;
   /** @type {HTMLInputElement|null} Last focused visual mapping row input for click-to-assign Plex user chips. */
   let activeMappingRowInput = null;
   /** @type {string|null} Shoko username of the active visual mapping row preserved across re-renders. */
@@ -98,36 +100,79 @@
 
   /**
    * Refreshes visual assignment highlights on detected Plex user chips from server-computed assignment state.
+   * @param {boolean} [animate=false] - Whether to smoothly animate height changes when toggling visibility.
    * @returns {void}
    */
-  function renderDetectedPlexUsers() {
+  function renderDetectedPlexUsers(animate = false) {
     const wrap = element("sync-detected-wrap");
     const container = element("sync-detected-users");
     const detectButton = element("sync-detect-users");
     if (!wrap || !container) return;
 
-    if (!isDetectedUsersVisible || !detectedPlexUsers.length) {
-      wrap.hidden = true;
+    const wasHidden = wrap.hidden;
+    const shouldShow = isDetectedUsersVisible && detectedPlexUsers.length > 0;
+    detectButton?.setAttribute("aria-pressed", String(shouldShow));
+
+    /**
+     * Populates detected Plex user chip buttons and assignment highlights inside the picker container.
+     * @returns {void}
+     */
+    const populateChips = () => {
+      const assignedSet = new Set((window._sr.userMappingsData?.assignedPlexUsers || []).map((name) => name.toLowerCase()));
       container.innerHTML = "";
-      detectButton?.setAttribute("aria-pressed", "false");
+      detectedPlexUsers.forEach((plexUser) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = `plex-user-chip plex-auth${assignedSet.has(plexUser.name.toLowerCase()) ? " assigned" : ""}`;
+        chip.textContent = plexUser.displayName || plexUser.name;
+        chip.title = `${plexUser.role} — Click to add to active Shoko user`;
+        chip.onclick = () => assignDetectedPlexUser(plexUser.name);
+        container.appendChild(chip);
+      });
+      window._sr.updateControlStates?.();
+    };
+
+    if (!animate || wasHidden === !shouldShow) {
+      detectedUsersAnimation?.cancel();
+      detectedUsersAnimation = null;
+      wrap.style.height = "";
+      if (!shouldShow) {
+        wrap.hidden = true;
+        container.innerHTML = "";
+        return;
+      }
+      wrap.hidden = false;
+      populateChips();
       return;
     }
 
-    detectButton?.setAttribute("aria-pressed", "true");
-    const assignedSet = new Set((window._sr.userMappingsData?.assignedPlexUsers || []).map((name) => name.toLowerCase()));
+    detectedUsersAnimation?.cancel();
 
-    wrap.hidden = false;
-    container.innerHTML = "";
-    detectedPlexUsers.forEach((plexUser) => {
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = `plex-user-chip plex-auth${assignedSet.has(plexUser.name.toLowerCase()) ? " assigned" : ""}`;
-      chip.textContent = plexUser.displayName || plexUser.name;
-      chip.title = `${plexUser.role} — Click to add to active Shoko user`;
-      chip.onclick = () => assignDetectedPlexUser(plexUser.name);
-      container.appendChild(chip);
-    });
-    window._sr.updateControlStates?.();
+    if (shouldShow) {
+      wrap.hidden = false;
+      populateChips();
+      const endHeight = `${wrap.offsetHeight}px`;
+      const animation = wrap.animate({ height: ["0px", endHeight] }, { duration: 250, easing: "ease" });
+      detectedUsersAnimation = animation;
+      animation.onfinish = animation.oncancel = () => {
+        if (detectedUsersAnimation !== animation) return;
+        detectedUsersAnimation = null;
+        wrap.style.height = "";
+      };
+    } else {
+      const startHeight = `${wrap.offsetHeight}px`;
+      const animation = wrap.animate({ height: [startHeight, "0px"] }, { duration: 250, easing: "ease" });
+      detectedUsersAnimation = animation;
+      animation.onfinish = animation.oncancel = () => {
+        if (detectedUsersAnimation !== animation) return;
+        detectedUsersAnimation = null;
+        wrap.style.height = "";
+        if (!isDetectedUsersVisible) {
+          wrap.hidden = true;
+          container.innerHTML = "";
+        }
+      };
+    }
   }
 
   /**
@@ -291,7 +336,7 @@
       detectButton.onclick = async () => {
         if (isDetectedUsersVisible) {
           isDetectedUsersVisible = false;
-          renderDetectedPlexUsers();
+          renderDetectedPlexUsers(true);
           return;
         }
 
@@ -305,7 +350,7 @@
           detectedPlexUsers = window._sr.getData(response) || [];
           isDetectedUsersVisible = detectedPlexUsers.length > 0;
           if (!isDetectedUsersVisible) showToast("No Plex users found.", "info", window._sr.TOAST_MS);
-          renderDetectedPlexUsers();
+          renderDetectedPlexUsers(true);
         } finally {
           detectButton.disabled = false;
           window._sr.updateControlStates?.();

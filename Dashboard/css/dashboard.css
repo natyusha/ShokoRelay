@@ -224,8 +224,9 @@
   flex-direction: column;
   gap: 6px;
   margin: 4px 0 6px;
-  max-height: 150px;
+  max-height: 125px;
   overflow-y: auto;
+  scrollbar-width: thin;
 }
 .sync-user-row {
   display: flex;
@@ -256,11 +257,17 @@
   color: color-mix(in srgb, currentColor 60%, transparent);
   font-size: 0.75em;
 }
+#sync-detected-wrap {
+  overflow: hidden;
+}
 .sync-detected-users {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 6px;
+  max-height: 95px;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 .plex-user-chip {
   border: 1px solid var(--border-color);

@@ -225,7 +225,7 @@ public partial class VfsBuilder
         (string ImportRoot, string VfsBasePath, string SourcePath)? resolvedLocation = null;
         foreach (var file in mapping.Video.Files ?? [])
         {
-            if (!VfsShared.IsVfsEnabledFolder(file.ManagedFolder))
+            if (!VfsShared.IsVfsEnabledFolder(file.ManagedFolder, state.Session.SettingsSnapshot))
                 continue;
             var importRoot = VfsShared.ResolveImportRootPath(file);
             if (importRoot != null && ResolveSourcePath(file, importRoot) is { } sourcePath)
@@ -245,7 +245,11 @@ public partial class VfsBuilder
                 .Select(file => $"'{file.ManagedFolder.Name}'")
                 .Distinct()
                 .ToList();
-            var excludedFolders = files.Where(file => file.ManagedFolder != null && !VfsShared.IsVfsEnabledFolder(file.ManagedFolder)).Select(file => $"'{file.ManagedFolder.Name}'").Distinct().ToList();
+            var excludedFolders = files
+                .Where(file => file.ManagedFolder != null && !VfsShared.IsVfsEnabledFolder(file.ManagedFolder, state.Session.SettingsSnapshot))
+                .Select(file => $"'{file.ManagedFolder.Name}'")
+                .Distinct()
+                .ToList();
 
             string skipReason =
                 files.Count == 0 ? "[No Video Files]"

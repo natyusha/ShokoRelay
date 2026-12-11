@@ -90,7 +90,7 @@ public class MetadataController(
             int? manualId = int.TryParse(title, out var manualSeriesId)
                 ? manualSeriesId
                 : (
-                    title?.StartsWith(PlexConstants.AniDbPrefix, StringComparison.OrdinalIgnoreCase) == true && int.TryParse(title[1..], out var anidbId)
+                    title?.StartsWith(PlexConstants.AniDbPrefix, StringComparison.OrdinalIgnoreCase) == true && int.TryParse(title[PlexConstants.AniDbPrefix.Length..], out var anidbId)
                         ? MetadataService.GetShokoSeriesByAnidbID(anidbId)?.LocalID
                         : (manualEpisodeId.HasValue ? MetadataService.GetShokoEpisodeByID(manualEpisodeId.Value)?.ShokoSeriesID : null)
                 );
@@ -421,7 +421,7 @@ public class MetadataController(
             List<string> globalRoots = VfsShared.GetManagedFolderPaths(videoService);
 
             // If prefixed with 'sc', it's a Plex smart collection with a parsed ID (bypassing Shoko Group lookup)
-            if (groupId.StartsWith(PlexConstants.SmartCollectionPrefix, StringComparison.OrdinalIgnoreCase) && int.TryParse(groupId[2..], out int smartCollectionId))
+            if (groupId.StartsWith(PlexConstants.SmartCollectionPrefix, StringComparison.OrdinalIgnoreCase) && int.TryParse(groupId[PlexConstants.SmartCollectionPrefix.Length..], out int smartCollectionId))
                 posterPath = PlexHelper.FindCollectionImagePath(null, name ?? string.Empty, smartCollectionId, [actualSuffix], MetadataService, globalRoots, fileSystem);
             else if (int.TryParse(groupId, out int shokoGroupId))
             {
