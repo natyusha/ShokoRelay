@@ -39,6 +39,10 @@ public abstract class RelayJobBase(IJobCancellationAccessor cancellation, IJobPr
     [JsonIgnore]
     protected IProgress<decimal> Progress => progress.Progress;
 
+    /// <summary>The logger instance bound to this queue job execution.</summary>
+    [JsonIgnore]
+    protected ILogger Logger => logger;
+
     /// <inheritdoc/>
     [JsonIgnore]
     public abstract string TypeName { get; }

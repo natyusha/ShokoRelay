@@ -292,7 +292,7 @@ public sealed class WatchSyncJob(SyncToShoko syncToShoko, SyncToPlex syncToPlex,
     /// <inheritdoc/>
     [JsonIgnore]
     public override string Title =>
-        $"{ShokoRelayConstants.Name}: {(Bidirectional ? "Watch Sync (Bidirectional)" : Import ? "Watch Sync (Shoko -> Plex)" : "Watch Sync (Plex -> Shoko)")}{(DryRun ? " [Dry Run]" : "")}";
+        $"{ShokoRelayConstants.Name}: {(Bidirectional ? "Watch Sync (Plex <-> Shoko)" : Import ? "Watch Sync (Plex <-- Shoko)" : "Watch Sync (Plex --> Shoko)")}{(DryRun ? " [Dry Run]" : "")}";
 
     /// <inheritdoc/>
     public override Task Process() =>
@@ -300,7 +300,23 @@ public sealed class WatchSyncJob(SyncToShoko syncToShoko, SyncToPlex syncToPlex,
             ShokoRelayConstants.TaskShokoSyncWatched,
             $"{ShokoRelayConstants.TaskShokoSyncWatched}.report",
             (builder, report) => ReportHelper.BuildSyncWatchedReport(builder, report, Ratings, IgnoreRewatches, SyncProgress),
-            () => SyncHelper.ExecuteWatchedSyncAsync(syncToShoko, syncToPlex, DryRun, SinceHours, Ratings, SyncProgress, IgnoreRewatches, Import, Bidirectional, Users, LibraryName, CancellationToken, Progress),
+            () =>
+                SyncHelper.ExecuteWatchedSyncAsync(
+                    syncToShoko,
+                    syncToPlex,
+                    DryRun,
+                    SinceHours,
+                    Ratings,
+                    SyncProgress,
+                    IgnoreRewatches,
+                    Import,
+                    Bidirectional,
+                    Users,
+                    LibraryName,
+                    CancellationToken,
+                    Progress,
+                    Logger
+                ),
             semaphore: SyncHelper.SyncLock
         );
 }

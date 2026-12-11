@@ -433,7 +433,7 @@ public static partial class ReportHelper
             ["Include Ratings"] = resolvedRatings,
             ["Include Progress"] = resolvedProgress,
         };
-        if (string.Equals(result.Direction, "Plex->Shoko", StringComparison.OrdinalIgnoreCase) || string.Equals(result.Direction, "Plex<->Shoko", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(result.Direction, "Plex --> Shoko", StringComparison.OrdinalIgnoreCase) || string.Equals(result.Direction, "Plex <-> Shoko", StringComparison.OrdinalIgnoreCase))
             stats["Ignore Rewatches"] = resolvedIgnoreRewatches;
         stats["Processed"] = result.Processed;
         stats["Marked"] = result.MarkedWatched;

@@ -230,11 +230,11 @@ public static partial class SyncHelper
                     list.Add(change with { Direction = directionLabel });
             }
         }
-        AccumulateChanges(toShoko.PerUserChanges, "Plex->Shoko");
-        AccumulateChanges(toPlex.PerUserChanges, "Plex<-Shoko");
+        AccumulateChanges(toShoko.PerUserChanges, "Plex --> Shoko");
+        AccumulateChanges(toPlex.PerUserChanges, "Plex <-- Shoko");
 
         return new PlexWatchedSyncResult(
-            Direction: "Plex<->Shoko",
+            Direction: "Plex <-> Shoko",
             DryRun: toShoko.DryRun || toPlex.DryRun,
             Processed: toShoko.Processed + toPlex.Processed,
             MarkedWatched: toShoko.MarkedWatched + toPlex.MarkedWatched,
@@ -352,6 +352,7 @@ public static partial class SyncHelper
     /// <param name="libraryName">Optional Plex library title filter.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="progress">Optional progress reporter (0 to 100).</param>
+    /// <param name="logger">Optional logger for writing completion summary details.</param>
     /// <returns>The completed <see cref="PlexWatchedSyncResult"/>.</returns>
     public static async Task<PlexWatchedSyncResult> ExecuteWatchedSyncAsync(
         SyncToShoko syncToShoko,
@@ -366,22 +367,39 @@ public static partial class SyncHelper
         SyncUserType? users,
         string? libraryName,
         CancellationToken cancellationToken,
-        IProgress<decimal>? progress
+        IProgress<decimal>? progress,
+        ILogger? logger = null
     )
     {
+        PlexWatchedSyncResult result;
         if (bidirectional)
         {
             var toShokoResult = await syncToShoko
                 .SyncWatchedAsync(dryRun, sinceHours, ratings, includeProgress, users, libraryName, cancellationToken, progress.Slice(0m, 50m), ignoreRewatches)
                 .ConfigureAwait(false);
             var toPlexResult = await syncToPlex.SyncWatchedAsync(dryRun, sinceHours, ratings, includeProgress, users, libraryName, cancellationToken, progress.Slice(50m, 100m)).ConfigureAwait(false);
-            return MergeSyncResults(toShokoResult, toPlexResult);
+            result = MergeSyncResults(toShokoResult, toPlexResult);
+        }
+        else
+        {
+            result = import
+                ? await syncToPlex.SyncWatchedAsync(dryRun, sinceHours, ratings, includeProgress, users, libraryName, cancellationToken, progress).ConfigureAwait(false)
+                : await syncToShoko.SyncWatchedAsync(dryRun, sinceHours, ratings, includeProgress, users, libraryName, cancellationToken, progress, ignoreRewatches).ConfigureAwait(false);
+            result = result with { Direction = import ? "Plex <-- Shoko" : "Plex --> Shoko" };
         }
 
-        var result = import
-            ? await syncToPlex.SyncWatchedAsync(dryRun, sinceHours, ratings, includeProgress, users, libraryName, cancellationToken, progress).ConfigureAwait(false)
-            : await syncToShoko.SyncWatchedAsync(dryRun, sinceHours, ratings, includeProgress, users, libraryName, cancellationToken, progress, ignoreRewatches).ConfigureAwait(false);
-        return result with { Direction = import ? "Plex<-Shoko" : "Plex->Shoko" };
+        logger?.LogInformation(
+            "WatchedSyncService: {Prefix}{Direction}: finished -> processed={Processed}, marked={Marked}, progress={Progress}, skipped={Skipped}, errors={Errors}",
+            dryRun ? "[DRYRUN] " : "",
+            result.Direction,
+            result.Processed,
+            result.MarkedWatched,
+            result.ProgressUpdated,
+            result.Skipped,
+            result.Errors
+        );
+
+        return result;
     }
 
     /// <summary>Initializes shared prerequisites, active sync users, and per-user buckets for a watched-state synchronization run.</summary>

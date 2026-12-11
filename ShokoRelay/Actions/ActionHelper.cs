@@ -202,7 +202,8 @@ public static class ActionScheduleHelper
                     users: null,
                     libraryName: null,
                     cancellationToken,
-                    progress
+                    progress,
+                    logger
                 ),
             (builder, result) => ReportHelper.BuildSyncWatchedReport(builder, result, ratings, ignoreRewatches, includeProgress),
             progress,
