@@ -21,28 +21,28 @@ Endpoints managed by `DashboardController`
 ---
 
 ```
-POST /auth/login                                               -> Login
-POST /auth/logout                                              -> Logout
-GET  /auth/verify?force={true|false}&player={true|false}       -> VerifyAuth
-GET  /dashboard                                                -> GetDashboardPage
-GET  /browser?seriesId={id}&anidbId={id}                       -> GetBrowserPage
-GET  /player                                                   -> GetPlayerPage
-GET  /dashboard/{*path}                                        -> GetAssetFile
+POST   /auth/login                                               -> Login
+POST   /auth/logout                                              -> Logout
+GET    /auth/verify?force={true|false}&player={true|false}       -> VerifyAuth
+GET    /dashboard                                                -> GetDashboardPage
+GET    /browser?seriesId={id}&anidbId={id}                       -> GetBrowserPage
+GET    /player                                                   -> GetPlayerPage
+GET    /dashboard/{*path}                                        -> GetAssetFile
 
-GET  /config                                                   -> GetConfig
-POST /config                                                   -> SaveConfig
-POST /config/import-link                                       -> ImportProviderLink
-POST /config/user-mappings                                     -> SaveUserMappings
-GET  /config/schema                                            -> GetConfigSchema
+GET    /config                                                   -> GetConfig
+POST   /config                                                   -> SaveConfig
+POST   /config/import-link                                       -> ImportProviderLink
+POST   /config/user-mappings                                     -> SaveUserMappings
+GET    /config/schema                                            -> GetConfigSchema
 
-GET  /theme.css                                                -> GetDynamicThemeCss
+GET    /theme.css                                                -> GetDynamicThemeCss
 
-GET  /tasks/active                                             -> GetActiveTasks
-GET  /tasks/completed                                          -> GetCompletedTasks
-POST /tasks/clear/{taskName}                                   -> ClearTaskResult
+GET    /tasks/active                                             -> GetActiveTasks
+GET    /tasks/completed                                          -> GetCompletedTasks
+POST   /tasks/clear/{taskName}                                   -> ClearTaskResult
 
-GET  /reports/list                                             -> GetReportsList
-GET  /reports/{fileName}                                       -> GetReport
+GET    /reports/list                                             -> GetReportsList
+GET    /reports/{fileName}                                       -> GetReport
 ```
 
 - `Login` authenticates a Shoko administrator via username and password (`IUserService.AuthenticateUser`) and issues a signed `HttpOnly` session cookie.
@@ -95,21 +95,21 @@ GET  /reports/{fileName}                                       -> GetReport
 All queued automation endpoints write a report file (via `RelayJobBase.ExecuteWithTaskTrackingAsync`) and include `reportUrl` in their completion payload:
 
 ```
-/animethemes/vfs/build?queue={true|false}                      -> at-vfs-build.report
-/animethemes/vfs/map?queue={true|false}                        -> at-map-build.report (when path is omitted)
-/animethemes/mp3?batch=true&queue={true|false}                 -> at-mp3-build.report (when batch=true)
-/animethemes/mp3/audit?queue={true|false}                      -> at-mp3-audit.report
-/animethemes/webm/download?queue={true|false}                  -> at-webm-download.report
-/plex/auth/refresh?queue={true|false}                          -> plex-auth-refresh.report
-/plex/collections/build?queue={true|false}                     -> plex-collections-build.report
-/plex/ratings/apply?queue={true|false}                         -> plex-ratings-apply.report
-/plex/images/sync?queue={true|false}                           -> plex-images-sync.report
-/plex/automation/run?queue={true|false}                        -> plex-automation-run.report
-/vfs?run=true&queue={true|false}                               -> shoko-vfs-build.report (when run=true)
-/vfs/audit?queue={true|false}                                  -> shoko-vfs-audit.report
-/shoko/purge-missing?queue={true|false}                        -> shoko-purge-missing.report
-/sync-watched?queue={true|false}                               -> shoko-sync-watched.report
-/map-symlinks?queue={true|false}                               -> shoko-map-symlinks.report
+/animethemes/vfs/build?queue={true|false}                        -> at-vfs-build.report
+/animethemes/vfs/map?queue={true|false}                          -> at-map-build.report (when path is omitted)
+/animethemes/mp3?batch=true&queue={true|false}                   -> at-mp3-build.report (when batch=true)
+/animethemes/mp3/audit?queue={true|false}                        -> at-mp3-audit.report
+/animethemes/webm/download?queue={true|false}                    -> at-webm-download.report
+/plex/auth/refresh?queue={true|false}                            -> plex-auth-refresh.report
+/plex/collections/build?queue={true|false}                       -> plex-collections-build.report
+/plex/ratings/apply?queue={true|false}                           -> plex-ratings-apply.report
+/plex/images/sync?queue={true|false}                             -> plex-images-sync.report
+/plex/automation/run?queue={true|false}                          -> plex-automation-run.report
+/vfs?run=true&queue={true|false}                                 -> shoko-vfs-build.report (when run=true)
+/vfs/audit?queue={true|false}                                    -> shoko-vfs-audit.report
+/shoko/purge-missing?queue={true|false}                          -> shoko-purge-missing.report
+/sync-watched?queue={true|false}                                 -> shoko-sync-watched.report
+/map-symlinks?queue={true|false}                                 -> shoko-map-symlinks.report
 ```
 
 ---
@@ -121,22 +121,22 @@ Endpoints managed by `MetadataController`
 ---
 
 ```
-GET  /                                                         -> GetMediaProvider           (TV Shows)
-GET  /options/{overrides}                                      -> GetMediaProvider           (TV Shows with option overrides)
-GET  /movie                                                    -> GetMediaProvider           (Movies)
-GET  /movie/options/{overrides}                                -> GetMediaProvider           (Movies with option overrides)
-GET  /matches?filename={path}&title={id}&guid={guid}&manual=1  -> Match                      (for preview/testing)
-POST /matches?filename={path}&title={id}&guid={guid}&manual=1  -> Match
+GET    /                                                         -> GetMediaProvider           (TV Shows)
+GET    /options/{overrides}                                      -> GetMediaProvider           (TV Shows with option overrides)
+GET    /movie                                                    -> GetMediaProvider           (Movies)
+GET    /movie/options/{overrides}                                -> GetMediaProvider           (Movies with option overrides)
+GET    /matches?filename={path}&title={id}&guid={guid}&manual=1  -> Match                      (for preview/testing)
+POST   /matches?filename={path}&title={id}&guid={guid}&manual=1  -> Match
 
-GET  /collections/{groupId}                                    -> GetCollection
-GET  /collections/user/{groupId}                               -> GetCollectionImage         (image)
-     [?name={string}&suffix={string}&t={ticks}]
+GET    /collections/{groupId}                                    -> GetCollection
+GET    /collections/user/{groupId}                               -> GetCollectionImage         (image)
+       [?name={string}&suffix={string}&t={ticks}]
 
-GET  /metadata/{ratingKey}?includeChildren={0|1}               -> GetMetadata
-GET  /metadata/{ratingKey}/children                            -> GetChildren
-GET  /metadata/{ratingKey}/grandchildren                       -> GetGrandchildren
-GET  /metadata/{ratingKey}/images                              -> GetMetadataImages
-GET  /metadata/{ratingKey}/extras                              -> GetMetadataExtras
+GET    /metadata/{ratingKey}?includeChildren={0|1}               -> GetMetadata
+GET    /metadata/{ratingKey}/children                            -> GetChildren
+GET    /metadata/{ratingKey}/grandchildren                       -> GetGrandchildren
+GET    /metadata/{ratingKey}/images                              -> GetMetadataImages
+GET    /metadata/{ratingKey}/extras                              -> GetMetadataExtras
 ```
 
 - `GetMediaProvider` returns the agent descriptor describing supported types for TV Shows (`/` or `/options/{overrides}`) or Movies (`/movie` or `/movie/options/{overrides}`).
@@ -198,12 +198,12 @@ Endpoints are managed by `PlexController`
 ### Plex: Authentication
 
 ```
-GET  /plex/auth                                                -> StartPlexAuth
-GET  /plex/auth/status?pinId={id}&secondary={true|false}       -> GetPlexAuthStatus
-POST /plex/auth/refresh?queue={true|false}                     -> RefreshPlexLibraries
-POST /plex/auth/unlink                                         -> UnlinkPlex
-DELETE /plex/auth/accounts/{accountId}                         -> RemovePlexAccount
-GET  /plex/users                                               -> GetPlexUsers
+GET    /plex/auth                                                -> StartPlexAuth
+GET    /plex/auth/status?pinId={id}&secondary={true|false}       -> GetPlexAuthStatus
+POST   /plex/auth/refresh?queue={true|false}                     -> RefreshPlexLibraries
+POST   /plex/auth/unlink                                         -> UnlinkPlex
+DELETE /plex/auth/accounts/{accountId}                           -> RemovePlexAccount
+GET    /plex/users                                               -> GetPlexUsers
 ```
 
 - `StartPlexAuth` initiates the PIN-based OAuth flow by requesting a unique pairing code and authorization URL from Plex.tv.
@@ -212,24 +212,25 @@ GET  /plex/users                                               -> GetPlexUsers
 - `RefreshPlexLibraries` uses all saved tokens to force re-discovery of accessible Plex servers then updates server URIs and the list of Shoko Relay libraries.
 - `UnlinkPlex` revokes all linked tokens at Plex.tv and deletes the `plex.token` file.
 - `RemovePlexAccount` revokes a secondary account's token at Plex.tv and removes it from `plex.token`.
+- `GetPlexUsers` queries Plex.tv and discovered servers across all linked accounts to list available Admin, Home, Friend, and Shared Server accounts for watch-sync user mapping.
 
 ---
 
 ### Plex: Automation
 
 ```
-GET  /plex/library/refresh?filter={csv}                        -> RefreshPlexSeries
-GET  /plex/metadata/refresh?filter={csv}                       -> RefreshPlexMetadata
+GET    /plex/library/refresh?filter={csv}                        -> RefreshPlexSeries
+GET    /plex/metadata/refresh?filter={csv}                       -> RefreshPlexMetadata
 
-GET  /plex/collections/build                                   -> BuildPlexCollections
-     [?filter={csv}&assignment={true|false}&clean={true|false}&dryRun={true|false}&queue={true|false}]
+GET    /plex/collections/build                                   -> BuildPlexCollections
+       [?filter={csv}&assignment={true|false}&clean={true|false}&dryRun={true|false}&queue={true|false}]
 
-GET  /plex/ratings/apply                                       -> ApplyAudienceRatings
-     [?filter={csv}&dryRun={true|false}&queue={true|false}]
+GET    /plex/ratings/apply                                       -> ApplyAudienceRatings
+       [?filter={csv}&dryRun={true|false}&queue={true|false}]
 
-GET  /plex/images/sync?filter={csv}&queue={true|false}         -> SyncPlexImages
+GET    /plex/images/sync?filter={csv}&queue={true|false}         -> SyncPlexImages
 
-GET  /plex/automation/run?queue={true|false}                   -> RunPlexAutomationNow
+GET    /plex/automation/run?queue={true|false}                   -> RunPlexAutomationNow
 ```
 
 - `RefreshPlexSeries` triggers a partial library scan in Plex for a comma-separated list of series IDs.
@@ -284,13 +285,13 @@ Endpoints are managed by `ShokoController`
 ### Virtual File System (VFS)
 
 ```
-GET  /vfs                                                      -> BuildVfs
-     [?run={true|false}&clean={true|false}&filter={csv}&queue={true|false}]
-GET  /vfs/audit?queue={true|false}                             -> AuditVfs
+GET    /vfs                                                      -> BuildVfs
+       [?run={true|false}&clean={true|false}&filter={csv}&queue={true|false}]
+GET    /vfs/audit?queue={true|false}                             -> AuditVfs
 
-POST /vfs/overrides                                            -> SaveVfsOverrides
+POST   /vfs/overrides                                            -> SaveVfsOverrides
 
-GET  /vfs/tree?refresh={true|false}                            -> GetVfsTree
+GET    /vfs/tree?refresh={true|false}                            -> GetVfsTree
 ```
 
 - `BuildVfs` (all query parameters are optional)
@@ -334,22 +335,22 @@ GET  /vfs/tree?refresh={true|false}                            -> GetVfsTree
 ### Shoko: Automation
 
 ```
-GET  /shoko/purge-missing                                      -> PurgeMissingFiles          (for preview/testing)
-     [?dryRun={true|false}&trashOnly={true|false}&threshold={int}&queue={true|false}]
-POST /shoko/purge-missing                                      -> PurgeMissingFiles
-     [?dryRun={true|false}&trashOnly={true|false}&threshold={int}&queue={true|false}]
+GET    /shoko/purge-missing                                      -> PurgeMissingFiles          (for preview/testing)
+       [?dryRun={true|false}&trashOnly={true|false}&threshold={int}&queue={true|false}]
+POST   /shoko/purge-missing                                      -> PurgeMissingFiles
+       [?dryRun={true|false}&trashOnly={true|false}&threshold={int}&queue={true|false}]
 
-POST /shoko/import                                             -> RunShokoImport
-GET  /shoko/import/start                                       -> StartShokoImportNow
+POST   /shoko/import                                             -> RunShokoImport
+GET    /shoko/import/start                                       -> StartShokoImportNow
 
-GET  /sync-watched                                             -> SyncPlexWatched            (for preview/testing)
-     [?dryRun={true|false}&sinceHours={int}&ratings={true|false}&progress={true|false}&ignoreRewatches={true|false}&import={true|false}&bidirectional={true|false}]
-     [&users={All|Admin|Mapped|None}&libraryName={name}&queue={true|false}]
-POST /sync-watched                                             -> SyncPlexWatched
-     [?dryRun={true|false}&sinceHours={int}&ratings={true|false}&progress={true|false}&ignoreRewatches={true|false}&import={true|false}&bidirectional={true|false}]
-     [&users={All|Admin|Mapped|None}&libraryName={name}&queue={true|false}]
+GET    /sync-watched                                             -> SyncPlexWatched            (for preview/testing)
+       [?dryRun={true|false}&sinceHours={int}&ratings={true|false}&progress={true|false}&ignoreRewatches={true|false}&import={true|false}]
+       [&bidirectional={true|false}&users={All|Admin|Mapped|None}&libraryName={name}&queue={true|false}]
+POST   /sync-watched                                             -> SyncPlexWatched
+       [?dryRun={true|false}&sinceHours={int}&ratings={true|false}&progress={true|false}&ignoreRewatches={true|false}&import={true|false}]
+       [&bidirectional={true|false}&users={All|Admin|Mapped|None}&libraryName={name}&queue={true|false}]
 
-GET  /sync-watched/start                                       -> StartWatchedSyncNow
+GET    /sync-watched/start                                       -> StartWatchedSyncNow
 ```
 
 - `PurgeMissingFiles` completely removes missing files from Shoko's DB and the AniDB MyList (physical files are never touched), or safely empties connected Plex library trash.
@@ -357,25 +358,27 @@ GET  /sync-watched/start                                       -> StartWatchedSy
   - `trashOnly`: (default false) set to true to bypass Shoko/AniDB MyList purging and only evaluate/empty Plex trash.
   - `threshold`: (optional) percentage threshold override (1-100) for Plex trash empty. Defaults to `Advanced.EmptyPlexTrashThreshold`.
 - `RunShokoImport` triggers a scan of managed folders.
-- `SyncPlexWatched` synchronizes watched state between Plex and Shoko (Bi-directional).
+- `StartShokoImportNow` triggers a scan of managed folders and returns the current scheduled `ShokoImportAction` status and next run time.
+- `SyncPlexWatched` synchronizes watched state between Plex and Shoko (`Plex ➡ Shoko`, `Plex ⬅ Shoko`, or `Plex ⬌ Shoko`).
   - `dryRun`: (default true) If true, skip database and Plex server writes.
   - `sinceHours`: (optional) limit processing to items viewed within this window.
   - `ratings`: (default to configuration) set to true/false to override the `Automation.ShokoSyncWatchedIncludeRatings` setting.
   - `progress`: (default to configuration) set to true/false to override the `Automation.ShokoSyncWatchedIncludeProgress` setting.
   - `ignoreRewatches`: (default to configuration) set to true/false to override the `Automation.ShokoSyncWatchedIgnoreRewatches` setting.
-    - When enabled during a `Plex→Shoko` sync, unwatched Shoko episodes query Plex's `/status/sessions/history/all` endpoint.
+    - When enabled during a `Plex ➡ Shoko` sync, unwatched Shoko episodes query Plex's `/status/sessions/history/all` endpoint.
     - This is done to use the earliest recorded `viewedAt` timestamp for `LastPlayedAt`.
-  - `import`: (default false) Direction: true for Plex←Shoko (Import to Plex), false for Plex→Shoko (Sync to Shoko). Ignored when `bidirectional` is true.
-  - `bidirectional`: (default false) set to true to synchronize in both directions sequentially (Plex→Shoko followed by Plex←Shoko).
+  - `import`: (default false) Direction: true for `Plex ⬅ Shoko` (Import to Plex), false for `Plex ➡ Shoko` (Sync to Shoko). Ignored when `bidirectional` is true.
+  - `bidirectional`: (default false) set to true to synchronize in both directions sequentially (`Plex ⬌ Shoko`: `Plex ➡ Shoko` followed by `Plex ⬅ Shoko`).
   - `users`: (default to configuration) Restrict sync to specific user groups (`0: All`, `1: Admin`, `2: Mapped`, `3: None`). Defaults to configuration.
   - `libraryName`: (optional) restrict processing to a specific Plex library name (e.g. `Anime`).
-    - If the library does not use Shoko Relay and it is a Plex to Shoko sync, a fallback mode which matches physical filenames instead of GUIDs will be used.
+    - If the library does not use Shoko Relay and it is a `Plex ➡ Shoko` sync, a fallback mode which matches physical filenames instead of GUIDs will be used.
   - Direction and exclusion settings are read from `AutomationConfig`.
+- `StartWatchedSyncNow` triggers an immediate `Plex ➡ Shoko` watched-state sync using configured lookback settings, writes the report, and returns the scheduled `PlexWatchedSyncAction` status.
 
 ##### Notes:
 
 - The response for `PurgeMissingFiles` includes a `Processed` property containing the count of records removed.
-- When syncing `Plex←Shoko` (`import=true`) with `Include Ratings` enabled, the Plex query includes both watched and unwatched items so ratings on already-watched episodes can also be updated.
+- When syncing `Plex ⬅ Shoko` (`import=true`) with `Include Ratings` enabled, the Plex query includes both watched and unwatched items so ratings on already-watched episodes can also be updated.
   - This can be noticeably slower on large libraries than when ratings are disabled.
 - Scheduled automations are anchored to UTC midnight using `Automation.UtcOffsetHours`.
 - Plex Home user tokens are obtained transiently via Plex Home switching, and regular shared-server user tokens are read transiently from Plex.tv; neither is persisted.
@@ -385,8 +388,8 @@ GET  /sync-watched/start                                       -> StartWatchedSy
 ### Shoko: Reports
 
 ```
-GET /reports/tags                                              -> GetTagReport
-GET /reports/credits                                           -> GetCreditReport
+GET   /reports/tags                                              -> GetTagReport
+GET   /reports/credits                                           -> GetCreditReport
 ```
 
 - `GetTagReport` generates an in-memory CSV report of all tags across Shoko series after applying the default tag overrides (`default_tag_overrides.csv`).
@@ -401,8 +404,8 @@ GET /reports/credits                                           -> GetCreditRepor
 ### Shoko Extras
 
 ```
-POST /shoko/purge-relay-custom-images                          -> PurgeLocalImages
-POST /shoko/purge-all-custom-images                            -> PurgeAllLocalImages
+POST   /shoko/purge-relay-custom-images                          -> PurgeLocalImages
+POST   /shoko/purge-all-custom-images                            -> PurgeAllLocalImages
 ```
 
 - `PurgeLocalImages` removes and purges all Shoko Relay uploaded custom user-submitted posters and Plex-generated episode screenshots from Shoko.
@@ -417,8 +420,8 @@ POST /shoko/purge-all-custom-images                            -> PurgeAllLocalI
 ### Symlink Mapping
 
 ```
-POST /map-symlinks                                             -> ProcessSourceLinks
-     [?mapFile={path}&purgeLinks={true|false}&queue={true|false}]
+POST   /map-symlinks                                             -> ProcessSourceLinks
+       [?mapFile={path}&purgeLinks={true|false}&queue={true|false}]
 ```
 
 - `ProcessSourceLinks` manages relative symlinks from protected source folders to the library based on a text-based mapping file, or purges existing links.
@@ -464,10 +467,10 @@ Endpoints managed by `AnimeThemesController`
 ### VFS & Mapping
 
 ```
-GET  /animethemes/vfs/build?filter={csv}&queue={true|false}    -> AnimeThemesVfsBuild
-GET  /animethemes/vfs/map                                      -> AnimeThemesVfsMap
-     [?path={filename}&save={true|false}&anidbId={int}&queue={true|false}]
-POST /animethemes/vfs/import                                   -> ImportAnimeThemesMapping
+GET    /animethemes/vfs/build?filter={csv}&queue={true|false}    -> AnimeThemesVfsBuild
+GET    /animethemes/vfs/map                                      -> AnimeThemesVfsMap
+       [?path={filename}&save={true|false}&anidbId={int}&queue={true|false}]
+POST   /animethemes/vfs/import                                   -> ImportAnimeThemesMapping
 ```
 
 - `AnimeThemesVfsBuild` applies the mapping and generates `webm_animethemes.cache` in the plugin's `CachePath`.
@@ -488,13 +491,13 @@ POST /animethemes/vfs/import                                   -> ImportAnimeThe
 ### WebM (Player Support & Download)
 
 ```
-GET  /animethemes/webm/tree                                    -> AnimeThemesWebmTree
-GET  /animethemes/webm/stream?path={path}                      -> AnimeThemesWebmStream
-HEAD /animethemes/webm/stream?path={path}                      -> AnimeThemesWebmStream
-GET  /animethemes/webm/favourites                              -> GetAnimeThemesFavourites
-POST /animethemes/webm/favourites                              -> UpdateAnimeThemesFavourite
-POST /animethemes/webm/download                                -> DownloadAnimeThemesWebm
-     [?name={string}&year={int}&season={string}&recent={int}&force={true|false}&destination={path}&queue={true|false}]
+GET    /animethemes/webm/tree                                    -> AnimeThemesWebmTree
+GET    /animethemes/webm/stream?path={path}                      -> AnimeThemesWebmStream
+HEAD   /animethemes/webm/stream?path={path}                      -> AnimeThemesWebmStream
+GET    /animethemes/webm/favourites                              -> GetAnimeThemesFavourites
+POST   /animethemes/webm/favourites                              -> UpdateAnimeThemesFavourite
+POST   /animethemes/webm/download                                -> DownloadAnimeThemesWebm
+       [?name={string}&year={int}&season={string}&recent={int}&force={true|false}&destination={path}&queue={true|false}]
 ```
 
 - `AnimeThemesWebmTree` returns the pre-sorted, pre-indexed hierarchical tree (`items`), inlined `favourites`, and the configured `playbackMode`.
@@ -521,13 +524,13 @@ POST /animethemes/webm/download                                -> DownloadAnimeT
 ### MP3
 
 ```
-GET  /animethemes/mp3                                          -> AnimeThemesMp3
-     [?path={path}&slug={slug}&offset={int}&batch={true|false}&force={true|false}&seasonal={true|false}&queue={true|false}]
-GET  /animethemes/mp3/cache                                    -> GetAnimeThemesMp3Cache
-GET  /animethemes/mp3/audit?queue={true|false}                 -> AuditAnimeThemesMp3
-GET  /animethemes/mp3/stream?path={path}                       -> AnimeThemesMp3Stream
-HEAD /animethemes/mp3/stream?path={path}                       -> AnimeThemesMp3Stream
-GET  /animethemes/mp3/random?refresh={true|false}              -> AnimeThemesMp3Random
+GET    /animethemes/mp3                                          -> AnimeThemesMp3
+       [?path={path}&slug={slug}&offset={int}&batch={true|false}&force={true|false}&seasonal={true|false}&queue={true|false}]
+GET    /animethemes/mp3/cache                                    -> GetAnimeThemesMp3Cache
+GET    /animethemes/mp3/audit?queue={true|false}                 -> AuditAnimeThemesMp3
+GET    /animethemes/mp3/stream?path={path}                       -> AnimeThemesMp3Stream
+HEAD   /animethemes/mp3/stream?path={path}                       -> AnimeThemesMp3Stream
+GET    /animethemes/mp3/random?refresh={true|false}              -> AnimeThemesMp3Random
 ```
 
 - `AnimeThemesMp3` generates or batches Theme.mp3 files using parallelism.

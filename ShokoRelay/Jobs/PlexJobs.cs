@@ -281,7 +281,7 @@ public sealed class WatchSyncJob(SyncToShoko syncToShoko, SyncToPlex syncToPlex,
     [JobKeyMember("ignoreRewatches", 7)]
     public bool? IgnoreRewatches { get; set; }
 
-    /// <summary>When <c>true</c>, synchronizes watched states in both directions (<c>Plex-&gt;Shoko</c> followed by <c>Plex&lt;-Shoko</c>).</summary>
+    /// <summary>When <c>true</c>, synchronizes watched states in both directions (<c>Plex ➡ Shoko</c> followed by <c>Plex ⬅ Shoko</c>).</summary>
     [JobKeyMember("bidirectional", 8)]
     public bool Bidirectional { get; set; }
 
@@ -292,7 +292,7 @@ public sealed class WatchSyncJob(SyncToShoko syncToShoko, SyncToPlex syncToPlex,
     /// <inheritdoc/>
     [JsonIgnore]
     public override string Title =>
-        $"{ShokoRelayConstants.Name}: {(Bidirectional ? "Watch Sync (Plex <-> Shoko)" : Import ? "Watch Sync (Plex <-- Shoko)" : "Watch Sync (Plex --> Shoko)")}{(DryRun ? " [Dry Run]" : "")}";
+        $"{ShokoRelayConstants.Name}: {(Bidirectional ? "Watch Sync (Plex ⬌ Shoko)" : Import ? "Watch Sync (Plex ⬅ Shoko)" : "Watch Sync (Plex ➡ Shoko)")}{(DryRun ? " [Dry Run]" : "")}";
 
     /// <inheritdoc/>
     public override Task Process() =>

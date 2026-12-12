@@ -84,15 +84,7 @@
         toastOperation(response, "User Mappings");
         return;
       }
-      if (response.data?.userMappings) {
-        window._sr.userMappingsData = response.data.userMappings;
-        if (window.relaySettings?.Automation) window.relaySettings.Automation.UserMappings = response.data.userMappings.raw || "";
-        renderSyncUserMappings();
-      }
-      if (response.data?.scheduleStatus) {
-        window._sr.scheduleStatus = response.data.scheduleStatus;
-        window._sr.updateControlStates?.();
-      }
+      window._sr.applyConfigSyncState?.(response.data);
     });
     pendingMappingsSave = run.catch(() => {});
     return run;
@@ -366,9 +358,9 @@
       const dirArrow = element("sync-direction-arrow");
       const directionModes = ["export", "both", "import"];
       const directionLabels = {
-        export: "Plex to Shoko",
-        both: "Bidirectional",
-        import: "Shoko to Plex",
+        export: "Plex ➡ Shoko",
+        both: "Plex ⬌ Shoko",
+        import: "Plex ⬅ Shoko",
       };
 
       const savedDirection = localStorage.getItem("shoko-sync-direction");
@@ -382,8 +374,7 @@
       const updateDir = () => {
         dirToggle.setAttribute("data-mode", syncDirection);
         dirToggle.setAttribute("aria-label", `Direction: ${directionLabels[syncDirection]}`);
-        if (dirToggle.dataset.tooltipText !== undefined) dirToggle.dataset.tooltipText = directionLabels[syncDirection];
-        else dirToggle.title = directionLabels[syncDirection];
+        window._sr.setTooltip(dirToggle, directionLabels[syncDirection]);
         dirArrow.querySelector(".dir-icon-right")?.classList.toggle("hidden", syncDirection !== "export");
         dirArrow.querySelector(".dir-icon-both")?.classList.toggle("hidden", syncDirection !== "both");
         dirArrow.querySelector(".dir-icon-left")?.classList.toggle("hidden", syncDirection !== "import");

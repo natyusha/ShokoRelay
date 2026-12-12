@@ -29,8 +29,14 @@ public partial class VfsWatcher
         .. PlexConstants.CollectionImageConfigs.SelectMany(static config => config.Suffixes).Where(static suffix => !string.IsNullOrEmpty(suffix)).OrderByDescending(static suffix => suffix.Length),
     ];
 
+    /// <summary>Debounce window (ms) suppressing duplicate file-system watcher burst events on the same path.</summary>
+    private const long SidecarPathDebounceMs = 1500;
+
     /// <summary>Paths temporarily suppressed from sidecar events (e.g. plugin-generated <c>Theme.mp3</c> writes).</summary>
     private static readonly ConcurrentDictionary<string, long> s_suppressedSidecarPaths = new(VfsShared.PathComparer);
+
+    /// <summary>Monotonic expiration timestamps for recently observed sidecar paths to deduplicate rapid OS event bursts.</summary>
+    private static readonly ConcurrentDictionary<string, long> s_recentSidecarEvents = new(VfsShared.PathComparer);
 
     /// <summary>Synchronizes starting, stopping, and reconfiguring sidecar watchers and polling loops.</summary>
     private readonly Lock _sidecarGate = new();
@@ -74,13 +80,8 @@ public partial class VfsWatcher
             return;
 
         long now = Environment.TickCount64;
-        if (s_suppressedSidecarPaths.Count > 64)
-            foreach (var (cachedPath, cachedExpiresAt) in s_suppressedSidecarPaths)
-                if (now > cachedExpiresAt)
-                    s_suppressedSidecarPaths.TryRemove(new KeyValuePair<string, long>(cachedPath, cachedExpiresAt));
-
-        string normalized = VfsShared.TrimRoot(path, fullPath: true) ?? path;
-        s_suppressedSidecarPaths[normalized] = now + (long)(duration ?? TimeSpan.FromSeconds(15)).TotalMilliseconds;
+        PruneExpiredTimestamps(s_suppressedSidecarPaths, 64, now);
+        s_suppressedSidecarPaths[NormalizeSidecarKey(path)] = now + (long)(duration ?? TimeSpan.FromSeconds(15)).TotalMilliseconds;
     }
 
     /// <summary>Marks the cached directory-to-series index as stale so the next sidecar check refreshes it.</summary>
@@ -125,10 +126,18 @@ public partial class VfsWatcher
             if (mode is SidecarWatchMode.Automatic or SidecarWatchMode.Watcher)
             {
                 var managedRoots = VfsShared.GetManagedFolderPaths(videoService, onlyVfsEnabled: true, requireExists: true, fileSystem: fileSystem);
-                foreach (var root in managedRoots)
+                var nonNestedRoots = managedRoots
+                    .Where(candidate => !managedRoots.Any(other => !string.Equals(candidate, other, VfsShared.PathComparison) && VfsShared.IsPathUnderDirectory(candidate, other)))
+                    .ToList();
+
+                foreach (var root in nonNestedRoots)
                     TryAttachWatcher(root, includeSubdirectories: true, isCollectionDir: false);
 
-                if (VfsShared.ResolveCollectionImagesAbsolutePath() is { } absCollectionDir && fileSystem.DirectoryExists(absCollectionDir))
+                if (
+                    VfsShared.ResolveCollectionImagesAbsolutePath() is { } absCollectionDir
+                    && fileSystem.DirectoryExists(absCollectionDir)
+                    && !nonNestedRoots.Any(root => VfsShared.IsPathUnderDirectory(absCollectionDir, root))
+                )
                     TryAttachWatcher(absCollectionDir, includeSubdirectories: false, isCollectionDir: true);
 
                 if (_sidecarWatchers.Count > 0)
@@ -259,6 +268,9 @@ public partial class VfsWatcher
         if (!IsRelevantSidecarPath(fullPath, isDir, canBeDirectory, settings))
             return;
 
+        if (IsDebouncedSidecarPath(fullPath))
+            return;
+
         var seriesIds = ResolveSeriesIdsForSidecar(fullPath);
         if (seriesIds.Count == 0)
             return;
@@ -278,6 +290,9 @@ public partial class VfsWatcher
         if (string.IsNullOrEmpty(extension) || !PlexConstants.LocalMediaAssets.Artwork.ContainsKey(extension))
             return;
 
+        if (IsDebouncedSidecarPath(fullPath))
+            return;
+
         _pendingCollectionImages[fullPath] = 0;
         ScheduleDebouncedCollectionSync();
     }
@@ -291,7 +306,7 @@ public partial class VfsWatcher
         if (string.IsNullOrWhiteSpace(fileName) || fileName.StartsWith('.') || fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".part", StringComparison.OrdinalIgnoreCase))
             return true;
 
-        string normalized = VfsShared.TrimRoot(fullPath, fullPath: true) ?? fullPath;
+        string normalized = NormalizeSidecarKey(fullPath);
         if (s_suppressedSidecarPaths.TryGetValue(normalized, out long expiresAt))
         {
             if (Environment.TickCount64 <= expiresAt)
@@ -342,6 +357,41 @@ public partial class VfsWatcher
                 return true;
         }
         return false;
+    }
+
+    /// <summary>Determines whether a sidecar event for <paramref name="fullPath"/> arrived within the debounce window of a previous event.</summary>
+    /// <param name="fullPath">The changed file or directory path.</param>
+    /// <returns><c>true</c> if the path event should be suppressed; otherwise, <c>false</c>.</returns>
+    private static bool IsDebouncedSidecarPath(string fullPath)
+    {
+        long now = Environment.TickCount64;
+        string normalized = NormalizeSidecarKey(fullPath);
+
+        if (s_recentSidecarEvents.TryGetValue(normalized, out long expiresAt) && now < expiresAt)
+            return true;
+
+        PruneExpiredTimestamps(s_recentSidecarEvents, 128, now);
+        s_recentSidecarEvents[normalized] = now + SidecarPathDebounceMs;
+        return false;
+    }
+
+    /// <summary>Normalizes a physical file path into a trimmed cache key for suppression and debounce lookups.</summary>
+    /// <param name="path">The filesystem path to normalize.</param>
+    /// <returns>The trimmed path key.</returns>
+    private static string NormalizeSidecarKey(string path) => VfsShared.TrimRoot(path, fullPath: true) ?? path;
+
+    /// <summary>Prunes expired monotonic timestamp entries from <paramref name="cache"/> when its entry count exceeds <paramref name="threshold"/>.</summary>
+    /// <param name="cache">The cache dictionary keyed by normalized path.</param>
+    /// <param name="threshold">Minimum entry count before scanning for expired entries.</param>
+    /// <param name="now">Current monotonic tick timestamp.</param>
+    private static void PruneExpiredTimestamps(ConcurrentDictionary<string, long> cache, int threshold, long now)
+    {
+        if (cache.Count <= threshold)
+            return;
+
+        foreach (var (cachedPath, cachedExpiresAt) in cache)
+            if (now >= cachedExpiresAt)
+                cache.TryRemove(new KeyValuePair<string, long>(cachedPath, cachedExpiresAt));
     }
 
     #endregion
@@ -416,6 +466,14 @@ public partial class VfsWatcher
                 if (VfsShared.IsVfsEnabledFolder(folder) && VfsShared.TrimRoot(folder.Path) is { Length: > 0 } managedRoot)
                     rootSet.Add(managedRoot);
 
+            void AddDirectorySeries(string targetDir, List<int> primaryIds)
+            {
+                if (!dirMap.TryGetValue(targetDir, out var dirSet))
+                    dirMap[targetDir] = dirSet = [];
+                foreach (int id in primaryIds)
+                    dirSet.Add(id);
+            }
+
             foreach (var videoFile in videoService.GetAllVideoFiles() ?? [])
             {
                 if (string.IsNullOrWhiteSpace(videoFile.Path) || !VfsShared.IsVfsEnabledFolder(videoFile.ManagedFolder))
@@ -430,22 +488,14 @@ public partial class VfsWatcher
                 if (string.IsNullOrEmpty(dir) || (!string.IsNullOrEmpty(managedRoot) && string.Equals(dir, managedRoot, VfsShared.PathComparison)))
                     continue;
 
-                if (!dirMap.TryGetValue(dir, out var dirSet))
-                    dirMap[dir] = dirSet = [];
-                foreach (int id in primaryIds)
-                    dirSet.Add(id);
+                AddDirectorySeries(dir, primaryIds);
 
                 if (
                     VfsHelper.IsSeasonSubfolder(Path.GetFileName(dir))
                     && VfsShared.TrimRoot(Path.GetDirectoryName(dir)) is { Length: > 0 } parentDir
                     && (string.IsNullOrEmpty(managedRoot) || !string.Equals(parentDir, managedRoot, VfsShared.PathComparison))
                 )
-                {
-                    if (!dirMap.TryGetValue(parentDir, out var parentSet))
-                        dirMap[parentDir] = parentSet = [];
-                    foreach (int id in primaryIds)
-                        parentSet.Add(id);
-                }
+                    AddDirectorySeries(parentDir, primaryIds);
             }
 
             _managedRootSet = rootSet;

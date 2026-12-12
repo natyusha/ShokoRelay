@@ -5,7 +5,7 @@ using Shoko.Abstractions.User.Services;
 
 namespace ShokoRelay.Sync;
 
-/// <summary>Synchronizes watched-state (and optional votes) from Shoko -> Plex.</summary>
+/// <summary>Synchronizes watched-state (and optional votes) in <c>Plex ⬅ Shoko</c> direction.</summary>
 /// <param name="plexClient">Plex client.</param>
 /// <param name="metadataService">Shoko metadata service.</param>
 /// <param name="userDataService">Shoko user data service.</param>
@@ -49,7 +49,7 @@ public class SyncToPlex(
         progress?.Report(0);
         var auto = Settings.Automation;
         var userType = userTypeOverride ?? auto.ShokoSyncWatchedUserType;
-        var (syncContext, earlyResult) = await SyncHelper.InitializeSyncRunAsync("Plex <-- Shoko", dryRun, userType, plexClient, userService, configProvider, plexAuth, cancellationToken).ConfigureAwait(false);
+        var (syncContext, earlyResult) = await SyncHelper.InitializeSyncRunAsync("Plex ⬅ Shoko", dryRun, userType, plexClient, userService, configProvider, plexAuth, cancellationToken).ConfigureAwait(false);
         if (syncContext == null)
             return earlyResult;
 
@@ -246,7 +246,7 @@ public class SyncToPlex(
                             {
                                 result = SyncHelper.IncMarkedWatched(result, result.PerUser, userName);
                                 logger.LogInformation(
-                                    "WatchedSyncService: {Prefix}Plex <-- Shoko: {User} marked {Type} -> {Title} [{SeriesId}] - S{Season:D2}E{Episode:D2} (RatingKey: {RatingKey}) on {Server}",
+                                    "WatchedSyncService: {Prefix}Plex ⬅ Shoko: {User} marked {Type} -> {Title} [{SeriesId}] - S{Season:D2}E{Episode:D2} (RatingKey: {RatingKey}) on {Server}",
                                     logPrefix,
                                     userName,
                                     typeLabel,
@@ -303,7 +303,7 @@ public class SyncToPlex(
                                         result = SyncHelper.IncVotesUpdated(result);
                                         if (!scrobbled)
                                             logger.LogInformation(
-                                                "WatchedSyncService: {Prefix}Plex <-- Shoko: {User} rated {Type} -> {Title} [{SeriesId}] - S{Season:D2}E{Episode:D2} ({Rating:F1}) (RatingKey: {RatingKey}) on {Server}",
+                                                "WatchedSyncService: {Prefix}Plex ⬅ Shoko: {User} rated {Type} -> {Title} [{SeriesId}] - S{Season:D2}E{Episode:D2} ({Rating:F1}) (RatingKey: {RatingKey}) on {Server}",
                                                 logPrefix,
                                                 userName,
                                                 typeLabel,
@@ -435,7 +435,7 @@ public class SyncToPlex(
                                     candidateSkippedKeys.Remove(plexItem.RatingKey);
                                 result = SyncHelper.IncProgressUpdated(result, result.PerUser, userName);
                                 logger.LogInformation(
-                                    "WatchedSyncService: {Prefix}Plex <-- Shoko: {User} updated progress for {Type} -> {Title} [{SeriesId}] - S{Season:D2}E{Episode:D2} to {Offset} (RatingKey: {RatingKey}) on {Server}",
+                                    "WatchedSyncService: {Prefix}Plex ⬅ Shoko: {User} updated progress for {Type} -> {Title} [{SeriesId}] - S{Season:D2}E{Episode:D2} to {Offset} (RatingKey: {RatingKey}) on {Server}",
                                     logPrefix,
                                     userName,
                                     typeLabel,
@@ -485,14 +485,7 @@ public class SyncToPlex(
             targetStages.NextStage();
         }
         targetStages.Complete();
-        foreach (var (missingUser, serverName) in unresolvedUsers)
-            if (!resolvedUsers.Contains(missingUser))
-            {
-                SyncHelper.EnsurePerUserBucket(result.PerUser, missingUser);
-                string message = $"Could not resolve Plex access token for configured user '{missingUser}' on '{serverName}'";
-                logger.LogWarning("WatchedSyncService: {Message}", message);
-                result = SyncHelper.RecordError(result, result.PerUser, missingUser, message);
-            }
+        result = SyncHelper.RecordUnresolvedUserErrors(result, unresolvedUsers, resolvedUsers, logger);
 
         foreach (var (plexUser, _) in activeSourceEpisodes.Where(key => !matchedGlobal.Contains(key)))
             result = SyncHelper.IncSkipped(result, result.PerUser, plexUser);

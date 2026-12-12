@@ -196,7 +196,7 @@ public static partial class SyncHelper
             direction
         );
 
-    /// <summary>Combines <c>Plex-&gt;Shoko</c> and <c>Plex&lt;-Shoko</c> sync results from a bidirectional run, tagging each change with its direction.</summary>
+    /// <summary>Combines <c>Plex ➡ Shoko</c> and <c>Plex ⬅ Shoko</c> sync results from a bidirectional run, tagging each change with its direction.</summary>
     /// <param name="toShoko">The result from the Plex-to-Shoko pass.</param>
     /// <param name="toPlex">The result from the Shoko-to-Plex pass.</param>
     /// <returns>A unified <see cref="PlexWatchedSyncResult"/> covering both passes.</returns>
@@ -230,11 +230,11 @@ public static partial class SyncHelper
                     list.Add(change with { Direction = directionLabel });
             }
         }
-        AccumulateChanges(toShoko.PerUserChanges, "Plex --> Shoko");
-        AccumulateChanges(toPlex.PerUserChanges, "Plex <-- Shoko");
+        AccumulateChanges(toShoko.PerUserChanges, "Plex ➡ Shoko");
+        AccumulateChanges(toPlex.PerUserChanges, "Plex ⬅ Shoko");
 
         return new PlexWatchedSyncResult(
-            Direction: "Plex <-> Shoko",
+            Direction: "Plex ⬌ Shoko",
             DryRun: toShoko.DryRun || toPlex.DryRun,
             Processed: toShoko.Processed + toPlex.Processed,
             MarkedWatched: toShoko.MarkedWatched + toPlex.MarkedWatched,
@@ -385,7 +385,7 @@ public static partial class SyncHelper
             result = import
                 ? await syncToPlex.SyncWatchedAsync(dryRun, sinceHours, ratings, includeProgress, users, libraryName, cancellationToken, progress).ConfigureAwait(false)
                 : await syncToShoko.SyncWatchedAsync(dryRun, sinceHours, ratings, includeProgress, users, libraryName, cancellationToken, progress, ignoreRewatches).ConfigureAwait(false);
-            result = result with { Direction = import ? "Plex <-- Shoko" : "Plex --> Shoko" };
+            result = result with { Direction = import ? "Plex ⬅ Shoko" : "Plex ➡ Shoko" };
         }
 
         logger?.LogInformation(
@@ -403,7 +403,7 @@ public static partial class SyncHelper
     }
 
     /// <summary>Initializes shared prerequisites, active sync users, and per-user buckets for a watched-state synchronization run.</summary>
-    /// <param name="direction">The sync direction label (<c>Plex-&gt;Shoko</c> or <c>Plex&lt;-Shoko</c>).</param>
+    /// <param name="direction">The sync direction label (<c>Plex ➡ Shoko</c> or <c>Plex ⬅ Shoko</c>).</param>
     /// <param name="dryRun">Whether this run is a dry run.</param>
     /// <param name="userType">Active sync user mode.</param>
     /// <param name="plexClient">Plex client.</param>

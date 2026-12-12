@@ -476,6 +476,26 @@ public static partial class SyncHelper
         return (userBuckets, result);
     }
 
+    /// <summary>Records deferred missing-token errors for configured users that could not be resolved on any linked Plex server.</summary>
+    /// <param name="result">Current sync result.</param>
+    /// <param name="unresolvedUsers">Map of unresolved Plex usernames to the server name that failed resolution.</param>
+    /// <param name="resolvedUsers">Set of Plex usernames resolved on at least one linked server.</param>
+    /// <param name="logger">Logger instance.</param>
+    /// <returns>The updated <see cref="PlexWatchedSyncResult"/>.</returns>
+    public static PlexWatchedSyncResult RecordUnresolvedUserErrors(PlexWatchedSyncResult result, IReadOnlyDictionary<string, string> unresolvedUsers, IReadOnlySet<string> resolvedUsers, ILogger logger)
+    {
+        foreach (var (missingUser, serverName) in unresolvedUsers)
+            if (!resolvedUsers.Contains(missingUser))
+            {
+                EnsurePerUserBucket(result.PerUser, missingUser);
+                string message = $"Could not resolve Plex access token for configured user '{missingUser}' on '{serverName}'";
+                logger.LogWarning("WatchedSyncService: {Message}", message);
+                result = RecordError(result, result.PerUser, missingUser, message);
+            }
+
+        return result;
+    }
+
     #endregion
 
     #region Matching Helpers

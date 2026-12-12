@@ -116,7 +116,7 @@ Enable the following options in Shoko to ensure that Plex has at least one sourc
 - Navigate to **Settings > Metadata Agents**
 - Click **Add Provider** in the Metadata Providers header and supply the following URL:
   - `http(s)://{ShokoHost}:{ShokoPort}/api/plugin/ShokoRelay`
-  - This can be quickly copied from the **Provider Links** modal by clicking the link button (to the left of the settings help) at the top right of the dashboard's "Provider Settings" section
+  - This can be quickly copied from the **Provider Links** modal by clicking the link button (to the left of the settings help) at the top right of the dashboard's "Provider Settings" panel
 - Click **Add Agent** in the Metadata Agents header, name it `Shoko Relay` and select it as the primary provider
 - Optional: Under **additional providers** select **Plex NFO Series** then click the **+**
 - Under **additional providers** select **Plex Local Media** then click the **+**
@@ -151,12 +151,12 @@ Once all of the desired libraries have been created, return to the Shoko Relay d
 > [!WARNING]
 > Before making any changes to your legacy Plex libraries, make sure your watched states are backed up to Shoko:
 >
-> 1. Link your Plex account via **Start Plex Auth** (if not already linked), open **Quick Actions > Watch Sync Menu**, and set **Sync Direction** to **Plex → Shoko**.
+> 1. Link your Plex account via **Start Plex Auth** (if not already linked), open **Quick Actions > Watch Sync Menu**, and set **Sync Direction** to **Plex ➡ Shoko**.
 > 2. Configure **Sync Users** (plus **User Mappings** if applicable) and **Include Ratings** / **Include Progress** / **Ignore Rewatches** as needed ([more info](#shoko-actions)).
 > 3. Enter the legacy library's exact name into **Temporary Library Filter** and click **Dry Run** to verify the matches look right.
 > 4. Once confirmed, re-open the **Watch Sync Menu** and click **Start Sync** to import your watched history via filename matching.
 >
-> While the conversion steps below are confirmed to work, several users have run into a Plex UI issue where the agent cannot be changed on a legacy library (the exact cause is unknown). If you encounter this problem, it is much faster to create a new Shoko Relay library instead of troubleshooting it. Once the new library is scanned, open the **Watch Sync Menu**, clear **Temporary Library Filter**, and set **Sync Direction** to **Plex ← Shoko** to restore your backed-up watched states.
+> While the conversion steps below are confirmed to work, several users have run into a Plex UI issue where the agent cannot be changed on a legacy library (the exact cause is unknown). If you encounter this problem, it is much faster to create a new Shoko Relay library instead of troubleshooting it. Once the new library is scanned, open the **Watch Sync Menu**, clear **Temporary Library Filter**, and set **Sync Direction** to **Plex ⬅ Shoko** to restore your backed-up watched states.
 
 Due to the VFS only containing links to your media, any mismatched negative-season entries (such as `Season -4` / `Other` or other non-standard types) can be cleaned up directly in Plex without touching your source files:
 
@@ -280,15 +280,15 @@ Applying a hyphenated suffix to the image that matches Plex's naming conventions
 ### Shoko Actions
 
 - **Run Import** A button which will make shoko rescan all managed folders for new or unrecognized files
-- **Watch Sync Menu** A button which opens a modal (Sync Watched States Menu) allowing for watched state syncing from Plex to Shoko, Shoko to Plex, or bidirectionally
-  - When **Ignore Rewatches** is enabled, `Plex → Shoko` syncs resolve the earliest recorded Plex play timestamp from `/status/sessions/history/all`
+- **Watch Sync Menu** A button which opens a modal (Sync Watched States Menu) allowing for watched state syncing (`Plex ➡ Shoko`, `Plex ⬅ Shoko`, or `Plex ⬌ Shoko`)
+  - When **Ignore Rewatches** is enabled, `Plex ➡ Shoko` syncs resolve the earliest recorded Plex play timestamp from `/status/sessions/history/all`
     - This applies to unwatched Shoko episodes and also causes `media.scrobble` webhooks to ignore episodes already watched in Shoko
   - There is also a **User Mappings** section available in the modal itself, showing per-Shoko-user inputs and a **Detect Plex Users** picker
     - This includes a raw-string toggle for `ShokoUser,PlexUser1;PIN,PlexUser2|ShokoUser2,PlexUser3` formatting
     - The only time a PIN is needed is when a Plex home user has one set. Shared accounts do not require one.
-  - When syncing from Plex to Shoko the **Temporary Library Filter** can also be used to import watched states from non-Shoko Relay libraries via physical filename matching
-  - When syncing from Shoko to Plex with **Include Ratings** enabled, both watched and unwatched Plex items are queried so ratings on already-watched episodes can also be updated
-    - This makes Shoko→Plex syncs significantly slower on large libraries
+  - When syncing `Plex ➡ Shoko` the **Temporary Library Filter** can also be used to import watched states from non-Shoko Relay libraries via physical filename matching
+  - When syncing `Plex ⬅ Shoko` with **Include Ratings** enabled, both watched and unwatched Plex items are queried so ratings on already-watched episodes can also be updated
+    - This makes `Plex ⬅ Shoko` syncs significantly slower on large libraries
   - _Requires Plex authentication_
 - **Purge Missing** A button which will remove files that are no longer present from Shoko
   - If **Empty Plex Trash Threshold** is configured under **Provider Settings > Advanced**, this will safely empty the trash for your Plex libraries
@@ -381,7 +381,7 @@ Shoko Relay has full support for all of Plex's features which involve local meta
 > [!IMPORTANT]
 > The VFS is created inside each of Shoko's managed folders: if they are configured as a "Destination", have no type set, or have not been excluded via **Managed Folder Exclusions**.
 > A subfolder named `!ShokoRelayVFS` will house it. By default (**VFS Generation Mode** set to **Automatic**), Shoko Relay creates hard links when Shoko Server runs on Windows and symbolic links on other platforms.\
-> _Do not manage anything inside the VFS folders manually_.
+> _Do not manage anything inside the VFS folders manually._
 
 When building the VFS files are placed into folders which are named according to their Shoko SeriesID. Within those folders they will be split into subfolders depending on the type of episode. For regular episodes or specials this means placement into a `Season #` or `Specials` folder. Files placed into those folders are named with the following pattern: `S##E##(-dup#) [{ShokoFileID}]([variation])(-pt#.ext).ext` (the parts in parenthesis are conditional). Files with `-pt#` in their name will also have ` [{ShokoFileID}]` stripped to fully follow the format described in [Combining Episodes](#combining-episodes). To avoid conflicts any file which is a crossover episode will not trigger local metadata/subtitle linking.\
 _The ShokoFileID is unused by Plex and is there purely to help users visualise the file mappings._
@@ -480,8 +480,8 @@ If you prefer separate movie libraries (which is not recommended), Shoko Relay p
 - Click **Add Agent** in the Metadata Agents header, name it `Shoko Relay Movie` and select it as the primary provider
 - Optional: Under **additional providers** select **Plex NFO Movie** then click the **+**
 - Under **additional providers** select **Plex Local Media** then click the **+**
-- Ensure that the additional provider(s) are above the **Shoko Relay Movie** primary entry and **Save**
-- Create a Plex "Movies" library and point it to a **!ShokoRelayMovieVFS** folder
+- Ensure that the additional provider(s) are above the `Shoko Relay Movie` primary entry and **Save**
+- Create a Plex "Movies" library and point it to a `!ShokoRelayMovieVFS` folder
 - Be sure to set the Scanner to **Plex Movie** and the agent to **Shoko Relay Movie**
 
 </details>
@@ -516,7 +516,7 @@ With **TMDB Episode Numbering** enabled in the Advanced Provider Settings the fo
 
 #### Curated TMDB Mappings
 
-If you don't have any TMDB links in Shoko it is recommended that you start off with a curated list before auto linking. Simply navigate to **Settings > Metadata > Cross-References** in Shoko and import the following file: [**Shoko: AniDB → TMDB Mappings**](https://gist.github.com/natyusha/129848213161c57101c9f39ed3f263ed)
+If you don't have any TMDB links in Shoko it is recommended that you start off with a curated list before auto linking. Simply navigate to **Settings > Metadata > Cross-References** in Shoko and import the following file: [**Shoko: AniDB ➡ TMDB Mappings**](https://gist.github.com/natyusha/129848213161c57101c9f39ed3f263ed)
 
 ### Alternate Episode Ordering
 

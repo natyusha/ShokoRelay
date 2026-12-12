@@ -239,33 +239,27 @@ public class PlexController(
                     if (!string.IsNullOrWhiteSpace(server.Id))
                         sharedUsers.AddRange(await plexAuth.GetSharedServersAsync(server.Id, account.Token, cancellationToken).ConfigureAwait(false));
 
-                foreach (var homeUser in homeUsers)
+                void AddDiscoveredUser(string? rawUsername, string? rawTitle, string role)
                 {
-                    string? identifier = !string.IsNullOrWhiteSpace(homeUser.Username) ? homeUser.Username.Trim() : homeUser.Title?.Trim();
+                    string? identifier = !string.IsNullOrWhiteSpace(rawUsername) ? rawUsername.Trim() : rawTitle?.Trim();
                     if (
                         string.IsNullOrWhiteSpace(identifier)
-                        || (!string.IsNullOrWhiteSpace(adminName) && string.Equals(homeUser.Title?.Trim(), adminName, StringComparison.OrdinalIgnoreCase))
+                        || (role == "Home" && !string.IsNullOrWhiteSpace(adminName) && string.Equals(rawTitle?.Trim(), adminName, StringComparison.OrdinalIgnoreCase))
                         || !seenNames.Add(identifier)
                     )
-                        continue;
+                        return;
 
-                    if (!string.IsNullOrWhiteSpace(homeUser.Title))
-                        seenNames.Add(homeUser.Title.Trim());
+                    if (!string.IsNullOrWhiteSpace(rawTitle))
+                        seenNames.Add(rawTitle.Trim());
 
-                    results.Add(CreateUserEntry(identifier, homeUser.Title?.Trim() ?? identifier, "Home"));
+                    results.Add(CreateUserEntry(identifier, rawTitle?.Trim() ?? identifier, role));
                 }
+
+                foreach (var homeUser in homeUsers)
+                    AddDiscoveredUser(homeUser.Username, homeUser.Title, "Home");
 
                 foreach (var friend in friends)
-                {
-                    string? identifier = !string.IsNullOrWhiteSpace(friend.Username) ? friend.Username.Trim() : friend.Title?.Trim();
-                    if (string.IsNullOrWhiteSpace(identifier) || !seenNames.Add(identifier))
-                        continue;
-
-                    if (!string.IsNullOrWhiteSpace(friend.Title))
-                        seenNames.Add(friend.Title.Trim());
-
-                    results.Add(CreateUserEntry(identifier, friend.Title?.Trim() ?? identifier, "Friend"));
-                }
+                    AddDiscoveredUser(friend.Username, friend.Title, "Friend");
 
                 foreach (var shared in sharedUsers)
                 {

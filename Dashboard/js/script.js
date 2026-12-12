@@ -447,6 +447,24 @@
   }
 
   /**
+   * Updates or clears an element's tooltip text, synchronizing with the custom tooltip observer state.
+   * @param {HTMLElement|null} targetElement - The element whose tooltip should be updated.
+   * @param {string} [text=""] - The tooltip text to set, or empty to clear.
+   * @returns {void}
+   */
+  function setTooltip(targetElement, text = "") {
+    if (!targetElement) return;
+    if (text) {
+      if (targetElement.dataset.tooltipText !== undefined) targetElement.dataset.tooltipText = text;
+      else targetElement.title = text;
+    } else {
+      delete targetElement.dataset.tooltipText;
+      targetElement.removeAttribute("title");
+      targetElement.removeAttribute("aria-describedby");
+    }
+  }
+
+  /**
    * Updates element title from data-mode or data-state for tooltips.
    * @param {HTMLElement} targetElement - The target element.
    * @returns {void}
@@ -455,10 +473,7 @@
     if (!targetElement) return;
     const key = targetElement.getAttribute("data-mode") || targetElement.getAttribute("data-state");
     const label = PLAYBACK_LABELS[key];
-    if (label) {
-      if (targetElement.dataset.tooltipText !== undefined) targetElement.dataset.tooltipText = label;
-      else targetElement.title = label;
-    }
+    if (label) setTooltip(targetElement, label);
   }
 
   /** @type {Promise<*>} Tracks the latest in-flight settings persistence promise. */
@@ -479,19 +494,8 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(cleanConfig),
       });
-      if (!response.isOk) {
-        toastOperation(response, "Settings Save");
-      } else {
-        if (response.data?.links) window._sr.providerLinks = response.data.links;
-        if (response.data?.userMappings) {
-          window._sr.userMappingsData = response.data.userMappings;
-          window._sr.renderSyncUserMappings?.();
-        }
-        if (response.data?.scheduleStatus) {
-          window._sr.scheduleStatus = response.data.scheduleStatus;
-          window._sr.updateControlStates?.();
-        }
-      }
+      if (!response.isOk) toastOperation(response, "Settings Save");
+      else window._sr.applyConfigSyncState?.(response.data);
       return response;
     });
     pendingSettingsSave = run.catch(() => {});
@@ -525,12 +529,31 @@
     showToast,
     toastOperation,
     openModal,
+    setTooltip,
     updatePlaybackTooltip,
     getData,
     saveSettings,
     flushSaves,
     summarizeResult,
     actions: {},
+    /**
+     * Synchronizes links, user mappings, and schedule override status from a server /config response payload.
+     * @param {Object|null|undefined} data - Response payload containing optional links, userMappings, and scheduleStatus fields.
+     * @returns {void}
+     */
+    applyConfigSyncState: (data) => {
+      if (!data) return;
+      if (data.links) window._sr.providerLinks = data.links;
+      if (data.userMappings) {
+        window._sr.userMappingsData = data.userMappings;
+        if (window.relaySettings?.Automation) window.relaySettings.Automation.UserMappings = data.userMappings.raw || "";
+        window._sr.renderSyncUserMappings?.();
+      }
+      if (data.scheduleStatus) {
+        window._sr.scheduleStatus = data.scheduleStatus;
+        window._sr.updateControlStates?.();
+      }
+    },
     /**
      * Merges a freshly fetched configuration payload into the shared in-memory configuration instance.
      * @param {Object} fresh - The unwrapped configuration object retrieved from the server.

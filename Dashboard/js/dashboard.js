@@ -205,9 +205,7 @@
     dryRunButton.onclick = () => {
       baseHandler?.();
       const isPressed = dryRunButton.getAttribute("aria-pressed") === "true";
-      const nextTitle = `Dry Run Mode: ${isPressed ? "On" : "Off"}`;
-      if (dryRunButton.dataset.tooltipText !== undefined) dryRunButton.dataset.tooltipText = nextTitle;
-      else dryRunButton.title = nextTitle;
+      window._sr.setTooltip(dryRunButton, `Dry Run Mode: ${isPressed ? "On" : "Off"}`);
     };
   }
   // #endregion

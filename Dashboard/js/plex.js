@@ -3,7 +3,7 @@
  * @description Dedicated logic for the Plex Auth and Automations on the Shoko Relay dashboard.
  */
 (() => {
-  const { base, configUrl, element, fetchJson, showToast, toastOperation, openModal, unwrapConfig, saveSettings, getData, withButtonAction } = window._sr;
+  const { base, configUrl, element, fetchJson, showToast, toastOperation, openModal, setTooltip, unwrapConfig, saveSettings, getData, withButtonAction } = window._sr;
 
   /** @type {string} The unique identifier for the current Plex PIN request. */
   let plexPinId = "";
@@ -260,12 +260,7 @@
     }
 
     const settings = window._sr.syncConfig(unwrapConfig(response.data));
-    if (response.data?.links) window._sr.providerLinks = response.data.links;
-    if (response.data?.userMappings) {
-      window._sr.userMappingsData = response.data.userMappings;
-      window._sr.renderSyncUserMappings?.();
-    }
-    if (response.data?.scheduleStatus) window._sr.scheduleStatus = response.data.scheduleStatus;
+    window._sr.applyConfigSyncState?.(response.data);
 
     const plex = settings.PlexLibrary || {};
     const isLinked = !!plex.HasToken;
@@ -301,8 +296,7 @@
         librariesSelect.add(new Option(isLinked ? "No Shoko Relay libraries detected" : "Start Plex Auth to discover libraries", ""));
         librariesSelect.disabled = true;
         librariesSelect.onchange = null;
-        if (librariesSelect.dataset.tooltipText !== undefined) librariesSelect.dataset.tooltipText = "";
-        else librariesSelect.removeAttribute("title");
+        setTooltip(librariesSelect);
       } else {
         librariesSelect.disabled = false;
         libraries.forEach((library, index) => librariesSelect.add(new Option(library.DisplayLabel || library.Title, String(index))));
@@ -313,9 +307,7 @@
          */
         const updateLibraryTooltip = () => {
           const selected = libraries[Number(librariesSelect.value) || 0];
-          const tip = selected ? `${selected.ServerUrl || "Unknown URL"}` : "";
-          if (librariesSelect.dataset.tooltipText !== undefined) librariesSelect.dataset.tooltipText = tip;
-          else if (tip) librariesSelect.title = tip;
+          setTooltip(librariesSelect, selected ? `${selected.ServerUrl || "Unknown URL"}` : "");
         };
 
         librariesSelect.onchange = updateLibraryTooltip;
@@ -327,7 +319,7 @@
     const webLink = element("plex-web-link");
     if (webLink) {
       webLink.onclick = () => plexWebUrl && window.open(plexWebUrl, "_blank", "noopener,noreferrer");
-      webLink.title = plexWebUrl ? `Open Plex Web @ ${plexWebUrl}` : "Open Plex Web App";
+      setTooltip(webLink, plexWebUrl ? `Open Plex Web @ ${plexWebUrl}` : "Open Plex Web App");
     }
   }
   // #endregion

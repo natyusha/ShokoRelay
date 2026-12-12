@@ -15,7 +15,7 @@ namespace ShokoRelay.Actions.Scheduled;
 public class PlexWatchedSyncAction(SyncToShoko syncToShoko, SyncToPlex syncToPlex, PlexClient plexClient, ConfigProvider configProvider, ILogger<PlexWatchedSyncAction> logger) : IScheduledAction
 {
     /// <inheritdoc/>
-    public string Name => $"{ShokoRelayConstants.Name}: Watch Sync (Plex to Shoko)";
+    public string Name => $"{ShokoRelayConstants.Name}: Watch Sync (Plex ➡ Shoko)";
 
     /// <inheritdoc/>
     public string Description => "Synchronizes watched states, ratings, and playback progress from Plex into Shoko.";
@@ -51,7 +51,7 @@ public class PlexWatchedSyncAction(SyncToShoko syncToShoko, SyncToPlex syncToPle
 public class PlexWatchedSyncToPlexAction(SyncToShoko syncToShoko, SyncToPlex syncToPlex, PlexClient plexClient, ConfigProvider configProvider, ILogger<PlexWatchedSyncToPlexAction> logger) : IScheduledAction
 {
     /// <inheritdoc/>
-    public string Name => $"{ShokoRelayConstants.Name}: Watch Sync (Shoko to Plex)";
+    public string Name => $"{ShokoRelayConstants.Name}: Watch Sync (Plex ⬅ Shoko)";
 
     /// <inheritdoc/>
     public string Description => "Synchronizes watched states, ratings, and playback progress from Shoko into Plex.";
@@ -84,7 +84,7 @@ public class PlexWatchedSyncBidirectionalAction(SyncToShoko syncToShoko, SyncToP
     : IScheduledAction
 {
     /// <inheritdoc/>
-    public string Name => $"{ShokoRelayConstants.Name}: Watch Sync (Bidirectional)";
+    public string Name => $"{ShokoRelayConstants.Name}: Watch Sync (Plex ⬌ Shoko)";
 
     /// <inheritdoc/>
     public string Description => "Synchronizes watched states, ratings, and playback progress in both directions between Plex and Shoko.";

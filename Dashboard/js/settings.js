@@ -3,7 +3,7 @@
  * @description Dedicated logic for building and persisting the Provider Settings form on the Shoko Relay dashboard.
  */
 (() => {
-  const { base, configUrl, element, esc, fetchJson, showToast, getValueByPath, setValueByPath, openModal, bindConfig, unwrapConfig, saveSettings } = window._sr;
+  const { base, configUrl, element, esc, fetchJson, showToast, setTooltip, getValueByPath, setValueByPath, openModal, bindConfig, unwrapConfig, saveSettings } = window._sr;
 
   // #region Config Helpers
   /**
@@ -146,13 +146,7 @@
    */
   function setControlHint(targetElement, isDisabled, message) {
     const parent = targetElement?.closest("label, .w100, .dsbld-wrap, div") || targetElement?.parentElement;
-    if (!parent) return;
-    if (isDisabled && message) parent.title = message;
-    else {
-      delete parent.dataset.tooltipText;
-      parent.removeAttribute("title");
-      parent.removeAttribute("aria-describedby");
-    }
+    if (parent) setTooltip(parent, isDisabled && message ? message : "");
   }
 
   /**
@@ -200,20 +194,10 @@
 
       if (label) {
         if (label.dataset.baseTooltip === undefined) label.dataset.baseTooltip = label.dataset.tooltipText || label.getAttribute("title") || "";
-        const labelText = isTrumped ? `${label.dataset.baseTooltip} ❯ ${trumpedTooltip}` : `${label.dataset.baseTooltip}${nextRunText}`;
-        if (label.dataset.tooltipText !== undefined) label.dataset.tooltipText = labelText;
-        else label.title = labelText;
+        setTooltip(label, isTrumped ? `${label.dataset.baseTooltip} ❯ ${trumpedTooltip}` : `${label.dataset.baseTooltip}${nextRunText}`);
       }
 
-      const inputTip = !isDisabled && nextRunText ? nextRunText.trimStart() : "";
-      if (inputTip) {
-        if (inputElement.dataset.tooltipText !== undefined) inputElement.dataset.tooltipText = inputTip;
-        else inputElement.title = inputTip;
-      } else {
-        delete inputElement.dataset.tooltipText;
-        inputElement.removeAttribute("title");
-      }
-
+      setTooltip(inputElement, !isDisabled && nextRunText ? nextRunText.trimStart() : "");
       setControlHint(inputElement, isDisabled, isTrumped ? trumpedTooltip : `${requiresPlex ? "Requires Plex Authentication" : "Requires Sync Users to be Selected"}${nextRunText}`);
     }
 
