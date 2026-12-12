@@ -2,12 +2,9 @@ using System.Text.Json;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
 using Shoko.Abstractions.Metadata.Image.Options;
-using Shoko.Abstractions.ScheduledActions.Services;
 using Shoko.Abstractions.Video.Services;
-using ShokoRelay.Actions.Scheduled;
 using ShokoRelay.Jobs;
 using ShokoRelay.Services;
-using ShokoRelay.Sync;
 using IoFile = System.IO.File;
 
 namespace ShokoRelay.Controllers;
@@ -17,12 +14,10 @@ namespace ShokoRelay.Controllers;
 /// <param name="metadataService">Shoko metadata service.</param>
 /// <param name="plexClient">Plex client.</param>
 /// <param name="shokoImportService">Shoko import service.</param>
-/// <param name="watchedSyncService">Watched state sync service (Plex to Shoko).</param>
 /// <param name="videoService">Shoko video service.</param>
 /// <param name="imageManager">Shoko image manager.</param>
 /// <param name="imageSyncService">Shoko image sync service.</param>
 /// <param name="plexMetadata">Plex metadata mapper.</param>
-/// <param name="scheduledActionService">Shoko scheduled action service.</param>
 /// <param name="logger">Logger instance.</param>
 [ApiController]
 [RelayAdminAuthorize]
@@ -33,12 +28,10 @@ public class ShokoController(
     IMetadataService metadataService,
     PlexClient plexClient,
     ShokoImportService shokoImportService,
-    SyncToShoko watchedSyncService,
     IVideoService videoService,
     IImageManager imageManager,
     ImageSyncService imageSyncService,
     PlexMetadata plexMetadata,
-    IScheduledActionService scheduledActionService,
     ILogger<ShokoController> logger
 ) : ShokoRelayBaseController(configProvider, metadataService, plexClient, logger)
 {
@@ -293,29 +286,10 @@ public class ShokoController(
         return Ok(new RelayResponse<object>(Data: new { scanned, scannedCount = scanned?.Count ?? 0 }));
     }
 
-    /// <summary>Triggers an immediate import scan and returns the current scheduled action status.</summary>
-    /// <returns>Trigger result.</returns>
-    [HttpGet("shoko/import/start")]
-    public async Task<IActionResult> StartShokoImportNow()
-    {
-        var scanned = await shokoImportService.TriggerImportAsync().ConfigureAwait(false);
-        var actionInfo = scheduledActionService.GetScheduledAction<ShokoImportAction>();
-        return Ok(
-            new RelayResponse<object>(
-                Data: new
-                {
-                    triggered = true,
-                    scheduled = actionInfo?.Triggers.Count > 0,
-                    nextRun = actionInfo?.NextRunAt,
-                    scanned,
-                }
-            )
-        );
-    }
-
     #endregion
 
     #region Watched Sync
+
     /// <summary>Synchronizes watched status between Plex and Shoko.</summary>
     /// <param name="dryRun">Whether to skip writes.</param>
     /// <param name="sinceHours">Optional lookback window in hours to limit processed items.</param>
@@ -357,53 +331,6 @@ public class ShokoController(
                 job.Users = users;
                 job.LibraryName = libraryName;
             });
-
-    /// <summary>Triggers an immediate watched-state sync and returns the current scheduled action status.</summary>
-    /// <returns>Trigger result.</returns>
-    [HttpGet("sync-watched/start")]
-    public async Task<IActionResult> StartWatchedSyncNow()
-    {
-        if (!PlexClient.IsEnabled)
-            return BadRequest(new RelayResponse<object>(Status: "error", Message: "Plex configuration missing."));
-        if (!await SyncHelper.SyncLock.WaitAsync(0).ConfigureAwait(false))
-            return Conflict(new RelayResponse<object>(Status: "busy", Message: "A conflicting operation is already in progress. Please wait for item to complete."));
-
-        bool startedTask = TaskHelper.StartTask(ShokoRelayConstants.TaskShokoSyncWatched);
-        try
-        {
-            var settings = ConfigProvider.GetSettings();
-            int freqHours = settings.Automation.ShokoSyncWatchedFrequencyHours;
-            int lookback = freqHours > 0 ? freqHours + 1 : 25;
-            var result = await watchedSyncService.SyncWatchedAsync(false, lookback, cancellationToken: CancellationToken.None).ConfigureAwait(false);
-
-            string reportFile = $"{ShokoRelayConstants.TaskShokoSyncWatched}.report";
-            ReportHelper.WriteReport(reportFile, result, (builder, report) => ReportHelper.BuildSyncWatchedReport(builder, report), Logger);
-
-            var actionInfo = scheduledActionService.GetScheduledAction<PlexWatchedSyncAction>();
-            return Ok(
-                new RelayResponse<object>(
-                    Data: new
-                    {
-                        triggered = true,
-                        scheduled = actionInfo?.Triggers.Count > 0,
-                        nextRun = actionInfo?.NextRunAt,
-                        result,
-                    },
-                    ReportUrl: $"{ApiBase}/reports/{reportFile}"
-                )
-            );
-        }
-        catch (Exception exception)
-        {
-            return StatusCode(500, new RelayResponse<object>(Status: "error", Message: exception.Message));
-        }
-        finally
-        {
-            if (startedTask)
-                TaskHelper.FinishTask(ShokoRelayConstants.TaskShokoSyncWatched);
-            SyncHelper.SyncLock.Release();
-        }
-    }
 
     #endregion
 

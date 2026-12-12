@@ -39,7 +39,6 @@ GET    /theme.css                                                -> GetDynamicTh
 
 GET    /tasks/active                                             -> GetActiveTasks
 GET    /tasks/completed                                          -> GetCompletedTasks
-POST   /tasks/clear/{taskName}                                   -> ClearTaskResult
 
 GET    /reports/list                                             -> GetReportsList
 GET    /reports/{fileName}                                       -> GetReport
@@ -73,7 +72,6 @@ GET    /reports/{fileName}                                       -> GetReport
   - For custom WebUI themes, it appends a translation block that bridges Shoko's native CSS variables onto the plugin's custom layout variables.
 - `GetActiveTasks` returns a list of unique task identifiers currently running on the server.
 - `GetCompletedTasks` returns a dictionary of results for tasks that finished while the dashboard was disconnected or before a refresh.
-- `ClearTaskResult` acknowledges and removes a stored result from the server's memory.
 - `GetReportsList` returns a JSON list of all currently generated task reports that exist on disk.
 - `GetReport` serves report files from the plugin's reports cache directory without browser caching.
   - Access is restricted strictly to files ending with `.report` inside the `reports/` cache directory to prevent directory traversal.
@@ -341,7 +339,6 @@ POST   /shoko/purge-missing                                      -> PurgeMissing
        [?dryRun={true|false}&trashOnly={true|false}&threshold={int}&queue={true|false}]
 
 POST   /shoko/import                                             -> RunShokoImport
-GET    /shoko/import/start                                       -> StartShokoImportNow
 
 GET    /sync-watched                                             -> SyncPlexWatched            (for preview/testing)
        [?dryRun={true|false}&sinceHours={int}&ratings={true|false}&progress={true|false}&ignoreRewatches={true|false}&import={true|false}]
@@ -349,8 +346,6 @@ GET    /sync-watched                                             -> SyncPlexWatc
 POST   /sync-watched                                             -> SyncPlexWatched
        [?dryRun={true|false}&sinceHours={int}&ratings={true|false}&progress={true|false}&ignoreRewatches={true|false}&import={true|false}]
        [&bidirectional={true|false}&users={All|Admin|Mapped|None}&libraryName={name}&queue={true|false}]
-
-GET    /sync-watched/start                                       -> StartWatchedSyncNow
 ```
 
 - `PurgeMissingFiles` completely removes missing files from Shoko's DB and the AniDB MyList (physical files are never touched), or safely empties connected Plex library trash.
@@ -358,7 +353,6 @@ GET    /sync-watched/start                                       -> StartWatched
   - `trashOnly`: (default false) set to true to bypass Shoko/AniDB MyList purging and only evaluate/empty Plex trash.
   - `threshold`: (optional) percentage threshold override (1-100) for Plex trash empty. Defaults to `Advanced.EmptyPlexTrashThreshold`.
 - `RunShokoImport` triggers a scan of managed folders.
-- `StartShokoImportNow` triggers a scan of managed folders and returns the current scheduled `ShokoImportAction` status and next run time.
 - `SyncPlexWatched` synchronizes watched state between Plex and Shoko (`Plex ➡ Shoko`, `Plex ⬅ Shoko`, or `Plex ⬌ Shoko`).
   - `dryRun`: (default true) If true, skip database and Plex server writes.
   - `sinceHours`: (optional) limit processing to items viewed within this window.

@@ -504,16 +504,6 @@ public class DashboardController(
     [HttpGet("tasks/completed")]
     public IActionResult GetCompletedTasks() => Ok(TaskHelper.GetCompletedTasks());
 
-    /// <summary>Acknowledges and clears a completed task result so it isn't displayed again.</summary>
-    /// <param name="taskName">The unique identifier for the task.</param>
-    /// <returns>An empty 200 OK response.</returns>
-    [HttpPost("tasks/clear/{taskName}")]
-    public IActionResult ClearTaskResult(string taskName)
-    {
-        TaskHelper.TaskResults.TryRemove(taskName, out _);
-        return Ok();
-    }
-
     #endregion
 
     #region Reports
