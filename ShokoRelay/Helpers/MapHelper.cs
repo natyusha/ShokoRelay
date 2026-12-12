@@ -221,8 +221,20 @@ public static class MapHelper
                 continue;
             }
 
+            string fileName = videoFileNameCache.GetValueOrDefault(video.LocalID, string.Empty);
+            bool hasSplitTag = HasPlexSplitTag(fileName);
+
             // Handle multi-type tiebreaks using cross-reference ordering
             var sortedEpisodes = episodeList.OrderBy(item => item.Coords.Season).ThenBy(item => item.Coords.Episode).ToList();
+
+            // When a non-split video links to both dedicated 1-to-1 episodes and multi-file shared episodes (e.g. split Other type episodes with episode relations to a Movie), prefer the dedicated 1-to-1 links
+            int GetVariationFileCount(MetadataGuid episodeId) => episodeFileLists.GetValueOrDefault(episodeId)?.Count(episodeVideo => episodeVideo.IsVariation == video.IsVariation) ?? 0;
+            if (!hasSplitTag && sortedEpisodes.Any(item => GetVariationFileCount(item.Episode.ID) == 1))
+            {
+                var dedicatedEpisodes = sortedEpisodes.Where(item => GetVariationFileCount(item.Episode.ID) == 1).ToList();
+                if (dedicatedEpisodes.Count > 0 && dedicatedEpisodes.Count < sortedEpisodes.Count)
+                    sortedEpisodes = dedicatedEpisodes;
+            }
 
             if (sortedEpisodes.Select(item => item.Episode.Type).Distinct().Count() > 1)
             {
@@ -324,7 +336,7 @@ public static class MapHelper
 
             var (coords, deduped) = info;
             var firstEpisode = deduped[0].Episode;
-            string fileName = Path.GetFileName(video.Files?.FirstOrDefault()?.Path ?? "");
+            string fileName = videoFileNameCache.GetValueOrDefault(video.LocalID, string.Empty);
             bool hasSplitTag = HasPlexSplitTag(fileName);
             var splitList = hasSplitTag ? splitPartGroups.GetValueOrDefault((coords.Season, coords.Episode, video.IsVariation)) : null;
             var (fileIndex, fileCount) = hasSplitTag && splitList != null ? (splitList.FindIndex(item => item.LocalID == video.LocalID), splitList.Count) : (0, 1);
@@ -381,6 +393,20 @@ public static class MapHelper
                 deduped.Add(entry);
                 continue;
             }
+
+            int existingPosition = xrefPositions?.GetValueOrDefault(deduped[existingIndex].Episode.ID, int.MaxValue) ?? int.MaxValue;
+            int entryPosition = xrefPositions?.GetValueOrDefault(entry.Episode.ID, int.MaxValue) ?? int.MaxValue;
+            bool existingIsRange = deduped[existingIndex].Coords.EndEpisode.HasValue;
+            bool entryIsRange = entry.Coords.EndEpisode.HasValue;
+
+            // Keep an earlier cross-referenced single-coordinate episode over a secondary multi-episode range at the same starting coordinate
+            if (existingIsRange != entryIsRange && (!entryIsRange ? entryPosition < existingPosition : existingPosition < entryPosition))
+            {
+                if (!entryIsRange && entryPosition < existingPosition)
+                    deduped[existingIndex] = entry;
+                continue;
+            }
+
             int existingPriority = GetEpisodeTypePriority(deduped[existingIndex].Episode.Type);
             int entryPriority = GetEpisodeTypePriority(entry.Episode.Type);
             if (entryPriority < existingPriority)
@@ -391,9 +417,7 @@ public static class MapHelper
             if (entryPriority > existingPriority || xrefPositions == null)
                 continue;
 
-            int existingPosition = xrefPositions.GetValueOrDefault(deduped[existingIndex].Episode.ID, -1);
-            int entryPosition = xrefPositions.GetValueOrDefault(entry.Episode.ID, -1);
-            if (entryPosition >= 0 && (existingPosition == -1 || entryPosition < existingPosition))
+            if (entryPosition < int.MaxValue && (existingPosition == int.MaxValue || entryPosition < existingPosition))
                 deduped[existingIndex] = entry;
         }
         // Reorder list so the first cross-referenced episode is the Primary
