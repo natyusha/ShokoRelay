@@ -20,6 +20,34 @@
   "is_meta": false,
   "releases": [
     {
+      "version": "1.1.0",
+      "tag": "v1.1.0",
+      "source_revision": "225b72d1483431c78095aca224adedd4842d0446",
+      "released_at": "2026-12-12T16:22:50Z",
+      "channel": "Stable",
+      "release_notes": "This release introduces three new features:\r\n- A new **Sidecar Watch Mode** setting has been added which automatically detects changes to local metadata and applies them to the VFS (enabled by default)\r\n- Watch state management has had a UI upgrade via a new **User Mappings** interface which features click-to-assign detection for Home, Friend, and Shared users\r\n  - The **Sync Direction** toggle now supports bidirectional syncing\r\n  - Plex usernames configured in Shoko's WebUI under **Settings > User Management** are now supported\r\n  - ⚠️ The \"Extra Plex Users\" setting has been deprecated and must be reconfigured under the now unified \"User Mappings\"\r\n- Multiple Plex accounts (and their owned servers) can now be linked through a new **Plex Accounts** modal\r\n\r\n---\r\n\r\n**Changes:**\r\n- Added support for linking multiple Plex accounts and separate Plex Media Servers via a new **Plex Accounts** modal in the Plex Authentication panel, working across Watch Sync, webhooks, automations, and VFS scans\r\n- Added **Sidecar Watch Mode** (under Provider Settings > Advanced) to automatically detect manually added, edited, or deleted posters, backdrops, logos, subtitles, NFOs, attachments, Plex local extras, and `!CollectionImages` artwork outside excluded folders, with per-path debouncing and nested-root filtering to prevent duplicate watcher logs\r\n- Redesigned **User Mappings** in the Watch Sync Menu with per-Shoko-user inputs (plus a raw-string toggle) and an animated **Detect Plex Users** picker to click-assign Home, Friend, and Shared accounts, replacing the legacy **Extra Plex Users** field\r\n- Added a 3-way **Sync Direction** toggle in the Watch Sync Menu and standardized watch-sync direction labels across logs, UI, and docs (**Plex ➡ Shoko**, **Plex ⬌ Shoko**, and **Plex ⬅ Shoko**)\r\n- Added detection for schedules customized in Shoko's **Settings > Scheduled Actions** so custom triggers are preserved rather than overwritten\r\n- Updated the dashboard to disable and highlight overridden interval fields while displaying next run times on hover\r\n- Added a **Discovered** libraries dropdown in the Plex Authentication panel, a direct link to Shoko's **Scheduled Actions** in Automation Controls, and a click-to-copy **Plex Webhook URL** in the **Provider Links** modal\r\n- Removed the redundant **Filter by SeriesID** inputs from the dashboard VFS panels in favour of per-series refreshing in the VFS Browser (still available via the API), along with unused legacy endpoints (`/shoko/import/start`, `/sync-watched/start`, and `/tasks/clear/{taskName}`)\r\n- Improved metadata paging, VFS build, and image/watch sync performance through deferred episode slicing, startup cache warming (including per-library `/options/` tag caches), single-pass crew extraction, and reduced disk/database lookups\r\n- Fixed a queued task tracking race condition on the dashboard, path mapping prefix collisions, multi-root movie VFS path resolution, and header icon alignment\r\n- Changed the VFS to prefer dedicated episode links over shared multi-file ranges in MapHelper\r\n- Clarified the setup instructions in `README.md` and completed endpoint documentation in `CONTROLLER.md`\r\n\r\n**Full Changelog**: https://github.com/natyusha/ShokoRelay/compare/v1.0.7...v1.1.0",
+      "archives": [
+        {
+          "runtime": "linux-arm64",
+          "abstraction": "6.0.1",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.1.0/ShokoRelay-v1.1.0_linux-arm64.zip",
+          "checksum": "sha256:25e7587ccbef28a9de70d13c18b6c821f6c9b1cbceead741db8f9d0d8882ad7b"
+        },
+        {
+          "runtime": "linux-x64",
+          "abstraction": "6.0.1",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.1.0/ShokoRelay-v1.1.0_linux-x64.zip",
+          "checksum": "sha256:bcca5a32312e4eff102c2effb5a60bc44eb6a09aa789593bfe0d57642865c43b"
+        },
+        {
+          "runtime": "win-x64",
+          "abstraction": "6.0.1",
+          "url": "https://github.com/natyusha/ShokoRelay/releases/download/v1.1.0/ShokoRelay-v1.1.0_win-x64.zip",
+          "checksum": "sha256:3f7ff54306c8bea72a78d3c2763e719f02263ac8fe890824762bc848bf84490c"
+        }
+      ]
+    },
+    {
       "version": "1.0.7",
       "tag": "v1.0.7",
       "source_revision": "93dcd08b25d5f4437073726daf0b3d8e9c548263",
