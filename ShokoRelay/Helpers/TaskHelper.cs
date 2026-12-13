@@ -112,7 +112,11 @@ public static class TaskHelper
                     s_jobResults[jobKey] = result;
 
                 if (s_queuedJobsByTask.TryGetValue(taskName, out var jobs))
+                {
                     jobs.TryRemove(jobKey, out _);
+                    if (jobs.IsEmpty)
+                        s_queuedJobsByTask.TryRemove(new KeyValuePair<string, ConcurrentDictionary<string, bool>>(taskName, jobs));
+                }
             }
 
             if (storeForDashboard)
@@ -150,7 +154,7 @@ public static class TaskHelper
     public static void ReconcileQueuedTasks(IQueueScheduler scheduler)
     {
         lock (s_stateLock)
-            foreach (var (taskName, jobs) in s_queuedJobsByTask)
+            foreach (var (taskName, jobs) in s_queuedJobsByTask.ToArray())
             {
                 bool removedForDashboard = false;
                 foreach (var (jobKey, storeForDashboard) in jobs.ToArray())
@@ -164,6 +168,7 @@ public static class TaskHelper
 
                 if (jobs.IsEmpty)
                 {
+                    s_queuedJobsByTask.TryRemove(new KeyValuePair<string, ConcurrentDictionary<string, bool>>(taskName, jobs));
                     ActiveTasks.TryRemove(taskName, out _);
                     if (removedForDashboard && !TaskResults.ContainsKey(taskName))
                         TaskResults[taskName] = new CompletedTaskEntry(Guid.NewGuid().ToString("N"), DateTime.UtcNow, new { status = "cancelled", message = "Removed from queue." });

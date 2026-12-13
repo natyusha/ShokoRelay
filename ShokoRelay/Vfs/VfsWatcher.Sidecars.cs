@@ -63,10 +63,10 @@ public partial class VfsWatcher
     private readonly ConcurrentDictionary<string, byte> _pendingCollectionImages = new(VfsShared.PathComparer);
 
     /// <summary>Reverse directory index mapping physical video directories (and season-subfolder parents) to primary Shoko series IDs.</summary>
-    private Dictionary<string, HashSet<int>> _dirToSeriesIds = new(VfsShared.PathComparer);
+    private volatile Dictionary<string, HashSet<int>> _dirToSeriesIds = new(VfsShared.PathComparer);
 
     /// <summary>Normalized physical managed folder roots excluded from sidecar-to-series fanout.</summary>
-    private HashSet<string> _managedRootSet = new(VfsShared.PathComparer);
+    private volatile HashSet<string> _managedRootSet = new(VfsShared.PathComparer);
 
     /// <summary>Cached sidecar file timestamps keyed by indexed directory then file path for differential polling.</summary>
     private Dictionary<string, Dictionary<string, long>> _sidecarPollSnapshot = new(VfsShared.PathComparer);
@@ -124,9 +124,10 @@ public partial class VfsWatcher
         if (mode == SidecarWatchMode.Disabled)
             return;
 
+        bool shouldStartPolling;
         lock (_sidecarGate)
         {
-            if (Volatile.Read(ref _isRunning) == 0 || _stopCts is not { IsCancellationRequested: false } stopCts)
+            if (Volatile.Read(ref _isRunning) == 0 || _stopCts is not { IsCancellationRequested: false })
                 return;
 
             _watcherDegraded = false;
@@ -153,16 +154,14 @@ public partial class VfsWatcher
                     logger.LogInformation("VFS: SidecarWatcher -> Watching {Count} directory root(s) (Mode: {Mode})", _sidecarWatchers.Count, mode);
             }
 
-            if (mode is SidecarWatchMode.Automatic or SidecarWatchMode.Polling || (mode == SidecarWatchMode.Watcher && _watcherDegraded))
-            {
-                _sidecarPollCts = CancellationTokenSource.CreateLinkedTokenSource(stopCts.Token);
-                var pollToken = _sidecarPollCts.Token;
-                VfsShared.RunDetached(() => RunSidecarPollingLoopAsync(pollToken));
-            }
+            shouldStartPolling = mode is SidecarWatchMode.Automatic or SidecarWatchMode.Polling || (mode == SidecarWatchMode.Watcher && _watcherDegraded);
         }
+
+        if (shouldStartPolling)
+            EnsurePollingLoopStarted();
     }
 
-    /// <summary>Stops and disposes all active sidecar filesystem watchers, polling loops, and collection debouncers.</summary>
+    /// <summary>Stops and disposes all active sidecar filesystem watchers, and signals polling and collection debouncers to stop.</summary>
     private void StopSidecarWatcher()
     {
         lock (_sidecarGate)
@@ -176,14 +175,32 @@ public partial class VfsWatcher
                 catch { }
             _sidecarWatchers.Clear();
 
-            CancelAndDispose(ref _sidecarPollCts);
-            CancelAndDispose(ref _collectionSyncCts);
+            CancelWithoutDispose(ref _sidecarPollCts);
+            CancelWithoutDispose(ref _collectionSyncCts);
         }
     }
 
-    /// <summary>Cancels and disposes a <see cref="CancellationTokenSource"/> reference safely.</summary>
-    /// <param name="cts">The reference to cancel, dispose, and clear.</param>
-    private static void CancelAndDispose(ref CancellationTokenSource? cts)
+    /// <summary>Starts the background sidecar polling loop if it is not already running.</summary>
+    private void EnsurePollingLoopStarted()
+    {
+        CancellationTokenSource pollCts;
+        CancellationToken pollToken;
+        lock (_sidecarGate)
+        {
+            if (_sidecarPollCts != null || Volatile.Read(ref _isRunning) == 0 || _stopCts is not { IsCancellationRequested: false } stopCts || Settings.Advanced.SidecarWatchMode == SidecarWatchMode.Disabled)
+                return;
+
+            pollCts = CancellationTokenSource.CreateLinkedTokenSource(stopCts.Token);
+            _sidecarPollCts = pollCts;
+            pollToken = pollCts.Token;
+        }
+
+        VfsShared.RunDetached(() => RunSidecarPollingLoopAsync(pollCts, pollToken));
+    }
+
+    /// <summary>Cancels and clears a <see cref="CancellationTokenSource"/> reference without disposing it prematurely so active tasks dispose their own token source safely.</summary>
+    /// <param name="cts">The reference to cancel and clear.</param>
+    private static void CancelWithoutDispose(ref CancellationTokenSource? cts)
     {
         if (cts == null)
             return;
@@ -191,7 +208,6 @@ public partial class VfsWatcher
         try
         {
             cts.Cancel();
-            cts.Dispose();
         }
         catch { }
         cts = null;
@@ -235,6 +251,7 @@ public partial class VfsWatcher
             {
                 _watcherDegraded = true;
                 logger.LogWarning(eventArgs.GetException(), "VFS: SidecarWatcher error on '{Root}' -> falling back to periodic sidecar checks", trimmedRoot);
+                EnsurePollingLoopStarted();
             };
 
             watcher.EnableRaisingEvents = true;
@@ -341,6 +358,9 @@ public partial class VfsWatcher
         if (string.IsNullOrEmpty(extension))
             return canBeDirectory;
 
+        if (canBeDirectory && IsAttachmentFolder(fileName))
+            return true;
+
         bool isVideo = videoService.IsAllowedVideoExtension(fullPath);
         if (isVideo && settings.Advanced.PlexLocalExtras && VfsHelper.IsLocalExtraFile(Path.GetFileNameWithoutExtension(fileName), out _))
             return true;
@@ -350,6 +370,8 @@ public partial class VfsWatcher
 
         if (isVideo && !settings.Advanced.PlexLocalExtras)
             return false;
+
+        EnsureSidecarDirectoryIndex();
 
         for (
             string? directory = VfsShared.TrimRoot(Path.GetDirectoryName(fullPath));
@@ -509,8 +531,9 @@ public partial class VfsWatcher
     }
 
     /// <summary>Periodically scans tracked series directories and <c>!CollectionImages</c> for changes missed by filesystem watchers (such as SMB/NFS mounts).</summary>
+    /// <param name="pollCts">Cancellation token source owning this polling loop.</param>
     /// <param name="pollToken">Cancellation token signaled when sidecar watching stops.</param>
-    private async Task RunSidecarPollingLoopAsync(CancellationToken pollToken)
+    private async Task RunSidecarPollingLoopAsync(CancellationTokenSource pollCts, CancellationToken pollToken)
     {
         try
         {
@@ -586,6 +609,17 @@ public partial class VfsWatcher
         catch (Exception exception)
         {
             logger.LogWarning(exception, "VFS: Sidecar polling loop terminated unexpectedly");
+        }
+        finally
+        {
+            lock (_sidecarGate)
+                if (ReferenceEquals(_sidecarPollCts, pollCts))
+                    _sidecarPollCts = null;
+            try
+            {
+                pollCts.Dispose();
+            }
+            catch { }
         }
     }
 
@@ -736,13 +770,15 @@ public partial class VfsWatcher
     private void ScheduleDebouncedCollectionSync()
     {
         CancellationTokenSource cts;
+        CancellationToken token;
         lock (_sidecarGate)
         {
             if (Volatile.Read(ref _isRunning) == 0 || _stopCts is not { IsCancellationRequested: false } stopCts)
                 return;
 
             cts = CancellationTokenSource.CreateLinkedTokenSource(stopCts.Token);
-            CancelAndDispose(ref _collectionSyncCts);
+            token = cts.Token;
+            CancelWithoutDispose(ref _collectionSyncCts);
             _collectionSyncCts = cts;
         }
 
@@ -750,9 +786,11 @@ public partial class VfsWatcher
         {
             try
             {
-                await Task.Delay(s_collectionDebounce, cts.Token).ConfigureAwait(false);
-                var changedFiles = _pendingCollectionImages.Keys.ToList();
-                _pendingCollectionImages.Clear();
+                await Task.Delay(s_collectionDebounce, token).ConfigureAwait(false);
+                var changedFiles = new List<string>();
+                foreach (var key in _pendingCollectionImages.Keys)
+                    if (_pendingCollectionImages.TryRemove(key, out _))
+                        changedFiles.Add(key);
                 if (changedFiles.Count == 0)
                     return;
 
@@ -761,29 +799,40 @@ public partial class VfsWatcher
                 if (!requiresFullScan && matchedSeries.Count == 0)
                     return;
 
-                await SyncHelper.SyncLock.WaitAsync(cts.Token).ConfigureAwait(false);
+                await SyncHelper.SyncLock.WaitAsync(token).ConfigureAwait(false);
                 try
                 {
                     if (plexClient.IsEnabled)
                     {
                         logger.LogInformation("VFS: Collection image change detected -> refreshing Plex collection artwork...");
-                        await collectionService.BuildCollectionsAsync(targetSeries, applyAssignment: false, clean: false, cancellationToken: cts.Token).ConfigureAwait(false);
+                        await collectionService.BuildCollectionsAsync(targetSeries, applyAssignment: false, clean: false, cancellationToken: token).ConfigureAwait(false);
                     }
 
                     if (Settings.Advanced.EnableImageSync)
-                        await imageSyncService.SyncImagesAsync(targetSeries?.Select(series => series.LocalID).ToList(), cts.Token).ConfigureAwait(false);
+                        await imageSyncService.SyncImagesAsync(targetSeries?.Select(series => series.LocalID).ToList(), token).ConfigureAwait(false);
                 }
                 finally
                 {
                     SyncHelper.SyncLock.Release();
                 }
 
-                await RefreshPolledSnapshotsAsync(seriesIds: null, refreshCollections: true, cts.Token).ConfigureAwait(false);
+                await RefreshPolledSnapshotsAsync(seriesIds: null, refreshCollections: true, token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception exception)
             {
                 logger.LogWarning(exception, "VFS: Failed to synchronize updated !CollectionImages artwork");
+            }
+            finally
+            {
+                lock (_sidecarGate)
+                    if (ReferenceEquals(_collectionSyncCts, cts))
+                        _collectionSyncCts = null;
+                try
+                {
+                    cts.Dispose();
+                }
+                catch { }
             }
         });
     }

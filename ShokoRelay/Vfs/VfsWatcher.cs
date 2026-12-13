@@ -51,8 +51,8 @@ public partial class VfsWatcher(
     /// <summary>Tracks series IDs pending VFS rebuild alongside their first-queued and next-ready monotonic timestamps.</summary>
     private readonly ConcurrentDictionary<int, (long FirstQueuedMs, long ReadyAtMs)> _pending = new();
 
-    /// <summary>Tracks queued series IDs whose trigger originated from a local sidecar change.</summary>
-    private readonly ConcurrentDictionary<int, byte> _pendingSidecarIds = new();
+    /// <summary>Tracks queued series IDs and whether every event in the current debounce batch originated from a local sidecar change.</summary>
+    private readonly ConcurrentDictionary<int, bool> _pendingSidecarOnly = new();
 
     /// <summary>Tracks cancellation tokens for pending debounced metadata fixups.</summary>
     private readonly ConcurrentDictionary<int, CancellationTokenSource> _pendingMetadataFixups = new();
@@ -382,7 +382,7 @@ public partial class VfsWatcher(
                     if (_pending.TryRemove(new KeyValuePair<int, (long FirstQueuedMs, long ReadyAtMs)>(seriesId, entry)))
                     {
                         seriesIds.Add(seriesId);
-                        if (_pendingSidecarIds.TryRemove(seriesId, out _))
+                        if (_pendingSidecarOnly.TryRemove(seriesId, out bool isSidecarOnly) && isSidecarOnly)
                             sidecarOnlyIds.Add(seriesId);
                     }
                 }
@@ -548,9 +548,9 @@ public partial class VfsWatcher(
                 plexMetadata.InvalidateCache(primaryId);
 
             if (fromSidecar)
-                _pendingSidecarIds.TryAdd(primaryId, 0);
+                _pendingSidecarOnly.TryAdd(primaryId, true);
             else
-                _pendingSidecarIds.TryRemove(primaryId, out _);
+                _pendingSidecarOnly[primaryId] = false;
 
             _pending.AddOrUpdate(primaryId, _ => (now, readyAt), (_, existing) => (existing.FirstQueuedMs, immediate ? now : Math.Min(readyAt, existing.FirstQueuedMs + MaxSeriesCoalesceMs)));
             anyQueued = true;
