@@ -448,6 +448,8 @@ public partial class VfsWatcher(
                             VfsShared.VfsLock.Release();
                         }
 
+                        await RefreshPolledSnapshotsAsync(immediateIds, refreshCollections: false, stopToken).ConfigureAwait(false);
+
                         foreach (int seriesId in immediateIds)
                         {
                             plexMetadata.InvalidateCache(seriesId);
@@ -498,6 +500,8 @@ public partial class VfsWatcher(
                     {
                         VfsShared.VfsLock.Release();
                     }
+
+                    await RefreshPolledSnapshotsAsync(seriesIds, refreshCollections: false, stopToken).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException) when (stopToken.IsCancellationRequested)

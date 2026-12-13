@@ -141,6 +141,9 @@ public partial class VfsWatcher
                 VfsShared.VfsLock.Release();
             }
 
+            if (isDeferred)
+                await RefreshPolledSnapshotsAsync([seriesId], refreshCollections: false, token).ConfigureAwait(false);
+
             // Re-resolve the series fresh after the debounce delay and exit if deleted or Plex is unlinked
             if (!plexClient.IsEnabled || metadataService.GetShokoSeriesByID(seriesId) is not { } series)
                 return;
