@@ -358,9 +358,9 @@
       const dirArrow = element("sync-direction-arrow");
       const directionModes = ["export", "both", "import"];
       const directionLabels = {
-        export: "Plex ➡ Shoko",
-        both: "Plex ⬌ Shoko",
-        import: "Plex ⬅ Shoko",
+        export: "Plex 🡺 Shoko",
+        both: "Plex ⇄ Shoko",
+        import: "Plex 🡸 Shoko",
       };
 
       const savedDirection = localStorage.getItem("shoko-sync-direction");

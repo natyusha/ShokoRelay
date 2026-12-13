@@ -59,8 +59,8 @@ public partial class VfsWatcher
     /// <summary>Normalized physical managed folder roots excluded from sidecar-to-series fanout.</summary>
     private HashSet<string> _managedRootSet = new(VfsShared.PathComparer);
 
-    /// <summary>Cached sidecar file timestamps keyed by path for differential polling.</summary>
-    private Dictionary<string, long> _sidecarPollSnapshot = new(VfsShared.PathComparer);
+    /// <summary>Cached sidecar file timestamps keyed by indexed directory then file path for differential polling.</summary>
+    private Dictionary<string, Dictionary<string, long>> _sidecarPollSnapshot = new(VfsShared.PathComparer);
 
     /// <summary>Cached <c>!CollectionImages</c> artwork timestamps keyed by path for differential polling.</summary>
     private Dictionary<string, long> _collectionPollSnapshot = new(VfsShared.PathComparer);
@@ -518,7 +518,7 @@ public partial class VfsWatcher
                 var interval = Settings.Advanced.SidecarWatchMode == SidecarWatchMode.Polling || _watcherDegraded ? s_fastPollingInterval : s_automaticReconcileInterval;
                 await Task.Delay(interval, pollToken).ConfigureAwait(false);
 
-                var (currentSidecars, currentCollectionImages) = CaptureSidecarSnapshots(pollToken);
+                var (currentSidecarsByDir, currentCollectionImages) = CaptureSidecarSnapshots(pollToken);
                 var affectedSeriesIds = new HashSet<int>();
 
                 static void CollectSnapshotDiffs(Dictionary<string, long> previous, Dictionary<string, long> current, Action<string> onChanged)
@@ -532,11 +532,22 @@ public partial class VfsWatcher
                             onChanged(filePath);
                 }
 
-                CollectSnapshotDiffs(_sidecarPollSnapshot, currentSidecars, filePath =>
+                foreach (var (dir, currentFiles) in currentSidecarsByDir)
                 {
-                    foreach (int id in ResolveSeriesIdsForSidecar(filePath))
-                        affectedSeriesIds.Add(id);
-                });
+                    // Newly indexed directories already had their pre-existing sidecars linked during initial VFS creation; seed as baseline without re-queuing
+                    if (!_sidecarPollSnapshot.TryGetValue(dir, out var previousFiles))
+                        continue;
+
+                    if (!_dirToSeriesIds.TryGetValue(dir, out var candidateIds) || candidateIds.Count == 0)
+                        continue;
+
+                    CollectSnapshotDiffs(previousFiles, currentFiles, filePath =>
+                    {
+                        IEnumerable<int> targetIds = candidateIds.Count > 10 ? FilterMixedDirectorySeriesIds(filePath, candidateIds) : candidateIds;
+                        foreach (int id in targetIds)
+                            affectedSeriesIds.Add(id);
+                    });
+                }
 
                 bool collectionChanged = false;
                 CollectSnapshotDiffs(_collectionPollSnapshot, currentCollectionImages, filePath =>
@@ -545,7 +556,7 @@ public partial class VfsWatcher
                     collectionChanged = true;
                 });
 
-                _sidecarPollSnapshot = currentSidecars;
+                _sidecarPollSnapshot = currentSidecarsByDir;
                 _collectionPollSnapshot = currentCollectionImages;
 
                 if (affectedSeriesIds.Count > 0)
@@ -565,14 +576,14 @@ public partial class VfsWatcher
         }
     }
 
-    /// <summary>Captures current file write timestamps for all tracked sidecar files and <c>!CollectionImages</c> artwork.</summary>
+    /// <summary>Captures current file write timestamps for all tracked sidecar files grouped by directory and <c>!CollectionImages</c> artwork.</summary>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>Dictionaries mapping sidecar and collection image file paths to their last write timestamp ticks.</returns>
-    private (Dictionary<string, long> Sidecars, Dictionary<string, long> CollectionImages) CaptureSidecarSnapshots(CancellationToken cancellationToken)
+    /// <returns>Dictionaries mapping directory-grouped sidecar files and collection image file paths to their last write timestamp ticks.</returns>
+    private (Dictionary<string, Dictionary<string, long>> SidecarsByDir, Dictionary<string, long> CollectionImages) CaptureSidecarSnapshots(CancellationToken cancellationToken)
     {
         EnsureSidecarDirectoryIndex();
         var settings = Settings;
-        var sidecars = new Dictionary<string, long>(VfsShared.PathComparer);
+        var sidecarsByDir = new Dictionary<string, Dictionary<string, long>>(VfsShared.PathComparer);
         var collectionImages = new Dictionary<string, long>(VfsShared.PathComparer);
         var listingOptions = new FileSystemListingOptions { Recursive = false };
         var recursiveOptions = new FileSystemListingOptions { Recursive = true };
@@ -595,6 +606,9 @@ public partial class VfsWatcher
             if (!fileSystem.DirectoryExists(dir))
                 continue;
 
+            var dirFiles = new Dictionary<string, long>(VfsShared.PathComparer);
+            sidecarsByDir[dir] = dirFiles;
+
             try
             {
                 foreach (var entry in fileSystem.GetFileSystemEntries(dir, listingOptions, cancellationToken))
@@ -611,7 +625,7 @@ public partial class VfsWatcher
 
                         foreach (var subEntry in fileSystem.GetFileEntries(entry.Path, recursiveOptions, cancellationToken))
                             if (!IsSuppressedOrTempPath(subEntry.Path) && (isAttach || videoService.IsAllowedVideoExtension(subEntry.Path)))
-                                RecordFile(sidecars, subEntry.Path, subEntry.FileStat?.LastWriteTime);
+                                RecordFile(dirFiles, subEntry.Path, subEntry.FileStat?.LastWriteTime);
                         continue;
                     }
 
@@ -620,7 +634,7 @@ public partial class VfsWatcher
                         && !VfsShared.IsPathIgnored(entry.Path, videoService, settings, isDirectory: false, fileSystem: fileSystem, ignorePlexLocalExtras: false)
                         && IsRelevantSidecarPath(entry.Path, isDir: false, canBeDirectory: false, settings)
                     )
-                        RecordFile(sidecars, entry.Path, entry.FileStat?.LastWriteTime);
+                        RecordFile(dirFiles, entry.Path, entry.FileStat?.LastWriteTime);
                 }
             }
             catch { }
@@ -641,7 +655,7 @@ public partial class VfsWatcher
             catch { }
         }
 
-        return (sidecars, collectionImages);
+        return (sidecarsByDir, collectionImages);
     }
 
     #endregion

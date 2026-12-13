@@ -151,12 +151,12 @@ Once all of the desired libraries have been created, return to the Shoko Relay d
 > [!WARNING]
 > Before making any changes to your legacy Plex libraries, make sure your watched states are backed up to Shoko:
 >
-> 1. Link your Plex account via **Start Plex Auth** (if not already linked), open **Quick Actions > Watch Sync Menu**, and set **Sync Direction** to **Plex ➡ Shoko**.
+> 1. Link your Plex account via **Start Plex Auth** (if not already linked), open **Quick Actions > Watch Sync Menu**, and set **Sync Direction** to **Plex 🡺 Shoko**.
 > 2. Configure **Sync Users** (plus **User Mappings** if applicable) and **Include Ratings** / **Include Progress** / **Ignore Rewatches** as needed ([more info](#shoko-actions)).
 > 3. Enter the legacy library's exact name into **Temporary Library Filter** and click **Dry Run** to verify the matches look right.
 > 4. Once confirmed, re-open the **Watch Sync Menu** and click **Start Sync** to import your watched history via filename matching.
 >
-> While the conversion steps below are confirmed to work, several users have run into a Plex UI issue where the agent cannot be changed on a legacy library (the exact cause is unknown). If you encounter this problem, it is much faster to create a new Shoko Relay library instead of troubleshooting it. Once the new library is scanned, open the **Watch Sync Menu**, clear **Temporary Library Filter**, and set **Sync Direction** to **Plex ⬅ Shoko** to restore your backed-up watched states.
+> While the conversion steps below are confirmed to work, several users have run into a Plex UI issue where the agent cannot be changed on a legacy library (the exact cause is unknown). If you encounter this problem, it is much faster to create a new Shoko Relay library instead of troubleshooting it. Once the new library is scanned, open the **Watch Sync Menu**, clear **Temporary Library Filter**, and set **Sync Direction** to **Plex 🡸 Shoko** to restore your backed-up watched states.
 
 Due to the VFS only containing links to your media, any mismatched negative-season entries (such as `Season -4` / `Other` or other non-standard types) can be cleaned up directly in Plex without touching your source files:
 
@@ -280,15 +280,15 @@ Applying a hyphenated suffix to the image that matches Plex's naming conventions
 ### Shoko Actions
 
 - **Run Import** A button which will make shoko rescan all managed folders for new or unrecognized files
-- **Watch Sync Menu** A button which opens a modal (Sync Watched States Menu) allowing for watched state syncing (`Plex ➡ Shoko`, `Plex ⬅ Shoko`, or `Plex ⬌ Shoko`)
-  - When **Ignore Rewatches** is enabled, `Plex ➡ Shoko` syncs resolve the earliest recorded Plex play timestamp from `/status/sessions/history/all`
+- **Watch Sync Menu** A button which opens a modal (Sync Watched States Menu) allowing for watched state syncing (`Plex 🡺 Shoko`, `Plex 🡸 Shoko`, or `Plex ⇄ Shoko`)
+  - When **Ignore Rewatches** is enabled, `Plex 🡺 Shoko` syncs resolve the earliest recorded Plex play timestamp from `/status/sessions/history/all`
     - This applies to unwatched Shoko episodes and also causes `media.scrobble` webhooks to ignore episodes already watched in Shoko
   - There is also a **User Mappings** section available in the modal itself, showing per-Shoko-user inputs and a **Detect Plex Users** picker
     - This includes a raw-string toggle for `ShokoUser,PlexUser1;PIN,PlexUser2|ShokoUser2,PlexUser3` formatting
     - The only time a PIN is needed is when a Plex home user has one set. Shared accounts do not require one.
-  - When syncing `Plex ➡ Shoko` the **Temporary Library Filter** can also be used to import watched states from non-Shoko Relay libraries via physical filename matching
-  - When syncing `Plex ⬅ Shoko` with **Include Ratings** enabled, both watched and unwatched Plex items are queried so ratings on already-watched episodes can also be updated
-    - This makes `Plex ⬅ Shoko` syncs significantly slower on large libraries
+  - When syncing `Plex 🡺 Shoko` the **Temporary Library Filter** can also be used to import watched states from non-Shoko Relay libraries via physical filename matching
+  - When syncing `Plex 🡸 Shoko` with **Include Ratings** enabled, both watched and unwatched Plex items are queried so ratings on already-watched episodes can also be updated
+    - This makes `Plex 🡸 Shoko` syncs significantly slower on large libraries
   - _Requires Plex authentication_
 - **Purge Missing** A button which will remove files that are no longer present from Shoko
   - If **Empty Plex Trash Threshold** is configured under **Provider Settings > Advanced**, this will safely empty the trash for your Plex libraries
@@ -516,7 +516,7 @@ With **TMDB Episode Numbering** enabled in the Advanced Provider Settings the fo
 
 #### Curated TMDB Mappings
 
-If you don't have any TMDB links in Shoko it is recommended that you start off with a curated list before auto linking. Simply navigate to **Settings > Metadata > Cross-References** in Shoko and import the following file: [**Shoko: AniDB ➡ TMDB Mappings**](https://gist.github.com/natyusha/129848213161c57101c9f39ed3f263ed)
+If you don't have any TMDB links in Shoko it is recommended that you start off with a curated list before auto linking. Simply navigate to **Settings > Metadata > Cross-References** in Shoko and import the following file: [**Shoko: AniDB 🡺 TMDB Mappings**](https://gist.github.com/natyusha/129848213161c57101c9f39ed3f263ed)
 
 ### Alternate Episode Ordering
 
