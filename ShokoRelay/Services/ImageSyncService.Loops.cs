@@ -238,7 +238,7 @@ public partial class ImageSyncService
         }
         targetStages.Complete();
 
-        // Safely purge orphaned Plex thumbnails for episodes completely removed from Plex
+        // Safely purge orphaned Plex thumbnails for episodes completely removed from Plex or Shoko
         if (allowedSet == null && !sectionScanFailed)
         {
             var allEpisodeXrefs = imageManager
@@ -252,21 +252,30 @@ public partial class ImageSyncService
                 )
                 .ToList();
 
-            var orphanedEpisodeIds = allEpisodeXrefs.Select(xref => int.TryParse(xref.EntityID.ID, out int id) ? id : 0).Where(id => id > 0 && !processedInRun.ContainsKey(id)).Distinct().ToList();
+            var orphanedXrefsByEpisode = allEpisodeXrefs
+                .Select(static xref => (Xref: xref, EpisodeId: int.TryParse(xref.EntityID.ID, out int id) ? id : 0))
+                .Where(item => item.EpisodeId > 0 && !processedInRun.ContainsKey(item.EpisodeId))
+                .GroupBy(static item => item.EpisodeId)
+                .ToList();
 
-            foreach (var episodeId in orphanedEpisodeIds)
+            foreach (var group in orphanedXrefsByEpisode)
             {
-                var episode = metadataService.GetShokoEpisodeByID(episodeId);
-                if (episode == null)
-                    continue;
+                if (metadataService.GetShokoEpisodeByID(group.Key) is { } episode)
+                {
+                    string? preferredOrderingId = episode.Series != null ? MapHelper.GetPreferredTmdbOrderingId(episode.Series, preferredOrderingIdCache) : null;
+                    var coords = PlexMapping.GetPlexCoordinates(episode, preferredOrderingId, metadataService: metadataService);
+                    string coordsText = $"S{coords.Season:D2}E{coords.Episode:D2}";
+                    var episodeLogName = $"{episode.Series?.GetDisplayTitle()} [{episode.ShokoSeriesID}] - {coordsText}";
 
-                string? preferredOrderingId = episode.Series != null ? MapHelper.GetPreferredTmdbOrderingId(episode.Series, preferredOrderingIdCache) : null;
-                var coords = PlexMapping.GetPlexCoordinates(episode, preferredOrderingId, metadataService: metadataService);
-                string coordsText = $"S{coords.Season:D2}E{coords.Episode:D2}";
-                var episodeLogName = $"{episode.Series?.GetDisplayTitle()} [{episode.ShokoSeriesID}] - {coordsText}";
+                    logger.LogDebug("ImageSyncService: Episode thumbnail for -> {LogName} is no longer present in Plex ... Purging from Shoko", episodeLogName);
+                    await PurgeEntityImagesAsync(episode, ImageEntityType.Backdrop, ServiceRegistration.RelayPlexSource, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    logger.LogDebug("ImageSyncService: Episode [{EpisodeId}] no longer exists in Shoko ... Purging orphaned Plex thumbnail", group.Key);
+                    await PurgeCrossReferencesAsync(group.Select(static item => item.Xref), cancellationToken).ConfigureAwait(false);
+                }
 
-                logger.LogDebug("ImageSyncService: Episode thumbnail for -> {LogName} is no longer present in Plex ... Purging from Shoko", episodeLogName);
-                await PurgeEntityImagesAsync(episode, ImageEntityType.Backdrop, ServiceRegistration.RelayPlexSource, cancellationToken).ConfigureAwait(false);
                 addStats(false, false, false, false);
             }
         }

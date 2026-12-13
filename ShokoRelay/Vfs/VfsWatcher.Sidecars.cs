@@ -1,4 +1,3 @@
-using System.Collections.Frozen;
 using Shoko.Abstractions.FileSystem;
 using ShokoRelay.Sync;
 
@@ -17,23 +16,14 @@ public partial class VfsWatcher
     /// <summary>Conservative reconciliation interval used in <see cref="SidecarWatchMode.Automatic"/> mode to catch remote NAS/SMB/NFS updates.</summary>
     private static readonly TimeSpan s_automaticReconcileInterval = TimeSpan.FromMinutes(30);
 
-    /// <summary>Non-recursive directory listing options reused across sidecar and collection scans.</summary>
+    /// <summary>Non-recursive directory listing options reused across sidecar scans.</summary>
     private static readonly FileSystemListingOptions s_flatListingOptions = new();
 
     /// <summary>Recursive directory listing options reused across attachment and local extra subfolder scans.</summary>
     private static readonly FileSystemListingOptions s_recursiveListingOptions = new() { Recursive = true };
 
-    /// <summary>All non-video local sidecar extensions recognized by Plex metadata and local assets.</summary>
-    private static readonly FrozenSet<string> s_sidecarExtensions = PlexConstants
-        .LocalMediaAssets.Artwork.Keys.Concat(PlexConstants.LocalMediaAssets.SeriesMetadata)
-        .Concat(PlexConstants.LocalMediaAssets.EpisodeMetadata)
-        .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>All known hyphenated suffixes for local collection images ordered longest-first for base name extraction.</summary>
-    private static readonly string[] s_collectionImageSuffixes =
-    [
-        .. PlexConstants.CollectionImageConfigs.SelectMany(static config => config.Suffixes).Where(static suffix => !string.IsNullOrEmpty(suffix)).OrderByDescending(static suffix => suffix.Length),
-    ];
+    /// <summary>Directory listing options restricting <c>!CollectionImages</c> enumeration to supported artwork extensions.</summary>
+    private static readonly FileSystemListingOptions s_collectionArtListingOptions = new() { Extensions = PlexConstants.LocalMediaAssets.Artwork.Keys };
 
     /// <summary>Debounce window (ms) suppressing duplicate file-system watcher burst events on the same path.</summary>
     private const long SidecarPathDebounceMs = 1500;
@@ -276,7 +266,7 @@ public partial class VfsWatcher
         if (Volatile.Read(ref _isRunning) == 0 || string.IsNullOrWhiteSpace(fullPath) || IsSuppressedOrTempPath(fullPath))
             return;
 
-        if (IsUnderCollectionImagesDir(fullPath))
+        if (VfsShared.GetCollectionImageDirectories(videoService, onlyVfsEnabled: true).Any(directory => VfsShared.IsPathUnderDirectory(fullPath, directory)))
         {
             OnCollectionWatcherEvent(fullPath);
             return;
@@ -290,7 +280,7 @@ public partial class VfsWatcher
         if (
             VfsShared.IsPathIgnored(fullPath, videoService, settings, isDirectory: isDirectory, fileSystem: fileSystem, ignorePlexLocalExtras: false)
             || !IsRelevantSidecarPath(fullPath, isDirectory, canBeDirectory, settings)
-            || IsDebouncedSidecarPath(fullPath)
+            || IsTimestampActive(s_recentSidecarEvents, NormalizeSidecarKey(fullPath), Environment.TickCount64, SidecarPathDebounceMs, 128)
         )
             return;
 
@@ -310,7 +300,11 @@ public partial class VfsWatcher
             return;
 
         string extension = Path.GetExtension(fullPath);
-        if (string.IsNullOrEmpty(extension) || !PlexConstants.LocalMediaAssets.Artwork.ContainsKey(extension) || IsDebouncedSidecarPath(fullPath))
+        if (
+            string.IsNullOrEmpty(extension)
+            || !PlexConstants.LocalMediaAssets.Artwork.ContainsKey(extension)
+            || IsTimestampActive(s_recentSidecarEvents, NormalizeSidecarKey(fullPath), Environment.TickCount64, SidecarPathDebounceMs, 128)
+        )
             return;
 
         _pendingCollectionImages[fullPath] = 0;
@@ -323,24 +317,12 @@ public partial class VfsWatcher
     private static bool IsSuppressedOrTempPath(string fullPath)
     {
         string fileName = Path.GetFileName(fullPath);
-        if (string.IsNullOrWhiteSpace(fileName) || fileName.StartsWith('.') || fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".part", StringComparison.OrdinalIgnoreCase))
-            return true;
-
-        string normalized = NormalizeSidecarKey(fullPath);
-        if (s_suppressedSidecarPaths.TryGetValue(normalized, out long expiresAt))
-        {
-            if (Environment.TickCount64 <= expiresAt)
-                return true;
-            s_suppressedSidecarPaths.TryRemove(new KeyValuePair<string, long>(normalized, expiresAt));
-        }
-
-        return false;
+        return string.IsNullOrWhiteSpace(fileName)
+            || fileName.StartsWith('.')
+            || fileName.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)
+            || fileName.EndsWith(".part", StringComparison.OrdinalIgnoreCase)
+            || IsTimestampActive(s_suppressedSidecarPaths, NormalizeSidecarKey(fullPath), Environment.TickCount64);
     }
-
-    /// <summary>Determines whether <paramref name="fullPath"/> lies within an active <c>!CollectionImages</c> directory.</summary>
-    /// <param name="fullPath">The path to test.</param>
-    /// <returns><c>true</c> if the path resides inside a <c>!CollectionImages</c> directory.</returns>
-    private bool IsUnderCollectionImagesDir(string fullPath) => GetCollectionImageDirs().Any(directory => VfsShared.IsPathUnderDirectory(fullPath, directory));
 
     /// <summary>Determines whether a changed path matches supported <see cref="PlexConstants.LocalMediaAssets"/> sidecar types, attachment folders, or Plex local extras.</summary>
     /// <param name="fullPath">The changed filesystem path.</param>
@@ -358,14 +340,14 @@ public partial class VfsWatcher
         if (string.IsNullOrEmpty(extension))
             return canBeDirectory;
 
-        if (canBeDirectory && IsAttachmentFolder(fileName))
+        if (canBeDirectory && VfsHelper.IsAttachmentFolder(fileName))
             return true;
 
         bool isVideo = videoService.IsAllowedVideoExtension(fullPath);
         if (isVideo && settings.Advanced.PlexLocalExtras && VfsHelper.IsLocalExtraFile(Path.GetFileNameWithoutExtension(fileName), out _))
             return true;
 
-        if (!isVideo && s_sidecarExtensions.Contains(extension))
+        if (!isVideo && PlexConstants.LocalMediaAssets.AllSidecarExtensions.Contains(extension))
             return true;
 
         if (isVideo && !settings.Advanced.PlexLocalExtras)
@@ -382,30 +364,38 @@ public partial class VfsWatcher
             string name = Path.GetFileName(directory);
             if (string.IsNullOrEmpty(name))
                 break;
-            if (isVideo ? VfsHelper.LocalExtraDirRegex().IsMatch(name) : IsAttachmentFolder(name))
+            if (isVideo ? VfsHelper.LocalExtraDirRegex().IsMatch(name) : VfsHelper.IsAttachmentFolder(name))
                 return true;
         }
         return false;
     }
 
-    /// <summary>Determines whether <paramref name="folderName"/> ends with a recognized Plex attachment directory suffix.</summary>
-    /// <param name="folderName">The folder name to inspect.</param>
-    /// <returns><c>true</c> if the folder is an attachment folder; otherwise, <c>false</c>.</returns>
-    private static bool IsAttachmentFolder(string folderName) => PlexConstants.LocalMediaAssets.AttachmentFolderSuffixes.Any(suffix => folderName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>Determines whether a sidecar event for <paramref name="fullPath"/> arrived within the debounce window of a previous event.</summary>
-    /// <param name="fullPath">The changed file or directory path.</param>
-    /// <returns><c>true</c> if the path event should be suppressed; otherwise, <c>false</c>.</returns>
-    private static bool IsDebouncedSidecarPath(string fullPath)
+    /// <summary>Checks whether <paramref name="normalizedKey"/> has an active unexpired timestamp, optionally extending or refreshing a debounce entry.</summary>
+    /// <param name="cache">The timestamp cache keyed by normalized path.</param>
+    /// <param name="normalizedKey">The normalized path key.</param>
+    /// <param name="now">Current monotonic tick timestamp.</param>
+    /// <param name="extendMs">Optional debounce duration in milliseconds to record when not active.</param>
+    /// <param name="pruneThreshold">Minimum entry count before scanning for expired entries.</param>
+    /// <returns><c>true</c> if the key is currently active; otherwise, <c>false</c>.</returns>
+    private static bool IsTimestampActive(ConcurrentDictionary<string, long> cache, string normalizedKey, long now, long? extendMs = null, int pruneThreshold = 128)
     {
-        long now = Environment.TickCount64;
-        string normalized = NormalizeSidecarKey(fullPath);
+        if (cache.TryGetValue(normalizedKey, out long expiresAt))
+        {
+            if (extendMs.HasValue ? now < expiresAt : now <= expiresAt)
+                return true;
 
-        if (s_recentSidecarEvents.TryGetValue(normalized, out long expiresAt) && now < expiresAt)
-            return true;
+            if (!extendMs.HasValue)
+            {
+                cache.TryRemove(new KeyValuePair<string, long>(normalizedKey, expiresAt));
+                return false;
+            }
+        }
 
-        PruneExpiredTimestamps(s_recentSidecarEvents, 128, now);
-        s_recentSidecarEvents[normalized] = now + SidecarPathDebounceMs;
+        if (!extendMs.HasValue)
+            return false;
+
+        PruneExpiredTimestamps(cache, pruneThreshold, now);
+        cache[normalizedKey] = now + extendMs.Value;
         return false;
     }
 
@@ -551,7 +541,9 @@ public partial class VfsWatcher
                 await _pollSnapshotLock.WaitAsync(pollToken).ConfigureAwait(false);
                 try
                 {
-                    var (currentSidecarsByDir, currentCollectionImages) = CaptureSidecarSnapshots(pollToken);
+                    EnsureSidecarDirectoryIndex();
+                    var currentSidecarsByDir = CaptureDirectoriesSidecars(_dirToSeriesIds.Keys, Settings, pollToken);
+                    var currentCollectionImages = CaptureCollectionSnapshots(pollToken);
 
                     static void CollectSnapshotDiffs(Dictionary<string, long> previous, Dictionary<string, long> current, Action<string> onChanged)
                     {
@@ -639,23 +631,23 @@ public partial class VfsWatcher
         {
             if (fullRebuild)
             {
-                (_sidecarPollSnapshot, _collectionPollSnapshot) = CaptureSidecarSnapshots(cancellationToken);
+                EnsureSidecarDirectoryIndex();
+                _sidecarPollSnapshot = CaptureDirectoriesSidecars(_dirToSeriesIds.Keys, Settings, cancellationToken);
+                _collectionPollSnapshot = CaptureCollectionSnapshots(cancellationToken);
                 return;
             }
 
             if (seriesIds is { Count: > 0 })
             {
                 EnsureSidecarDirectoryIndex();
-                var settings = Settings;
                 var idSet = seriesIds as HashSet<int> ?? [.. seriesIds];
-                foreach (var directory in _dirToSeriesIds.Where(pair => pair.Value.Any(idSet.Contains)).Select(pair => pair.Key).ToList())
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (CaptureSingleDirectorySidecars(directory, settings, cancellationToken) is { } dirFiles)
+                var targetDirs = _dirToSeriesIds.Where(pair => pair.Value.Any(idSet.Contains)).Select(static pair => pair.Key).ToList();
+                var captured = CaptureDirectoriesSidecars(targetDirs, Settings, cancellationToken);
+                foreach (var directory in targetDirs)
+                    if (captured.TryGetValue(directory, out var dirFiles))
                         _sidecarPollSnapshot[directory] = dirFiles;
                     else
                         _sidecarPollSnapshot.Remove(directory);
-                }
             }
 
             if (refreshCollections)
@@ -667,86 +659,69 @@ public partial class VfsWatcher
         }
     }
 
-    /// <summary>Captures current file write timestamps for all tracked sidecar files grouped by directory and <c>!CollectionImages</c> artwork.</summary>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>Dictionaries mapping directory-grouped sidecar files and collection image file paths to their last write timestamp ticks.</returns>
-    private (Dictionary<string, Dictionary<string, long>> SidecarsByDir, Dictionary<string, long> CollectionImages) CaptureSidecarSnapshots(CancellationToken cancellationToken)
-    {
-        EnsureSidecarDirectoryIndex();
-        var settings = Settings;
-        var sidecarsByDir = new Dictionary<string, Dictionary<string, long>>(VfsShared.PathComparer);
-
-        foreach (var directory in _dirToSeriesIds.Keys.ToList())
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (CaptureSingleDirectorySidecars(directory, settings, cancellationToken) is { } dirFiles)
-                sidecarsByDir[directory] = dirFiles;
-        }
-
-        return (sidecarsByDir, CaptureCollectionSnapshots(cancellationToken));
-    }
-
-    /// <summary>Scans a single indexed series directory for recognized sidecar files and attachment/extra subfolders.</summary>
-    /// <param name="directory">The physical directory path to scan.</param>
+    /// <summary>Scans the supplied indexed series directories in parallel for recognized sidecar files and attachment/extra subfolders.</summary>
+    /// <param name="directories">The physical directories to scan.</param>
     /// <param name="settings">Active relay configuration.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A dictionary of file paths to write timestamp ticks, or <c>null</c> if the directory does not exist.</returns>
-    private Dictionary<string, long>? CaptureSingleDirectorySidecars(string directory, RelayConfig settings, CancellationToken cancellationToken)
+    /// <returns>A dictionary mapping existing directories to their tracked sidecar timestamps.</returns>
+    private Dictionary<string, Dictionary<string, long>> CaptureDirectoriesSidecars(IEnumerable<string> directories, RelayConfig settings, CancellationToken cancellationToken)
     {
-        if (!fileSystem.DirectoryExists(directory))
-            return null;
+        var dirList = directories as IReadOnlyList<string> ?? [.. directories];
+        var sidecarsByDir = new Dictionary<string, Dictionary<string, long>>(VfsShared.PathComparer);
+        if (dirList.Count == 0)
+            return sidecarsByDir;
 
-        var dirFiles = new Dictionary<string, long>(VfsShared.PathComparer);
-        try
+        foreach (var (directory, dirEntries) in fileSystem.GetFileSystemEntriesByDirectory(dirList, s_flatListingOptions, cancellationToken))
         {
-            foreach (var entry in fileSystem.GetFileSystemEntries(directory, s_flatListingOptions, cancellationToken))
-            {
+            if (dirEntries.Count == 0 && !fileSystem.DirectoryExists(directory))
+                continue;
+
+            var dirFiles = new Dictionary<string, long>(VfsShared.PathComparer);
+            var extraSubDirs = new List<(string Path, bool IsAttach)>();
+
+            foreach (var entry in dirEntries)
                 if (entry.IsDirectory)
                 {
-                    bool isAttach = IsAttachmentFolder(entry.Name);
+                    bool isAttach = VfsHelper.IsAttachmentFolder(entry.Name);
                     bool isLocalExtra = settings.Advanced.PlexLocalExtras && VfsHelper.LocalExtraDirRegex().IsMatch(entry.Name);
-                    if ((!isAttach && !isLocalExtra) || VfsShared.IsPathIgnored(entry.Path, videoService, settings, isDirectory: true, fileSystem: fileSystem, ignorePlexLocalExtras: false))
-                        continue;
-
-                    foreach (var subEntry in fileSystem.GetFileEntries(entry.Path, s_recursiveListingOptions, cancellationToken))
-                        if (!IsSuppressedOrTempPath(subEntry.Path) && (isAttach || videoService.IsAllowedVideoExtension(subEntry.Path)))
-                            dirFiles[subEntry.Path] = subEntry.FileStat?.LastWriteTime.Ticks ?? 0;
-                    continue;
+                    if ((isAttach || isLocalExtra) && !VfsShared.IsPathIgnored(entry.Path, videoService, settings, isDirectory: true, fileSystem: fileSystem, ignorePlexLocalExtras: false))
+                        extraSubDirs.Add((entry.Path, isAttach));
                 }
-
-                if (
+                else if (
                     !IsSuppressedOrTempPath(entry.Path)
                     && !VfsShared.IsPathIgnored(entry.Path, videoService, settings, isDirectory: false, fileSystem: fileSystem, ignorePlexLocalExtras: false)
                     && IsRelevantSidecarPath(entry.Path, isDirectory: false, canBeDirectory: false, settings)
                 )
                     dirFiles[entry.Path] = entry.FileStat?.LastWriteTime.Ticks ?? 0;
-            }
-        }
-        catch { }
 
-        return dirFiles;
+            if (extraSubDirs.Count > 0)
+            {
+                var isAttachByDir = extraSubDirs.ToDictionary(static item => item.Path, static item => item.IsAttach, VfsShared.PathComparer);
+                foreach (var (subDir, subEntries) in fileSystem.GetFileEntriesByDirectory(extraSubDirs.Select(static item => item.Path), s_recursiveListingOptions, cancellationToken))
+                {
+                    bool isAttach = isAttachByDir.GetValueOrDefault(subDir);
+                    foreach (var subEntry in subEntries)
+                        if (!IsSuppressedOrTempPath(subEntry.Path) && (isAttach || videoService.IsAllowedVideoExtension(subEntry.Path)))
+                            dirFiles[subEntry.Path] = subEntry.FileStat?.LastWriteTime.Ticks ?? 0;
+                }
+            }
+
+            sidecarsByDir[directory] = dirFiles;
+        }
+
+        return sidecarsByDir;
     }
 
-    /// <summary>Scans all active <c>!CollectionImages</c> directories for recognized artwork files.</summary>
+    /// <summary>Scans all active <c>!CollectionImages</c> directories in parallel for recognized artwork files.</summary>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A dictionary mapping artwork file paths to their last write timestamp ticks.</returns>
     private Dictionary<string, long> CaptureCollectionSnapshots(CancellationToken cancellationToken)
     {
         var collectionImages = new Dictionary<string, long>(VfsShared.PathComparer);
-        foreach (var collectionDir in GetCollectionImageDirs())
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!fileSystem.DirectoryExists(collectionDir))
-                continue;
-
-            try
-            {
-                foreach (var entry in fileSystem.GetFileEntries(collectionDir, s_flatListingOptions, cancellationToken))
-                    if (!IsSuppressedOrTempPath(entry.Path) && PlexConstants.LocalMediaAssets.Artwork.ContainsKey(Path.GetExtension(entry.Path)))
-                        collectionImages[entry.Path] = entry.FileStat?.LastWriteTime.Ticks ?? 0;
-            }
-            catch { }
-        }
+        foreach (var (_, entries) in fileSystem.GetFileEntriesByDirectory(VfsShared.GetCollectionImageDirectories(videoService, onlyVfsEnabled: true), s_collectionArtListingOptions, cancellationToken))
+        foreach (var entry in entries)
+            if (!IsSuppressedOrTempPath(entry.Path))
+                collectionImages[entry.Path] = entry.FileStat?.LastWriteTime.Ticks ?? 0;
 
         return collectionImages;
     }
@@ -754,17 +729,6 @@ public partial class VfsWatcher
     #endregion
 
     #region Collection Image Sync
-
-    /// <summary>Returns all active <c>!CollectionImages</c> directories across VFS-enabled managed folders or the configured absolute path.</summary>
-    /// <returns>Distinct existing or configured <c>!CollectionImages</c> directory paths.</returns>
-    private List<string> GetCollectionImageDirs()
-    {
-        if (VfsShared.ResolveCollectionImagesAbsolutePath() is { } absolutePath)
-            return [absolutePath];
-
-        string folderName = VfsShared.ResolveCollectionImagesFolderName();
-        return [.. VfsShared.GetManagedFolderPaths(videoService, onlyVfsEnabled: true).Select(root => Path.Combine(root, folderName)).Distinct(VfsShared.PathComparer)];
-    }
 
     /// <summary>Schedules a debounced collection artwork update in response to <c>!CollectionImages</c> filesystem changes.</summary>
     private void ScheduleDebouncedCollectionSync()
@@ -795,7 +759,7 @@ public partial class VfsWatcher
                     return;
 
                 var matchedSeries = ResolveSeriesForCollectionImages(changedFiles, out bool requiresFullScan);
-                var targetSeries = requiresFullScan ? null : matchedSeries;
+                var collectionTargetSeries = requiresFullScan ? null : matchedSeries;
                 if (!requiresFullScan && matchedSeries.Count == 0)
                     return;
 
@@ -805,11 +769,11 @@ public partial class VfsWatcher
                     if (plexClient.IsEnabled)
                     {
                         logger.LogInformation("VFS: Collection image change detected -> refreshing Plex collection artwork...");
-                        await collectionService.BuildCollectionsAsync(targetSeries, applyAssignment: false, clean: false, cancellationToken: token).ConfigureAwait(false);
+                        await collectionService.BuildCollectionsAsync(collectionTargetSeries, applyAssignment: false, clean: false, cancellationToken: token).ConfigureAwait(false);
                     }
 
-                    if (Settings.Advanced.EnableImageSync)
-                        await imageSyncService.SyncImagesAsync(targetSeries?.Select(series => series.LocalID).ToList(), token).ConfigureAwait(false);
+                    if (Settings.Advanced.EnableImageSync && matchedSeries.Count > 0)
+                        await imageSyncService.SyncImagesAsync([.. matchedSeries.Select(static series => series.LocalID)], token).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -849,14 +813,7 @@ public partial class VfsWatcher
 
         foreach (var path in imagePaths)
         {
-            string baseName = Path.GetFileNameWithoutExtension(path);
-            foreach (var suffix in s_collectionImageSuffixes)
-                if (baseName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
-                {
-                    baseName = baseName[..^suffix.Length].Trim();
-                    break;
-                }
-
+            string baseName = PlexHelper.StripCollectionImageSuffix(Path.GetFileNameWithoutExtension(path));
             string? normalizedKey = PlexHelper.NormalizeCollectionKey(baseName);
             IShokoGroup? matchedGroup = null;
             if (
@@ -873,7 +830,7 @@ public partial class VfsWatcher
             if (matchedGroup == null)
             {
                 requiresFullScan = true;
-                return [];
+                continue;
             }
 
             foreach (var series in matchedGroup.AllSeries)

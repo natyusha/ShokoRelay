@@ -151,6 +151,9 @@ public static class PlexConstants
 
         /// <summary>Directory suffixes representing external attachment folders.</summary>
         public static readonly FrozenSet<string> AttachmentFolderSuffixes = ((string[])["_attach", "_attachments"]).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Combined set of all recognized non-video sidecar file extensions (artwork, series metadata, and episode metadata).</summary>
+        public static readonly FrozenSet<string> AllSidecarExtensions = Artwork.Keys.Concat(SeriesMetadata).Concat(EpisodeMetadata).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
     }
 
     #endregion

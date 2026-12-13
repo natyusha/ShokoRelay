@@ -277,14 +277,35 @@ internal static partial class VfsShared
     /// <param name="fileSystem">Optional Shoko file system service for long-path-safe directory checks.</param>
     /// <param name="settings">Optional configuration settings override.</param>
     /// <returns>A list of distinct AnimeThemes directory paths.</returns>
-    public static List<string> GetAnimeThemesDirectories(IVideoService videoService, bool onlyVfsEnabled = false, bool requireExists = false, IFileSystem? fileSystem = null, RelayConfig? settings = null)
+    public static List<string> GetAnimeThemesDirectories(IVideoService videoService, bool onlyVfsEnabled = false, bool requireExists = false, IFileSystem? fileSystem = null, RelayConfig? settings = null) =>
+        GetRootedOrPerRootDirectories(ResolveAnimeThemesAbsolutePath(settings), ResolveAnimeThemesFolderName(settings), videoService, onlyVfsEnabled, requireExists, fileSystem);
+
+    /// <summary>Returns all active collection image directories across managed folders, or the single configured absolute directory when active.</summary>
+    /// <param name="videoService">Shoko video service.</param>
+    /// <param name="onlyVfsEnabled">When <c>true</c>, restricts per-root lookup to folders eligible for VFS generation.</param>
+    /// <param name="requireExists">When <c>true</c>, filters out directories that do not currently exist on disk.</param>
+    /// <param name="fileSystem">Optional Shoko file system service for long-path-safe directory checks.</param>
+    /// <param name="settings">Optional configuration settings override.</param>
+    /// <returns>A list of distinct collection image directory paths.</returns>
+    public static List<string> GetCollectionImageDirectories(IVideoService videoService, bool onlyVfsEnabled = false, bool requireExists = false, IFileSystem? fileSystem = null, RelayConfig? settings = null) =>
+        GetRootedOrPerRootDirectories(ResolveCollectionImagesAbsolutePath(settings), ResolveCollectionImagesFolderName(settings), videoService, onlyVfsEnabled, requireExists, fileSystem);
+
+    /// <summary>Returns either a configured absolute directory or the matching subfolder inside each managed folder.</summary>
+    /// <param name="absolutePath">Resolved absolute directory path, or <c>null</c> to use per-root subfolders.</param>
+    /// <param name="folderName">Per-root subfolder name.</param>
+    /// <param name="videoService">Shoko video service.</param>
+    /// <param name="onlyVfsEnabled">When <c>true</c>, restricts per-root lookup to folders eligible for VFS generation.</param>
+    /// <param name="requireExists">When <c>true</c>, filters out directories that do not currently exist on disk.</param>
+    /// <param name="fileSystem">Optional Shoko file system service for long-path-safe directory checks.</param>
+    /// <returns>A list of distinct directory paths.</returns>
+    private static List<string> GetRootedOrPerRootDirectories(string? absolutePath, string folderName, IVideoService videoService, bool onlyVfsEnabled, bool requireExists, IFileSystem? fileSystem)
     {
         bool DirectoryExists(string path) => fileSystem?.DirectoryExists(path) ?? Directory.Exists(path);
-        if (ResolveAnimeThemesAbsolutePath(settings) is { } absolutePath)
-            return !requireExists || DirectoryExists(absolutePath) ? [absolutePath] : [];
-
-        string themeFolder = ResolveAnimeThemesFolderName(settings);
-        return [.. GetManagedFolderPaths(videoService, onlyVfsEnabled).Select(root => Path.Combine(root, themeFolder)).Where(path => !requireExists || DirectoryExists(path)).Distinct(PathComparer)];
+        return absolutePath != null
+            ? !requireExists || DirectoryExists(absolutePath)
+                ? [absolutePath]
+                : []
+            : [.. GetManagedFolderPaths(videoService, onlyVfsEnabled).Select(root => Path.Combine(root, folderName)).Where(path => !requireExists || DirectoryExists(path)).Distinct(PathComparer)];
     }
 
     /// <summary>Resolves the absolute Collection Images directory when <see cref="AdvancedConfig.CollectionImagesRootPath"/> is rooted; otherwise <c>null</c>.</summary>

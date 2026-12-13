@@ -132,16 +132,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
                     .GetAllImageCrossReferences(new ImageCrossReferenceFilteringOptions { XrefSource = ServiceRegistration.RelaySource })
                     .Concat(imageManager.GetAllImageCrossReferences(new ImageCrossReferenceFilteringOptions { XrefSource = ServiceRegistration.RelayPlexSource }))
                     .ToList();
-                int purgedCount = 0;
-
-                foreach (var xref in xrefs)
-                {
-                    imageManager.RemoveImageCrossReference(xref);
-                    if (imageManager.GetImageByID(xref.ImageID) is { } oldImage && oldImage.GetCrossReferences().Count == 0 && await imageManager.PurgeImage(oldImage).ConfigureAwait(false))
-                        purgedCount++;
-                }
-
-                return purgedCount;
+                return await PurgeCrossReferencesUnlockedAsync(xrefs).ConfigureAwait(false);
             }
             finally
             {
@@ -400,18 +391,45 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
                 XrefSource = xrefSource,
                 LinkedEntityImages = false,
             };
-            foreach (var xref in entity.GetImageCrossReferences(filterOptions).Where(predicate))
-            {
-                imageManager.RemoveImageCrossReference(xref);
-                // Only purge the underlying image if no other entities are actively referencing it
-                if (imageManager.GetImageByID(xref.ImageID) is { } oldImage && oldImage.GetCrossReferences().Count == 0)
-                    await imageManager.PurgeImage(oldImage).ConfigureAwait(false);
-            }
+            await PurgeCrossReferencesUnlockedAsync(entity.GetImageCrossReferences(filterOptions).Where(predicate)).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
             logger.LogWarning(exception, "ImageSyncService: Failed to purge stale images for entity of type {Type}", entity.GetType().Name);
         }
+    }
+
+    /// <summary>Removes the specified cross-references and purges any orphaned underlying images under <see cref="_imageWriteLock"/>.</summary>
+    /// <param name="xrefs">The cross-references to remove.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The number of orphaned images purged.</returns>
+    private async Task<int> PurgeCrossReferencesAsync(IEnumerable<IImageCrossReference> xrefs, CancellationToken cancellationToken = default)
+    {
+        await _imageWriteLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await PurgeCrossReferencesUnlockedAsync(xrefs).ConfigureAwait(false);
+        }
+        finally
+        {
+            _imageWriteLock.Release();
+        }
+    }
+
+    /// <summary>Removes the specified cross-references and purges any orphaned underlying images without acquiring <see cref="_imageWriteLock"/>.</summary>
+    /// <param name="xrefs">The cross-references to remove.</param>
+    /// <returns>The number of orphaned images purged.</returns>
+    private async Task<int> PurgeCrossReferencesUnlockedAsync(IEnumerable<IImageCrossReference> xrefs)
+    {
+        int purgedCount = 0;
+        foreach (var xref in xrefs)
+        {
+            imageManager.RemoveImageCrossReference(xref);
+            // Only purge the underlying image if no other entities are actively referencing it
+            if (imageManager.GetImageByID(xref.ImageID) is { } oldImage && oldImage.GetCrossReferences().Count == 0 && await imageManager.PurgeImage(oldImage).ConfigureAwait(false))
+                purgedCount++;
+        }
+        return purgedCount;
     }
 
     /// <summary>Uploads an image stream to Shoko under the specified source, links it to the entity, and marks it as preferred.</summary>

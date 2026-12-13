@@ -70,10 +70,27 @@ public static partial class PlexHelper
 
     #region Path & String Utils
 
+    /// <summary>All known hyphenated suffixes for local collection images ordered longest-first for base name extraction.</summary>
+    private static readonly string[] s_collectionImageSuffixes =
+    [
+        .. PlexConstants.CollectionImageConfigs.SelectMany(static config => config.Suffixes).Where(static suffix => !string.IsNullOrEmpty(suffix)).OrderByDescending(static suffix => suffix.Length),
+    ];
+
     /// <summary>Normalizes directory separators to forward slashes and trims trailing slashes for Plex-compatible path comparison.</summary>
     /// <param name="path">The filesystem path to normalize.</param>
     /// <returns>A normalized path string.</returns>
     public static string NormalizePathForPlex(string? path) => string.IsNullOrWhiteSpace(path) ? string.Empty : path.Replace('\\', '/').TrimEnd('/');
+
+    /// <summary>Strips any known collection artwork suffix (such as <c>-poster</c> or <c>-logo</c>) from a filename base.</summary>
+    /// <param name="baseName">The filename without extension.</param>
+    /// <returns>The trimmed base collection name or ID without its artwork suffix.</returns>
+    public static string StripCollectionImageSuffix(string baseName)
+    {
+        foreach (var suffix in s_collectionImageSuffixes)
+            if (baseName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                return baseName[..^suffix.Length].Trim();
+        return baseName;
+    }
 
     /// <summary>Checks if a Plex string value (which mimics a boolean, e.g. "1") represents true.</summary>
     /// <param name="value">The Plex string value to check.</param>

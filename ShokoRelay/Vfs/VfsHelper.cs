@@ -209,5 +209,11 @@ public static partial class VfsHelper
     /// <returns>True if the directory name is a season or specials folder.</returns>
     public static bool IsSeasonSubfolder(string name) => !string.IsNullOrWhiteSpace(name) && SeasonSubfolderRegex().IsMatch(name);
 
+    /// <summary>Determines whether <paramref name="folderName"/> ends with a recognized Plex attachment directory suffix.</summary>
+    /// <param name="folderName">The folder name to inspect.</param>
+    /// <returns><c>true</c> if the folder is an attachment folder; otherwise, <c>false</c>.</returns>
+    public static bool IsAttachmentFolder(string folderName) =>
+        !string.IsNullOrEmpty(folderName) && PlexConstants.LocalMediaAssets.AttachmentFolderSuffixes.Any(suffix => folderName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+
     #endregion
 }

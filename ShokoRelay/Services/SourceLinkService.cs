@@ -69,7 +69,7 @@ public class SourceLinkService(IVideoService videoService, IFileSystem fileSyste
             var linesList = new List<string>();
             await using (var txtStream = fileSystem.OpenFile(fullTxtPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             using (var txtReader = new StreamReader(txtStream))
-                while (await txtReader.ReadLineAsync().ConfigureAwait(false) is { } txtLine)
+                while (await txtReader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } txtLine)
                     linesList.Add(txtLine);
 
             string[] lines = [.. linesList];
@@ -120,17 +120,17 @@ public class SourceLinkService(IVideoService videoService, IFileSystem fileSyste
                         fileSystem.CreateDirectory(destinationDir);
 
                     bool mainLinked = false;
-                    var comparison = VfsShared.PathComparer == StringComparer.OrdinalIgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
                     foreach (var entry in fileSystem.GetFileSystemEntries(sourceDir))
                     {
                         string name = entry.Name;
                         bool isDirectory = entry.IsDirectory;
-                        bool isAttachmentDir = isDirectory && name.StartsWith(sourceBase, comparison) && PlexConstants.LocalMediaAssets.AttachmentFolderSuffixes.Contains(name[sourceBase.Length..]);
-                        bool isSidecarFile = !isDirectory && name.StartsWith(sourceBase, comparison) && (name.Length == sourceBase.Length || !char.IsLetterOrDigit(name[sourceBase.Length]));
+                        bool isAttachmentDir =
+                            isDirectory && name.StartsWith(sourceBase, VfsShared.PathComparison) && PlexConstants.LocalMediaAssets.AttachmentFolderSuffixes.Contains(name[sourceBase.Length..]);
+                        bool isSidecarFile = !isDirectory && name.StartsWith(sourceBase, VfsShared.PathComparison) && (name.Length == sourceBase.Length || !char.IsLetterOrDigit(name[sourceBase.Length]));
 
                         // Logic: Filter for the primary video, any file starting with the base name (guarded against prefix collisions), or the designated attachments folder
-                        if (!name.Equals(Path.GetFileName(fullSource), comparison) && !isSidecarFile && !isAttachmentDir)
+                        if (!name.Equals(Path.GetFileName(fullSource), VfsShared.PathComparison) && !isSidecarFile && !isAttachmentDir)
                             continue;
 
                         string suffix = isDirectory ? "_attach" : name[sourceBase.Length..];
@@ -149,7 +149,7 @@ public class SourceLinkService(IVideoService videoService, IFileSystem fileSyste
                             if (videoService.IsAllowedVideoExtension(targetPath))
                                 dirsToScan.Add(destinationDir);
 
-                            if (name.Equals(Path.GetFileName(fullSource), comparison))
+                            if (name.Equals(Path.GetFileName(fullSource), VfsShared.PathComparison))
                                 mainLinked = true;
                         }
                     }
