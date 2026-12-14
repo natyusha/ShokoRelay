@@ -298,15 +298,16 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
 
     /// <summary>Updates the title, sort title, and summary of a collection.</summary>
     /// <param name="collectionId">Collection ID.</param>
-    /// <param name="title">New title and sort title.</param>
+    /// <param name="title">New title.</param>
+    /// <param name="titleSort">New sort title.</param>
     /// <param name="summary">New summary.</param>
     /// <param name="target">The target Plex library.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True on success.</returns>
-    public Task<bool> UpdateCollectionMetadataAsync(int collectionId, string title, string summary, PlexLibraryTarget target, CancellationToken cancellationToken = default) =>
+    public Task<bool> UpdateCollectionMetadataAsync(int collectionId, string title, string titleSort, string summary, PlexLibraryTarget target, CancellationToken cancellationToken = default) =>
         plexClient.SendActionAsync(
             HttpMethod.Put,
-            $"/library/metadata/{collectionId}?title={Uri.EscapeDataString(title)}&title.locked=1&titleSort={Uri.EscapeDataString(title)}&titleSort.locked=1&summary={Uri.EscapeDataString(summary)}&summary.locked=1",
+            $"/library/metadata/{collectionId}?title={Uri.EscapeDataString(title)}&title.locked=1&titleSort={Uri.EscapeDataString(titleSort)}&titleSort.locked=1&summary={Uri.EscapeDataString(summary)}&summary.locked=1",
             target,
             $"Update metadata for {collectionId}",
             cancellationToken

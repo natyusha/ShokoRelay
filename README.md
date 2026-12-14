@@ -69,7 +69,9 @@ Installation can be completed via Shoko's WebUI (Recommended) or Manually. Both 
   - Once clicked the help button opens a modal containing more information about some of the more complex options
 
 > [!TIP]
-> When using symbolic links (**VFS Generation Mode** set to **Symbolic Links**, or **Automatic** on Linux/macOS) over an SMB share, they may not appear depending on the [Samba Configuration](https://www.samba.org/samba/docs/current/man-html/smb.conf.5.html). An example entry for `smb.conf` that may help to mitigate this is listed below:
+> When using symbolic links (**VFS Generation Mode** set to **Symbolic Links**, or when **Automatic** falls back to symbolic links on Windows), Windows requires **Developer Mode** (or running Shoko Server as Administrator) to create them. See [Microsoft's Developer Mode guide](https://learn.microsoft.com/en-us/windows/advanced-settings/developer-mode) for more details.
+>
+> Over an SMB share, symbolic links may also be hidden depending on the [Samba Configuration](https://www.samba.org/samba/docs/current/man-html/smb.conf.5.html). An example entry for `smb.conf` that may help to mitigate this is listed below:
 >
 > ```ini
 > [global]
@@ -243,7 +245,9 @@ The button in the top right of the "Automation Controls" panel will run all thre
   - This enhanced metadata must be injected manually via Plex's HTTP API instead
 - Click the **Generate Collections** button in the "Quick Actions" section of the dashboard to start this process
 - If **Provider Settings > Advanced > Plex Data Path** is configured this action will also clean up old collection images
-- The Shoko group description (when set and resolved via `SHOKO`) or the primary series description will be used as the collection's summary
+- Manually configured Shoko group descriptions are used as the collection's summary when set, with a fallback to the primary series description (using the configured **Description Language**)
+- Collection sort titles append the primary series alternate title when the collection is inheriting its name from the primary series to make it more easily searchable in Plex
+  - Configuring a sort title for a group in Shoko will override this behaviour and apply it as configured
 - Any collections matching keywords defined under **Provider Settings > Advanced > Collection Exclusions** will be ignored and protected from removal or item unassignment
 - _Requires Plex authentication_
 
@@ -452,7 +456,9 @@ When a series starts with a common title prefix (and `Move Common Series Title P
 
 #### Ambiguous Titles for Episodes
 
-In cases where AniDB uses ambiguous episode titles the series title will be used instead (with the original title appended to it as necessary). The titles considered ambiguous by the provider are governed by the following regex:
+In cases where **Episode 1** uses an ambiguous episode title the series title will be used instead (with the original title appended to it as necessary). The titles considered ambiguous by the provider are as follows: `Complete Movie`, `Music Video`, `OAD`, `OVA`, `Short Movie`, `Special`, `TV Special`, `Web`. This is skipped if the series title already contains the ambiguous title and also removes redundant movie descriptors like `The Movie` / `Motion Picture` when the title is `Complete Movie`.
+
+Additionally, when using AniDB titles (which is recommended) generic episode titles are replaced with the linked TMDB episode title when available. If the title was manually picked in Shoko it will ignore this rule (which is governed by the regex below):
 
 ```regex
 ^(Episode|Volume|Special|Short|(Short )?Movie) [S0]?[1-9][0-9]*$
@@ -463,7 +469,7 @@ In cases where AniDB uses ambiguous episode titles the series title will be used
 
 ### Separate Movie Libraries
 
-If you prefer separate movie libraries (which is not recommended), Shoko Relay provides an opt-in feature to allow this. By enabling **Movie Generation Mode** under **Provider Settings > Advanced**, the plugin will generate a dedicated VFS root for movies (`!ShokoRelayMovieVFS`) alongside the standard unified VFS.
+If you prefer separate movie libraries (which is _not_ recommended), Shoko Relay provides an opt-in feature to allow this. By enabling **Movie Generation Mode** under **Provider Settings > Advanced**, the plugin will generate a dedicated VFS root for movies (`!ShokoRelayMovieVFS`) alongside the standard unified VFS.
 
 #### Caveats
 

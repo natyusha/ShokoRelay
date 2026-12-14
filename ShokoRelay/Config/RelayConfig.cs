@@ -298,6 +298,11 @@ public class RelayConfig
     [DefaultValue(false)]
     public bool AddEveryImage { get; set; } = false;
 
+    /// <summary>Whether to format series and collection sort titles using Shoko WebUI sorting rules.</summary>
+    [Display(Name = "Use Shoko Sort Titles", Description = "Enable to format series and collection sort titles using Shoko's sorting rules")]
+    [DefaultValue(false)]
+    public bool UseShokoSortTitles { get; set; } = false;
+
     /// <summary>The summary sanitization level.</summary>
     [Display(Name = "Summary Mode", Description = "Select the summary sanitization level")]
     [DefaultValue(SummaryMode.FullySanitize)]

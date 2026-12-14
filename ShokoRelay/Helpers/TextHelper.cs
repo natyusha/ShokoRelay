@@ -250,7 +250,7 @@ public static partial class TextHelper
     /// <returns>The matched title value, or <c>null</c> if no match was found.</returns>
     private static string? TryMatchTitleByLanguage(IWithTitles item, string language, ref List<ITitle>? titles, ref TitleSelection? baseSelection)
     {
-        titles ??= [.. item.Titles.Where(title => title.Type != TitleType.Short)];
+        titles ??= [.. item.Titles.Where(static title => title.Type is not (TitleType.Short or TitleType.Sort))];
 
         if (TextManager != null && language.TryGetTitleLanguage(out var targetLanguage))
         {
@@ -362,6 +362,84 @@ public static partial class TextHelper
         );
     }
 
+    /// <summary>Formats a title using Shoko WebUI sorting rules (stripping leading articles and punctuation, folding Latin accents, and prefixing non-A-Z starts with <c>#</c>).</summary>
+    /// <param name="title">The display title to convert into a sortable string.</param>
+    /// <returns>The formatted sort title string.</returns>
+    public static string FormatShokoSortTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+            return string.Empty;
+
+        string working = title.Trim();
+        while (working.Length > 0)
+        {
+            int letterOrDigitIndex = 0;
+            while (letterOrDigitIndex < working.Length && !char.IsLetterOrDigit(working[letterOrDigitIndex]))
+                letterOrDigitIndex++;
+
+            if (letterOrDigitIndex > 0)
+            {
+                working = working[letterOrDigitIndex..].TrimStart();
+                continue;
+            }
+
+            int articleLength =
+                working.StartsWith("The ", StringComparison.OrdinalIgnoreCase) ? 4
+                : working.StartsWith("An ", StringComparison.OrdinalIgnoreCase) ? 3
+                : working.StartsWith("A ", StringComparison.OrdinalIgnoreCase) ? 2
+                : 0;
+            if (articleLength > 0)
+            {
+                working = working[articleLength..].TrimStart();
+                continue;
+            }
+
+            break;
+        }
+
+        if (working.Length == 0)
+            return $"#{title.Trim()}";
+
+        // Fold diacritics on Latin characters only so non-Latin scripts preserve their combining marks
+        var foldedBuilder = new StringBuilder(working.Length);
+        bool previousWasLatin = false;
+        foreach (char character in working.Normalize(NormalizationForm.FormD))
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(character) == UnicodeCategory.NonSpacingMark && previousWasLatin)
+                continue;
+
+            foldedBuilder.Append(character);
+            previousWasLatin = character is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z');
+        }
+
+        string folded = foldedBuilder.ToString().Normalize(NormalizationForm.FormC).Trim();
+        return folded.Length == 0 ? $"#{title.Trim()}"
+            : char.IsAsciiLetter(folded[0]) ? folded
+            : $"#{folded}";
+    }
+
+    /// <summary>Returns an explicitly stored (non-synthesized) Shoko sort title for <paramref name="item"/> when present.</summary>
+    /// <param name="item">The metadata entry to inspect.</param>
+    /// <returns>The trimmed manual sort title, or <c>null</c> if none is configured.</returns>
+    public static string? GetManualSortTitle(IWithTitles? item)
+    {
+        if (item == null)
+            return null;
+
+        var sortTitle = TextManager != null ? TextManager.GetSortTitle(item) : item.SortTitle;
+        return !sortTitle.IsSynthesized && !string.IsNullOrWhiteSpace(sortTitle.Value) ? sortTitle.Value.Trim() : null;
+    }
+
+    /// <summary>Appends an optional alternate title for Plex searchability when distinct from both the display title and resolved base sort title.</summary>
+    /// <param name="baseSortTitle">The resolved base sort title.</param>
+    /// <param name="displayTitle">The visible display title.</param>
+    /// <param name="altTitle">Optional alternate language title.</param>
+    /// <returns>The combined Plex <c>titleSort</c> string.</returns>
+    public static string AppendAltSortTitle(string baseSortTitle, string displayTitle, string? altTitle) =>
+        string.IsNullOrWhiteSpace(altTitle) || string.Equals(baseSortTitle, altTitle, StringComparison.OrdinalIgnoreCase) || string.Equals(displayTitle, altTitle, StringComparison.OrdinalIgnoreCase)
+            ? baseSortTitle
+            : $"{baseSortTitle} – {altTitle}";
+
     /// <summary>Attempts to resolve an item's description for a single language token without falling back to the default preferred overview.</summary>
     /// <param name="item">Object that exposes an Overviews collection.</param>
     /// <param name="language">The single language code to evaluate.</param>
@@ -405,33 +483,46 @@ public static partial class TextHelper
         return null;
     }
 
-    /// <summary>Resolves and sanitizes a Shoko group description per <see cref="RelayConfig.DescriptionLanguage"/>, using the group overview for <c>SHOKO</c> and its primary series otherwise.</summary>
+    /// <summary>Resolves and sanitizes a Shoko group description, prioritizing an explicit Shoko group description before falling back to the primary series.</summary>
     /// <param name="group">The Shoko group.</param>
     /// <param name="primarySeries">Optional pre-resolved primary series of the group.</param>
     /// <returns>The sanitized collection summary string.</returns>
     public static string ResolveCollectionDescription(IShokoGroup group, ISeries? primarySeries = null)
     {
-        IReadOnlyList<IText>? overviews = null;
-        OverviewSelection? baseSelection = null;
-        IReadOnlyList<IText>? movieOverviews = null;
-        OverviewSelection? movieSelection = null;
-        return SummarySanitizer(
-            ResolveCollectionText(
-                group,
-                primarySeries,
-                !string.IsNullOrWhiteSpace(group.PreferredOverview?.Value) ? group.PreferredOverview.Value : null,
-                Settings.DescriptionLanguage,
-                (series, language) =>
-                    TryMatchDescriptionByLanguage(series, language, ref overviews, ref baseSelection)
-                    ?? (
-                        (series as IShokoSeries)?.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault() is { } linkedMovie
-                            ? TryMatchDescriptionByLanguage(linkedMovie, language, ref movieOverviews, ref movieSelection)
-                            : null
-                    ),
-                series => series.PreferredOverview?.Value
-            ),
-            Settings.SummaryMode
-        );
+        if (group.HasCustomOverview && !string.IsNullOrWhiteSpace(group.PreferredOverview?.Value))
+        {
+            string customSummary = SummarySanitizer(group.PreferredOverview.Value, Settings.SummaryMode);
+            if (!string.IsNullOrWhiteSpace(customSummary))
+                return customSummary;
+        }
+
+        var resolvedPrimary = primarySeries ?? ResolvePrimarySeries(group);
+        if (resolvedPrimary == null)
+            return string.Empty;
+
+        var shokoPrimary = resolvedPrimary as IShokoSeries;
+        var tmdbSeries = shokoPrimary?.GetLinkedSeries(MetadataSource.TMDB).FirstOrDefault();
+        var tmdbMovie = shokoPrimary?.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault();
+        return GetSanitizedDescription(resolvedPrimary, tmdbMovie, tmdbSeries);
+    }
+
+    /// <summary>Resolves the Plex <c>titleSort</c> for a collection, honouring manual Shoko sort titles, <see cref="RelayConfig.UseShokoSortTitles"/>, and inherited primary-series alternate titles.</summary>
+    /// <param name="group">The Shoko group, or <c>null</c> for standalone multi-part movie collections.</param>
+    /// <param name="primarySeries">The primary series associated with the collection.</param>
+    /// <param name="collectionTitle">The resolved collection display title.</param>
+    /// <param name="primaryAltTitle">Optional pre-resolved alternate title from the primary series.</param>
+    /// <returns>The resolved Plex collection sort title string.</returns>
+    public static string ResolveCollectionSortTitle(IShokoGroup? group, ISeries? primarySeries, string collectionTitle, string? primaryAltTitle = null)
+    {
+        bool inheritsPrimaryTitle = group == null || !group.HasCustomTitle;
+        string? manualSort = GetManualSortTitle(group) ?? (inheritsPrimaryTitle ? GetManualSortTitle(primarySeries) : null);
+        string baseSort = manualSort ?? (Settings.UseShokoSortTitles ? FormatShokoSortTitle(collectionTitle) : collectionTitle);
+
+        string? altTitle = null;
+        if (inheritsPrimaryTitle && primarySeries != null)
+            altTitle = !string.IsNullOrWhiteSpace(primaryAltTitle) ? primaryAltTitle : ResolveFullSeriesTitles(primarySeries).OriginalTitle;
+
+        return AppendAltSortTitle(baseSort, collectionTitle, altTitle);
     }
 
     /// <summary>Resolves a group-level text value by evaluating configured language priorities against the group's own text on <c>SHOKO</c> and its primary series for other languages.</summary>
@@ -519,7 +610,7 @@ public static partial class TextHelper
         return FirstSanitizedPreferred();
     }
 
-    /// <summary>Determine display, sortable, and original titles for a series based on preferences and prefix reordering settings.</summary>
+    /// <summary>Determine display, sortable, and original titles for a series based on preferences, manual Shoko sort titles, and prefix reordering settings.</summary>
     /// <param name="series">The Shoko series metadata.</param>
     /// <param name="tmdbMovie">Optional linked TMDB movie metadata used as a per-language fallback when the series lacks a requested language title.</param>
     /// <returns>A tuple of (DisplayTitle, SortTitle, OriginalTitle).</returns>
@@ -542,8 +633,9 @@ public static partial class TextHelper
                 ? null
                 : alternateTitle;
 
-        // Append Alternate to Sort Title to make it searchable in Plex UI
-        string sortTitle = string.IsNullOrWhiteSpace(finalAlternate) ? display : $"{display} – {finalAlternate}";
+        // Resolve base sort title from Shoko manual override or Shoko sort formatting, then append Alternate Title for Plex searchability
+        string baseSort = GetManualSortTitle(series) ?? (Settings.UseShokoSortTitles ? FormatShokoSortTitle(display) : display);
+        string sortTitle = AppendAltSortTitle(baseSort, display, finalAlternate);
 
         return (display, sortTitle, finalAlternate);
     }

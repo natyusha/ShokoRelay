@@ -707,6 +707,11 @@
             <h3>Metadata</h3>
             <h4>Metadata Refresh Required</h4>
             <small>Every provider setting that is listed under this section requires a metadata refresh in Plex to take effect.</small>
+            <h4>Use Shoko Sort Titles</h4>
+            <small>
+              Formats series and collection sort titles using Shoko's sorting rules (stripping leading articles/punctuation and grouping non-A–Z starts under <code>#</code>) while preserving appended alternate
+              titles. Manually configured sort titles set on series or group in Shoko are always used regardless of this setting.
+            </small>
             <h4>Tag Weights</h4>
             <small>
               Many tags on AniDB use a
@@ -731,8 +736,8 @@
             </small>
             <h4>Description Language</h4>
             <small>
-              When set to <code>SHOKO</code>, collections will use the corresponding Shoko group description. Specifying any other language code (or the absence of a configured group description) resolves the
-              collection description from the group's primary series instead.
+              An explicit Shoko group description (<code>HasCustomDescription</code>) is always used for collections when set; otherwise the collection description resolves from the group's primary series using
+              this language priority.
             </small>
             <h4>Collection Title Language</h4>
             <small>
@@ -773,9 +778,11 @@
             <h4>VFS Generation Mode</h4>
             <small>
               Generally, symlinks are the best choice here but users with Plex running on Windows (who use local files that are not shared over a network) may experience issues with them and Plex's scanner. To
-              mitigate this, "Automatic" uses hard links when Shoko Server is running on Windows and symbolic links on other operating systems. If your Shoko Server is on Windows, but you know symlinks will
-              work for your setup (because the files are not stored locally), setting this option to "Symbolic Links" is recommended. Conversely, if your Shoko Server is not on Windows, but is creating links
-              for files that a Plex Server on Windows will consume locally, you should set this option to "Hard Links".
+              mitigate this, "Automatic" uses hard links on Windows for local volumes and automatically falls back to relative symbolic links for network shares or cross-volume targets (which requires
+              <a href="https://learn.microsoft.com/en-us/windows/advanced-settings/developer-mode" target="_blank" rel="noopener noreferrer">Windows Developer Mode</a>
+              or Administrator privileges), while using symbolic links on other operating systems. If your Shoko Server is on Windows, but you know symlinks will work for your setup (because the files are not
+              stored locally), setting this option to "Symbolic Links" is recommended. Conversely, if your Shoko Server is not on Windows, but is creating links for files that a Plex Server on Windows will
+              consume locally, you should set this option to "Hard Links".
             </small>
             <h4>Sidecar Watch Mode</h4>
             <small>

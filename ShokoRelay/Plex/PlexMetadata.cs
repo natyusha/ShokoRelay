@@ -190,7 +190,7 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
             ["title"]                 = title,
             ["thumb"]                 = GetCollectionImageUrl(group, primarySeries, ImageEntityType.Primary, Settings.TmdbImageLanguage),
             ["art"]                   = GetCollectionImageUrl(group, primarySeries, ImageEntityType.Backdrop, Settings.TmdbImageLanguage),
-            ["titleSort"]             = title,
+            ["titleSort"]             = TextHelper.ResolveCollectionSortTitle(group, primarySeries, title),
             ["summary"]               = TextHelper.ResolveCollectionDescription(group, primarySeries),
             ["Image"]                 = GenerateCollectionImageArray(group, primarySeries, title, Settings.AddEveryImage, Settings.TmdbImageLanguage), // This is not part of Plex's OpenAPI spec and is a placeholder
         };
@@ -346,6 +346,10 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
 
         var (movieDisplayTitle, _, movieOriginalTitle) = tmdbMovie != null && tmdbMovie.ID != context.TmdbMovie?.ID ? TextHelper.ResolveFullSeriesTitles(series, tmdbMovie) : context.Titles;
         string title = ResolveMovieTitle(episode, series, tmdbMovie, isStandaloneMovie: true, seriesTitle: movieDisplayTitle, isMultiEpisodeFile: isMultiEpisodeMovie);
+        string baseMovieSort = (!isMultiEpisodeMovie ? TextHelper.GetManualSortTitle(episode) : null)
+            ?? TextHelper.GetManualSortTitle(series)
+            ?? (settings.UseShokoSortTitles ? TextHelper.FormatShokoSortTitle(title) : title);
+        string movieTitleSort = TextHelper.AppendAltSortTitle(baseMovieSort, title, movieOriginalTitle);
         string? originallyAvailableAt = episode.AirDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             ?? tmdbMovie?.ReleaseDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             ?? series.AirDate?.ToDateOnly().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -379,7 +383,7 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
             ["art"]                   = artUrl,
             ["contentRating"]         = rating,
             ["originalTitle"]         = movieOriginalTitle,
-            ["titleSort"]             = string.IsNullOrWhiteSpace(movieOriginalTitle) ? title : $"{title} – {movieOriginalTitle}",
+            ["titleSort"]             = movieTitleSort,
             ["year"]                  = episode.AirDate?.Year ?? tmdbMovie?.ReleaseDate?.Year ?? series.AirDate?.Year,
             ["summary"]               = isMultiEpisodeMovie ? TextHelper.GetSanitizedDescription(series, tmdbMovie, tmdbSeries) : TextHelper.GetSanitizedDescription(episode, series, tmdbMovie, tmdbSeries),
             ["isAdult"]               = isAdult,

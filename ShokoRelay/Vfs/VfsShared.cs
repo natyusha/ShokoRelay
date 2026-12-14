@@ -165,14 +165,18 @@ internal static partial class VfsShared
                         logger.LogDebug("VFS: Hardlink created -> '{Link}' in {Elapsed}ms", destination, stopwatch.ElapsedMilliseconds);
                     return true;
                 }
-                catch (IOException)
+                catch (IOException ioException)
                 {
                     string? sourceVolume = fileSystem!.GetFileStat(effectiveSource)?.Identity.VolumeID;
                     string? destinationVolume = !string.IsNullOrWhiteSpace(linkDir) ? fileSystem.GetDirectoryStat(linkDir)?.Identity.VolumeID : null;
-                    if (sourceVolume == null || destinationVolume == null || string.Equals(sourceVolume, destinationVolume, StringComparison.OrdinalIgnoreCase))
+                    bool isUnsupportedVolume =
+                        (!string.IsNullOrWhiteSpace(linkDir) && fileSystem.GetVolumeMount(linkDir)?.Kind == VolumeKind.Network)
+                        || fileSystem.GetVolumeMount(effectiveSource)?.Kind == VolumeKind.Network
+                        || ioException.HResult is unchecked((int)0x80070032) or unchecked((int)0x80070001); // ERROR_NOT_SUPPORTED / ERROR_INVALID_FUNCTION
+                    if (!isUnsupportedVolume && (sourceVolume == null || destinationVolume == null || string.Equals(sourceVolume, destinationVolume, StringComparison.OrdinalIgnoreCase)))
                         throw;
 
-                    logger.LogDebug("VFS: Hardlink skipped across volumes; falling back to symlink -> '{Link}'", destination);
+                    logger.LogDebug("VFS: Hardlink skipped ({Reason}); falling back to symlink -> '{Link}'", isUnsupportedVolume ? "network or unsupported volume" : "across volumes", destination);
                 }
 
             if (fileSystem != null)
@@ -192,12 +196,21 @@ internal static partial class VfsShared
         }
         catch (Exception exception)
         {
-            logger.LogWarning("VFS: Link creation failed -> {Link}: {Message}", destination, exception.Message);
+            string message = IsWindowsSymlinkPrivilegeError(exception)
+                ? $"{exception.Message} (Windows requires Developer Mode or Administrator privileges to create symbolic links: https://learn.microsoft.com/en-us/windows/advanced-settings/developer-mode)"
+                : exception.Message;
+            logger.LogWarning("VFS: Link creation failed -> {Link}: {Message}", destination, message);
             logger.LogDebug(exception, "VFS: Link creation stack trace -> {Link}", destination);
-            onError?.Invoke(exception.Message);
+            onError?.Invoke(message);
             return false;
         }
     }
+
+    /// <summary>Determines whether <paramref name="exception"/> indicates Windows rejected symbolic link creation due to missing <c>SeCreateSymbolicLinkPrivilege</c>.</summary>
+    /// <param name="exception">The exception thrown while creating a symbolic link.</param>
+    /// <returns><c>true</c> if the failure is a Windows symlink privilege error; otherwise, <c>false</c>.</returns>
+    private static bool IsWindowsSymlinkPrivilegeError(Exception exception) =>
+        OperatingSystem.IsWindows() && (exception.HResult == unchecked((int)0x80070522) || exception.Message.Contains("privilege", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Deletes a symbolic link without following its target, handling Windows directory symlinks safely.</summary>
     /// <param name="fileSystem">Shoko file system service.</param>

@@ -295,8 +295,11 @@ public class CollectionService(
                                 {
                                     var group = metadataService.GetShokoGroupByID(series!.TopLevelGroupID);
                                     var primarySeries = TextHelper.ResolvePrimarySeries(group) ?? series!;
-                                    var summary = group != null ? TextHelper.ResolveCollectionDescription(group, primarySeries) : TextHelper.GetSanitizedDescription(primarySeries);
-                                    await plexCollections.UpdateCollectionMetadataAsync(collectionId, collectionName, summary, target, cancellationToken).ConfigureAwait(false);
+                                    var titleSort = TextHelper.ResolveCollectionSortTitle(group, primarySeries, collectionName);
+                                    var tmdbSeries = primarySeries.GetLinkedSeries(MetadataSource.TMDB).FirstOrDefault();
+                                    var tmdbMovie = primarySeries.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault();
+                                    var summary = group != null ? TextHelper.ResolveCollectionDescription(group, primarySeries) : TextHelper.GetSanitizedDescription(primarySeries, tmdbMovie, tmdbSeries);
+                                    await plexCollections.UpdateCollectionMetadataAsync(collectionId, collectionName, titleSort, summary, target, cancellationToken).ConfigureAwait(false);
                                 }
 
                                 foreach (var (prefix, suffix, suffixes, label, defaultFallback) in PlexConstants.CollectionImageConfigs)

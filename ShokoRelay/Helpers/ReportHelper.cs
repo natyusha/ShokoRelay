@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using ShokoRelay.AnimeThemes;
 using ShokoRelay.Controllers;
@@ -291,6 +292,7 @@ public static partial class ReportHelper
 
         var stats = new Dictionary<string, object>
         {
+            ["Operating System"] = RuntimeInformation.OSDescription,
             ["Elapsed Time"] = $"{result.TotalElapsed.TotalSeconds:F2}s",
             ["VFS Generation Mode"] = linkModeDisplay,
             ["Movie Generation Mode"] = modeName,
@@ -304,6 +306,21 @@ public static partial class ReportHelper
             stats["Skipped Managed Folders"] = skippedFolders.Count;
 
         var items = new List<string>();
+        if (
+            OperatingSystem.IsWindows()
+            && (
+                vfsMode == VfsGenerationMode.SymbolicLinks
+                || !VfsShared.ShouldUseHardLinks()
+                || result.Errors.Any(static error => error.Contains("Developer Mode", StringComparison.OrdinalIgnoreCase) || error.Contains("privilege", StringComparison.OrdinalIgnoreCase))
+            )
+        )
+        {
+            items.Add("Windows Symbolic Link Notice:");
+            items.Add("  Creating symbolic links on Windows requires Developer Mode or Administrator privileges.");
+            items.Add("  Enable Developer Mode: https://learn.microsoft.com/en-us/windows/advanced-settings/developer-mode");
+            items.Add("");
+        }
+
         if (result.SkippedFolders is { Count: > 0 } skippedManagedFolders)
         {
             items.Add("Skipped Managed Folders:");
