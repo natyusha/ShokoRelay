@@ -67,7 +67,7 @@ public class SyncToShoko(
         var appliedWatchedIds = new HashSet<(int ShokoUserId, int EpisodeId)>();
         var appliedProgressIds = new HashSet<(int ShokoUserId, int EpisodeId)>();
         var appliedRatedIds = new HashSet<(int ShokoUserId, int EpisodeId)>();
-        var tokenCache = new SyncHelper.PlexUserTokenCache();
+        var tokenCache = new SyncUserHelper.PlexUserTokenCache();
         var shokoUserLookup = new Dictionary<string, IUser?>(StringComparer.OrdinalIgnoreCase);
         var resolvedUsers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var unresolvedUsers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -172,14 +172,14 @@ public class SyncToShoko(
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var (targetIncludeAdmin, adminBucketName, targetAdminShokoUser, targetExtraUsers) = SyncHelper.ResolveTargetUsers(configProvider, userType, target, hasMultipleAccounts);
+            var (targetIncludeAdmin, adminBucketName, targetAdminShokoUser, targetExtraUsers) = SyncUserHelper.ResolveTargetUsers(configProvider, userType, target, hasMultipleAccounts);
             if (!targetIncludeAdmin && targetExtraUsers.Count == 0)
             {
                 targetStages.NextStage();
                 continue;
             }
 
-            var (userBuckets, newResult) = await SyncHelper
+            var (userBuckets, newResult) = await SyncUserHelper
                 .FetchUserBucketsAsync(
                     plexAuth,
                     plexClient,
@@ -210,7 +210,7 @@ public class SyncToShoko(
 
                 if (progressIncludeAdmin || progressExtraUsers.Count > 0)
                 {
-                    var (progressBuckets, progressResult) = await SyncHelper
+                    var (progressBuckets, progressResult) = await SyncUserHelper
                         .FetchUserBucketsAsync(
                             plexAuth,
                             plexClient,
@@ -250,7 +250,7 @@ public class SyncToShoko(
             {
                 string userName = bucket.Name;
                 var items = bucket.Items;
-                if (SyncHelper.ResolveTargetShokoUser(userService, defaultUser, bucket.ShokoUsername, userName, shokoUserLookup, ref result, logger) is not { } targetShokoUser)
+                if (SyncUserHelper.ResolveTargetShokoUser(userService, defaultUser, bucket.ShokoUsername, userName, shokoUserLookup, ref result, logger) is not { } targetShokoUser)
                 {
                     bucketStages.NextStage();
                     continue;
@@ -475,7 +475,7 @@ public class SyncToShoko(
             targetStages.NextStage();
         }
         targetStages.Complete();
-        return SyncHelper.RecordUnresolvedUserErrors(result, unresolvedUsers, resolvedUsers, logger);
+        return SyncUserHelper.RecordUnresolvedUserErrors(result, unresolvedUsers, resolvedUsers, logger);
     }
 
     #endregion
@@ -493,7 +493,7 @@ public class SyncToShoko(
         PlexClient plexClient,
         PlexLibraryTarget target,
         string userName,
-        SyncHelper.PlexUserTokenCache tokenCache,
+        SyncUserHelper.PlexUserTokenCache tokenCache,
         CancellationToken cancellationToken = default
     )
     {
@@ -508,8 +508,8 @@ public class SyncToShoko(
             return cachedId;
 
         string accountKey = string.IsNullOrWhiteSpace(target.AccountId) ? "primary" : target.AccountId;
-        var homeUser = SyncHelper.FindHomeUser(tokenCache.HomeUsersByAccount.GetValueOrDefault(accountKey), userName);
-        var matchedFriend = SyncHelper.FindFriendUser(tokenCache.FriendsByAccount.GetValueOrDefault(accountKey), userName);
+        var homeUser = SyncUserHelper.FindHomeUser(tokenCache.HomeUsersByAccount.GetValueOrDefault(accountKey), userName);
+        var matchedFriend = SyncUserHelper.FindFriendUser(tokenCache.FriendsByAccount.GetValueOrDefault(accountKey), userName);
 
         int? resolvedId = null;
         if (!string.IsNullOrWhiteSpace(target.ServerUrl))
@@ -538,7 +538,7 @@ public class SyncToShoko(
             !resolvedId.HasValue
             && !string.IsNullOrWhiteSpace(target.ServerId)
             && tokenCache.SharedServersByServer.TryGetValue(target.ServerId, out var sharedUsers)
-            && SyncHelper.FindSharedServerUser(sharedUsers, userName, matchedFriend) is { } sharedMatch
+            && SyncUserHelper.FindSharedServerUser(sharedUsers, userName, matchedFriend) is { } sharedMatch
             && int.TryParse(sharedMatch.UserId, out int sharedUserId)
             && sharedUserId > 0
         )

@@ -40,7 +40,7 @@ public class PurgeMissingAction(ShokoImportService shokoImportService, PlexClien
             ShokoRelayConstants.TaskShokoPurgeMissing,
             VfsShared.VfsLock,
             () => ActionScheduleHelper.RunPurgeMissingAsync(shokoImportService, plexClient, dryRun: false, trashOnly: false, threshold: null, progress, token),
-            ReportHelper.BuildPurgeMissingReport,
+            Report.BuildPurgeMissingReport,
             progress,
             logger,
             token

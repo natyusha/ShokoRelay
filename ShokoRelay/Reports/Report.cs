@@ -1,9 +1,9 @@
 using System.Text;
 
-namespace ShokoRelay.Helpers;
+namespace ShokoRelay.Reports;
 
 /// <summary>Utility methods for writing plugin-specific diagnostic reports and CSV summaries.</summary>
-public static partial class ReportHelper
+public static partial class Report
 {
     #region Report Storage
 

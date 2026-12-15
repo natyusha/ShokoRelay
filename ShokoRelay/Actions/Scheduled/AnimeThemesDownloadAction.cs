@@ -43,7 +43,7 @@ public class AnimeThemesDownloadAction(AnimeThemesWebmDownloader webmDownloader,
             ShokoRelayConstants.TaskAtWebmDownload,
             webmDownloader.DownloadLock,
             () => webmDownloader.DownloadAsync(new AnimeThemesWebmQuery(null, null, null, Recent: 10), token, progress),
-            ReportHelper.BuildWebmDownloadReport,
+            Report.BuildWebmDownloadReport,
             progress,
             logger,
             token

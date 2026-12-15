@@ -39,7 +39,7 @@ public class AuditVfsAction(VfsBuilder vfsBuilder, ILogger<AuditVfsAction> logge
             ShokoRelayConstants.TaskVfsAudit,
             VfsShared.VfsLock,
             () => Task.Run(() => vfsBuilder.Audit(token, _progress), token),
-            ReportHelper.BuildVfsAuditReport,
+            Report.BuildVfsAuditReport,
             _progress,
             logger,
             token

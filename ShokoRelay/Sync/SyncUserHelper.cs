@@ -3,7 +3,8 @@ using Shoko.Abstractions.User.Services;
 
 namespace ShokoRelay.Sync;
 
-public static partial class SyncHelper
+/// <summary>Provides helper methods for discovering, authenticating, and mapping Plex users (Admin, Home, Friend, and Shared) to Shoko accounts during watch-state synchronization.</summary>
+public static class SyncUserHelper
 {
     #region User Cache & Models
 
@@ -101,7 +102,7 @@ public static partial class SyncHelper
     /// <param name="plexAuth">Plex authentication service.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The resolved Plex admin username, or <c>null</c> if unavailable.</returns>
-    private static async Task<string?> GetOrRefreshAdminUsernameAsync(ConfigProvider configProvider, PlexAuth plexAuth, CancellationToken cancellationToken = default)
+    public static async Task<string?> GetOrRefreshAdminUsernameAsync(ConfigProvider configProvider, PlexAuth plexAuth, CancellationToken cancellationToken = default)
     {
         string? adminUsername = configProvider.GetAdminUsername();
         if (string.IsNullOrWhiteSpace(adminUsername) && configProvider.GetUserMappingEntries().Count > 0)
@@ -148,7 +149,7 @@ public static partial class SyncHelper
         {
             string message = $"Mapped Shoko user '{mappedUsername}' not found for Plex user '{plexUserName}'";
             logger.LogWarning("WatchedSyncService: {Message}", message);
-            result = RecordError(result, result.PerUser, plexUserName, message);
+            result = SyncHelper.RecordError(result, result.PerUser, plexUserName, message);
         }
         return resolved;
     }
@@ -158,7 +159,7 @@ public static partial class SyncHelper
     /// <param name="userType">Active sync user mode.</param>
     /// <param name="adminUsername">Optional resolved Plex admin username.</param>
     /// <returns>A tuple indicating whether admin is included and the list of extra Plex users to fetch.</returns>
-    private static (bool IncludeAdmin, string? AdminShokoUser, List<(string Name, string? Pin, string? ShokoUser)> ExtraUsers) ResolveActiveSyncUsers(
+    public static (bool IncludeAdmin, string? AdminShokoUser, List<(string Name, string? Pin, string? ShokoUser)> ExtraUsers) ResolveActiveSyncUsers(
         ConfigProvider configProvider,
         SyncUserType userType,
         string? adminUsername
@@ -417,7 +418,7 @@ public static partial class SyncHelper
                 string errorDetail = PlexClient.FormatNetworkError(exception);
                 string message = $"Failed to fetch {typeLabel} for Plex user '{adminBucketName}' in '{target.Title}' on '{target.ServerName}'";
                 logger?.LogWarning("WatchedSyncService: {Message} -> {Error}", message, errorDetail);
-                result = RecordError(result, result.PerUser, adminBucketName, $"{message} -> {errorDetail}");
+                result = SyncHelper.RecordError(result, result.PerUser, adminBucketName, $"{message} -> {errorDetail}");
 
                 // Abort remaining user lookups against this target if the Plex server itself is unreachable or timed out
                 if (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
@@ -439,7 +440,7 @@ public static partial class SyncHelper
                     EnsurePerUserBucket(result.PerUser, name);
                     string message = $"Could not resolve Plex access token for configured user '{name}' on '{target.ServerName}'";
                     logger?.LogWarning("WatchedSyncService: {Message}", message);
-                    result = RecordError(result, result.PerUser, name, message);
+                    result = SyncHelper.RecordError(result, result.PerUser, name, message);
                     continue;
                 }
 
@@ -467,7 +468,7 @@ public static partial class SyncHelper
                 string errorDetail = PlexClient.FormatNetworkError(exception);
                 string message = $"Failed to fetch {typeLabel} for Plex user '{name}' in '{target.Title}' on '{target.ServerName}'";
                 logger?.LogWarning("WatchedSyncService: {Message} -> {Error}", message, errorDetail);
-                result = RecordError(result, result.PerUser, name, $"{message} -> {errorDetail}");
+                result = SyncHelper.RecordError(result, result.PerUser, name, $"{message} -> {errorDetail}");
 
                 if (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
                     break;
@@ -490,7 +491,7 @@ public static partial class SyncHelper
                 EnsurePerUserBucket(result.PerUser, missingUser);
                 string message = $"Could not resolve Plex access token for configured user '{missingUser}' on '{serverName}'";
                 logger.LogWarning("WatchedSyncService: {Message}", message);
-                result = RecordError(result, result.PerUser, missingUser, message);
+                result = SyncHelper.RecordError(result, result.PerUser, missingUser, message);
             }
 
         return result;

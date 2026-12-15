@@ -29,7 +29,7 @@ public sealed class AtMapBuildJob(AnimeThemesMapping atMapping, IJobCancellation
         ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskAtMapBuild,
             $"{ShokoRelayConstants.TaskAtMapBuild}.report",
-            ReportHelper.BuildAtVfsMapReport,
+            Report.BuildAtVfsMapReport,
             () => atMapping.BuildMappingFileAsync(CancellationToken, Progress),
             semaphore: atMapping.MapBuildLock
         );
@@ -86,7 +86,7 @@ public sealed class AtWebmDownloadJob(AnimeThemesWebmDownloader webmDownloader, 
         ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskAtWebmDownload,
             $"{ShokoRelayConstants.TaskAtWebmDownload}.report",
-            ReportHelper.BuildWebmDownloadReport,
+            Report.BuildWebmDownloadReport,
             () => webmDownloader.DownloadAsync(new AnimeThemesWebmQuery(Name, Year, Season, Recent, Force, Destination), CancellationToken, Progress),
             semaphore: webmDownloader.DownloadLock
         );
@@ -138,7 +138,7 @@ public sealed class AtMp3BatchJob(AnimeThemesMp3Generator mp3Generator, IJobCanc
         ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskAtMp3Build,
             $"{ShokoRelayConstants.TaskAtMp3Build}.report",
-            ReportHelper.BuildAtMp3Report,
+            Report.BuildAtMp3Report,
             () => mp3Generator.ProcessBatchAsync(new AnimeThemesMp3Query(FolderPath, Slug, Offset, Batch: true, Force, Seasonal), CancellationToken, Progress),
             result => result.Items.Any(item => item.Status == "cancelled"),
             semaphore: VfsShared.VfsLock
@@ -166,7 +166,7 @@ public sealed class AtMp3AuditJob(AnimeThemesMp3Generator mp3Generator, IJobCanc
         ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskAtMp3Audit,
             $"{ShokoRelayConstants.TaskAtMp3Audit}.report",
-            ReportHelper.BuildAtMp3AuditReport,
+            Report.BuildAtMp3AuditReport,
             () => mp3Generator.AuditAsync(CancellationToken, Progress),
             semaphore: mp3Generator.AuditLock
         );

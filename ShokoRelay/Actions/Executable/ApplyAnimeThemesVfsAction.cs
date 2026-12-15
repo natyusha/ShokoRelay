@@ -44,7 +44,7 @@ public class ApplyAnimeThemesVfsAction(AnimeThemesMapping atMapping, ConfigProvi
             ShokoRelayConstants.TaskAtVfsBuild,
             VfsShared.VfsLock,
             () => atMapping.ApplyMappingAsync(null, token, _progress),
-            (builder, report) => ReportHelper.BuildAtVfsBuildReport(builder, report, []),
+            (builder, report) => Report.BuildAtVfsBuildReport(builder, report, []),
             _progress,
             logger,
             token

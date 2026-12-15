@@ -99,7 +99,7 @@ public abstract class RelayJobBase(IJobCancellationAccessor cancellation, IJobPr
             Progress.Report(0);
 
             TResult result = await executeAsync().ConfigureAwait(false);
-            ReportHelper.WriteReport(reportFileName, result, reportBuilder, logger);
+            Report.WriteReport(reportFileName, result, reportBuilder, logger);
             wroteReport = true;
 
             bool cancelled = isCancelled?.Invoke(result) == true || CancellationToken.IsCancellationRequested;

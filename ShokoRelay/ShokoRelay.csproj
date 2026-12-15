@@ -22,6 +22,7 @@
     <Using Include="Shoko.Abstractions.Utilities" />
     <Using Include="Shoko.Abstractions.Metadata" />
     <Using Include="ShokoRelay.Helpers" />
+    <Using Include="ShokoRelay.Reports" />
     <Using Include="ShokoRelay.Config" />
     <Using Include="ShokoRelay.Plex" />
     <Using Include="ShokoRelay.Vfs" />

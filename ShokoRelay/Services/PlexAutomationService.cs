@@ -50,13 +50,13 @@ public class PlexAutomationService(CollectionService collectionService, CriticRa
         var collectionsStopwatch = Stopwatch.StartNew();
         var collectionsResult = await collectionService.BuildCollectionsAsync(null, cancellationToken: token, progress: progress?.Slice(0m, 35m)).ConfigureAwait(false);
         collectionsStopwatch.Stop();
-        ReportHelper.WriteReport($"{ShokoRelayConstants.TaskPlexCollectionsBuild}.report", collectionsResult, ReportHelper.BuildCollectionsReport, logger);
+        Report.WriteReport($"{ShokoRelayConstants.TaskPlexCollectionsBuild}.report", collectionsResult, Report.BuildCollectionsReport, logger);
         progress?.Report(35);
 
         var ratingsStopwatch = Stopwatch.StartNew();
         var ratingsResult = await criticRatingService.ApplyRatingsAsync(null, token, progress?.Slice(35m, 65m)).ConfigureAwait(false);
         ratingsStopwatch.Stop();
-        ReportHelper.WriteReport($"{ShokoRelayConstants.TaskPlexRatingsApply}.report", ratingsResult, ReportHelper.BuildRatingsReport, logger);
+        Report.WriteReport($"{ShokoRelayConstants.TaskPlexRatingsApply}.report", ratingsResult, Report.BuildRatingsReport, logger);
         progress?.Report(65);
 
         TimeSpan? imageSyncElapsed = null;
@@ -67,7 +67,7 @@ public class PlexAutomationService(CollectionService collectionService, CriticRa
             imageSyncResult = await imageSyncService.SyncImagesAsync(cancellationToken: token, progress: progress?.Slice(65m, 90m)).ConfigureAwait(false);
             imagesStopwatch.Stop();
             imageSyncElapsed = imagesStopwatch.Elapsed;
-            ReportHelper.WriteReport($"{ShokoRelayConstants.TaskPlexImagesSync}.report", imageSyncResult, ReportHelper.BuildImageSyncReport, logger);
+            Report.WriteReport($"{ShokoRelayConstants.TaskPlexImagesSync}.report", imageSyncResult, Report.BuildImageSyncReport, logger);
         }
         progress?.Report(90);
 

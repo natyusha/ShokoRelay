@@ -1,13 +1,34 @@
 using System.Text.Json;
+using Asp.Versioning;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Shoko.Abstractions.User.Enums;
+using Shoko.Abstractions.User.Services;
 using Shoko.Abstractions.User.Update;
 using ShokoRelay.Sync;
 
 namespace ShokoRelay.Controllers;
 
-public partial class PlexController
+/// <summary>Handles incoming Plex webhook events for scrobbling, ratings, and playback progress.</summary>
+/// <param name="configProvider">Configuration provider.</param>
+/// <param name="metadataService">Shoko metadata service.</param>
+/// <param name="plexClient">Plex client.</param>
+/// <param name="plexAuth">Plex authentication service.</param>
+/// <param name="userService">Shoko user service.</param>
+/// <param name="userDataService">Shoko user data service.</param>
+/// <param name="logger">Logger instance.</param>
+[ApiController]
+[Route(ShokoRelayConstants.BasePath)]
+[ApiVersion(ShokoRelayConstants.ApiVersion)]
+public class PlexWebhookController(
+    ConfigProvider configProvider,
+    IMetadataService metadataService,
+    PlexClient plexClient,
+    PlexAuth plexAuth,
+    IUserService userService,
+    IUserDataService userDataService,
+    ILogger<PlexWebhookController> logger
+) : ShokoRelayBaseController(configProvider, metadataService, plexClient, logger)
 {
     #region Webhook Setup
 

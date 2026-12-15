@@ -1,6 +1,5 @@
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
-using Shoko.Abstractions.User.Services;
 using ShokoRelay.Jobs;
 using ShokoRelay.Sync;
 
@@ -40,22 +39,18 @@ public sealed record PlexDiscoveryResult(
 /// <param name="plexClient">Plex client.</param>
 /// <param name="plexAuth">Plex authentication service.</param>
 /// <param name="plexCollections">Plex collection service.</param>
-/// <param name="userService">Shoko user service.</param>
-/// <param name="userDataService">Shoko user data service.</param>
 /// <param name="plexMetadata">Plex metadata mapper.</param>
 /// <param name="logger">Logger instance.</param>
 [ApiController]
 [RelayAdminAuthorize]
 [Route(ShokoRelayConstants.BasePath)]
 [ApiVersion(ShokoRelayConstants.ApiVersion)]
-public partial class PlexController(
+public class PlexController(
     ConfigProvider configProvider,
     IMetadataService metadataService,
     PlexClient plexClient,
     PlexAuth plexAuth,
     PlexCollections plexCollections,
-    IUserService userService,
-    IUserDataService userDataService,
     PlexMetadata plexMetadata,
     ILogger<PlexController> logger
 ) : ShokoRelayBaseController(configProvider, metadataService, plexClient, logger)

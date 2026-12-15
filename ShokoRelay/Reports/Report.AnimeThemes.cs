@@ -3,9 +3,9 @@ using System.Reflection;
 using System.Text;
 using ShokoRelay.AnimeThemes;
 
-namespace ShokoRelay.Helpers;
+namespace ShokoRelay.Reports;
 
-public static partial class ReportHelper
+public static partial class Report
 {
     #region AnimeThemes Reports
 

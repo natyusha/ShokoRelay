@@ -56,7 +56,7 @@ public sealed class VfsBuildJob(
         ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskVfsBuild,
             $"{ShokoRelayConstants.TaskVfsBuild}.report",
-            ReportHelper.BuildVfsReport,
+            Report.BuildVfsReport,
             async () =>
             {
                 var filterIds = ParsePrimaryFilterIds(Filter);
@@ -101,7 +101,7 @@ public sealed class VfsAuditJob(VfsBuilder vfsBuilder, IJobCancellationAccessor 
         ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskVfsAudit,
             $"{ShokoRelayConstants.TaskVfsAudit}.report",
-            ReportHelper.BuildVfsAuditReport,
+            Report.BuildVfsAuditReport,
             () => Task.Run(() => vfsBuilder.Audit(CancellationToken, Progress), CancellationToken),
             semaphore: VfsShared.VfsLock
         );
@@ -146,7 +146,7 @@ public sealed class AtVfsBuildJob(AnimeThemesMapping atMapping, IJobCancellation
         return ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskAtVfsBuild,
             $"{ShokoRelayConstants.TaskAtVfsBuild}.report",
-            (builder, report) => ReportHelper.BuildAtVfsBuildReport(builder, report, filterIds),
+            (builder, report) => Report.BuildAtVfsBuildReport(builder, report, filterIds),
             () => atMapping.ApplyMappingAsync(filterIds.Count > 0 ? filterIds : null, CancellationToken, Progress),
             semaphore: VfsShared.VfsLock
         );
@@ -194,7 +194,7 @@ public sealed class PurgeMissingJob(ShokoImportService shokoImportService, PlexC
         ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskShokoPurgeMissing,
             $"{ShokoRelayConstants.TaskShokoPurgeMissing}.report",
-            ReportHelper.BuildPurgeMissingReport,
+            Report.BuildPurgeMissingReport,
             () => ActionScheduleHelper.RunPurgeMissingAsync(shokoImportService, plexClient, DryRun, TrashOnly, Threshold, Progress, CancellationToken),
             semaphore: VfsShared.VfsLock
         );
@@ -233,7 +233,7 @@ public sealed class SourceLinksJob(SourceLinkService sourceLinkService, IJobCanc
         ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskMapSymlinks,
             $"{ShokoRelayConstants.TaskMapSymlinks}.report",
-            ReportHelper.BuildSourceLinkReport,
+            Report.BuildSourceLinkReport,
             () => sourceLinkService.ProcessLinksAsync(MapFile, PurgeLinks, CancellationToken),
             semaphore: VfsShared.VfsLock
         );

@@ -32,7 +32,7 @@ public sealed class PlexDiscoveryJob(PlexAuth plexAuth, ConfigProvider configPro
         ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskPlexAuthRefresh,
             $"{ShokoRelayConstants.TaskPlexAuthRefresh}.report",
-            ReportHelper.BuildDiscoveryReport,
+            Report.BuildDiscoveryReport,
             async () =>
             {
                 var accounts = configProvider.GetAllPlexAccounts();
@@ -55,7 +55,7 @@ public sealed class PlexDiscoveryJob(PlexAuth plexAuth, ConfigProvider configPro
                     if (discovery.Servers != null)
                     {
                         allServers.AddRange(discovery.Servers);
-                        var failedIds = failedForAccount.Select(static server => server.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                        var failedIds = failedForAccount.Select(server => server.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
                         foreach (var server in discovery.Servers)
                             if (failedIds.Contains(server.Id))
                                 unreachableServers.Add(new PlexDiscoveryAccountServer(server.Id, server.Name, server.PreferredUri, accountLabel, account.IsPrimary));
@@ -127,7 +127,7 @@ public sealed class PlexCollectionsJob(
         return ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskPlexCollectionsBuild,
             $"{ShokoRelayConstants.TaskPlexCollectionsBuild}.report",
-            ReportHelper.BuildCollectionsReport,
+            Report.BuildCollectionsReport,
             () => collectionService.BuildCollectionsAsync(seriesList, Assignment, Clean, CancellationToken, Progress, DryRun),
             semaphore: SyncHelper.SyncLock
         );
@@ -170,7 +170,7 @@ public sealed class PlexRatingsJob(CriticRatingService criticRatingService, IJob
         return ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskPlexRatingsApply,
             $"{ShokoRelayConstants.TaskPlexRatingsApply}.report",
-            ReportHelper.BuildRatingsReport,
+            Report.BuildRatingsReport,
             () => criticRatingService.ApplyRatingsAsync(filterIds.Count > 0 ? filterIds : null, CancellationToken, Progress, DryRun),
             semaphore: SyncHelper.SyncLock
         );
@@ -208,7 +208,7 @@ public sealed class PlexImagesSyncJob(ImageSyncService imageSyncService, IJobCan
         return ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskPlexImagesSync,
             $"{ShokoRelayConstants.TaskPlexImagesSync}.report",
-            ReportHelper.BuildImageSyncReport,
+            Report.BuildImageSyncReport,
             () => imageSyncService.SyncImagesAsync(filterIds.Count > 0 ? filterIds : null, CancellationToken, Progress),
             semaphore: SyncHelper.SyncLock
         );
@@ -243,7 +243,7 @@ public sealed class PlexAutomationJob(
         return ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskPlexAutomationRun,
             $"{ShokoRelayConstants.TaskPlexAutomationRun}.report",
-            (builder, report) => ReportHelper.BuildPlexAutomationReport(builder, report, resolvedApiBase),
+            (builder, report) => Report.BuildPlexAutomationReport(builder, report, resolvedApiBase),
             () => plexAutomationService.RunAutomationAsync(Progress, CancellationToken),
             semaphore: SyncHelper.SyncLock
         );
@@ -312,7 +312,7 @@ public sealed class WatchSyncJob(SyncToShoko syncToShoko, SyncToPlex syncToPlex,
         ExecuteWithTaskTrackingAsync(
             ShokoRelayConstants.TaskShokoSyncWatched,
             $"{ShokoRelayConstants.TaskShokoSyncWatched}.report",
-            (builder, report) => ReportHelper.BuildSyncWatchedReport(builder, report, Ratings, IgnoreRewatches, SyncProgress),
+            (builder, report) => Report.BuildSyncWatchedReport(builder, report, Ratings, IgnoreRewatches, SyncProgress),
             () =>
                 SyncHelper.ExecuteWatchedSyncAsync(
                     syncToShoko,

@@ -33,7 +33,7 @@ public class AnimeThemesMp3AuditAction(AnimeThemesMp3Generator mp3Generator, ILo
             ShokoRelayConstants.TaskAtMp3Audit,
             mp3Generator.AuditLock,
             () => mp3Generator.AuditAsync(token, progress),
-            ReportHelper.BuildAtMp3AuditReport,
+            Report.BuildAtMp3AuditReport,
             progress,
             logger,
             token

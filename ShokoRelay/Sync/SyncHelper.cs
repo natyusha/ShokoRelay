@@ -105,7 +105,7 @@ public record PlexWatchedSyncResult(
 #endregion
 
 /// <summary>Shared helpers used by sync services.</summary>
-public static partial class SyncHelper
+public static class SyncHelper
 {
     #region Concurrency
 
@@ -461,8 +461,8 @@ public static partial class SyncHelper
             return (null, result);
 
         bool hasMultipleAccounts = configProvider.GetAllPlexAccounts().Count > 1;
-        string? adminUsername = await GetOrRefreshAdminUsernameAsync(configProvider, plexAuth, cancellationToken).ConfigureAwait(false);
-        var (includeAdmin, adminShokoUser, extraUsers) = ResolveActiveSyncUsers(configProvider, userType, adminUsername);
+        string? adminUsername = await SyncUserHelper.GetOrRefreshAdminUsernameAsync(configProvider, plexAuth, cancellationToken).ConfigureAwait(false);
+        var (includeAdmin, adminShokoUser, extraUsers) = SyncUserHelper.ResolveActiveSyncUsers(configProvider, userType, adminUsername);
         if (!hasMultipleAccounts && !includeAdmin && extraUsers.Count == 0)
             return (null, result);
 

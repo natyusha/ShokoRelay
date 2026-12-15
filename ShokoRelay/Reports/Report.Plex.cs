@@ -2,9 +2,9 @@ using System.Text;
 using ShokoRelay.Controllers;
 using ShokoRelay.Services;
 
-namespace ShokoRelay.Helpers;
+namespace ShokoRelay.Reports;
 
-public static partial class ReportHelper
+public static partial class Report
 {
     #region Plex Reports
 

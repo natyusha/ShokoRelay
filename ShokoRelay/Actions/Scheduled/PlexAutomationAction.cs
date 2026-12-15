@@ -41,7 +41,7 @@ public class PlexAutomationAction(PlexAutomationService plexAutomationService, P
             ShokoRelayConstants.TaskPlexAutomationRun,
             SyncHelper.SyncLock,
             () => plexAutomationService.RunAutomationAsync(progress, token),
-            (builder, report) => ReportHelper.BuildPlexAutomationReport(builder, report, apiBase),
+            (builder, report) => Report.BuildPlexAutomationReport(builder, report, apiBase),
             progress,
             logger,
             token

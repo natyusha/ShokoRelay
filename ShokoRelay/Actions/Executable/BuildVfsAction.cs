@@ -56,7 +56,7 @@ public class BuildVfsAction(VfsBuilder vfsBuilder, AnimeThemesMapping atMapping,
                 var atResult = await atMapping.ApplyMappingIfExistsAsync(null, token, _progress.Slice(70m, 100m)).ConfigureAwait(false);
                 return atResult != null ? result with { AnimeThemesLinks = atResult.LinksCreated } : result;
             },
-            ReportHelper.BuildVfsReport,
+            Report.BuildVfsReport,
             _progress,
             logger,
             token

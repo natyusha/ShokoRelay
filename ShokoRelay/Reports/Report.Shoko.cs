@@ -7,9 +7,9 @@ using ShokoRelay.Controllers;
 using ShokoRelay.Services;
 using ShokoRelay.Sync;
 
-namespace ShokoRelay.Helpers;
+namespace ShokoRelay.Reports;
 
-public static partial class ReportHelper
+public static partial class Report
 {
     #region Shoko & VFS Reports
 

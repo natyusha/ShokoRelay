@@ -196,44 +196,41 @@ public static class CastHelper
     /// <param name="metadataService">The Shoko metadata service used to enumerate all series.</param>
     /// <returns>A CSV-formatted string listing source, credit, and series count, with merged variants appended after semicolons.</returns>
     public static string BuildCreditReport(IMetadataService metadataService) =>
-        new ReportHelper.CsvReportBuilder("Credit", "credit", NormalizeCreditKey, s_creditMerges, s_creditBlacklist, allowSamePrimaryMerge: false).Build(
-            metadataService.GetAllShokoSeries() ?? [],
-            (series, record) =>
+        new ReportCsvBuilder("Credit", "credit", NormalizeCreditKey, s_creditMerges, s_creditBlacklist, allowSamePrimaryMerge: false).Build(metadataService.GetAllShokoSeries() ?? [], (series, record) =>
+        {
+            string? originalLanguageCode = ResolveOriginalLanguageCode(series);
+            var tmdbSeries = series.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault();
+            var networkNames = tmdbSeries?.Networks?.Select(network => network.Name).Where(name => !string.IsNullOrWhiteSpace(name)).ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
+
+            void Record(MetadataSource source, string? name, bool isPerson)
             {
-                string? originalLanguageCode = ResolveOriginalLanguageCode(series);
-                var tmdbSeries = series.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault();
-                var networkNames = tmdbSeries?.Networks?.Select(network => network.Name).Where(name => !string.IsNullOrWhiteSpace(name)).ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
+                if (string.IsNullOrWhiteSpace(name))
+                    return;
 
-                void Record(MetadataSource source, string? name, bool isPerson)
-                {
-                    if (string.IsNullOrWhiteSpace(name))
-                        return;
-
-                    int sourceOrder =
-                        source == MetadataSource.AniDB ? 0
-                        : MetadataSource.TryGet("anilist", out var anilistSource) && source == anilistSource ? 1
-                        : source == MetadataSource.TMDB ? 2
-                        : 3;
-                    record(source.Name, sourceOrder, name, isPerson ? "Person" : "Company");
-                }
-
-                foreach (var cast in series.Cast ?? [])
-                    if (cast.Creator != null && !IsDubCast(cast, originalLanguageCode))
-                        Record(cast.Source, cast.Creator.Title, cast.Creator.Type == CreatorType.Person);
-
-                foreach (var crew in series.Crew ?? [])
-                    if (crew.Creator != null)
-                        Record(crew.Source, crew.Creator.Title, crew.Creator.Type == CreatorType.Person);
-
-                foreach (var studio in series.Studios ?? [])
-                    if (!string.IsNullOrWhiteSpace(studio.Name) && !networkNames.Contains(studio.Name))
-                        Record(studio.ID.Source, studio.Name, false);
-
-                foreach (var studio in tmdbSeries?.Studios ?? [])
-                    if (!string.IsNullOrWhiteSpace(studio.Name) && !networkNames.Contains(studio.Name))
-                        Record(MetadataSource.TMDB, studio.Name, false);
+                int sourceOrder =
+                    source == MetadataSource.AniDB ? 0
+                    : MetadataSource.TryGet("anilist", out var anilistSource) && source == anilistSource ? 1
+                    : source == MetadataSource.TMDB ? 2
+                    : 3;
+                record(source.Name, sourceOrder, name, isPerson ? "Person" : "Company");
             }
-        );
+
+            foreach (var cast in series.Cast ?? [])
+                if (cast.Creator != null && !IsDubCast(cast, originalLanguageCode))
+                    Record(cast.Source, cast.Creator.Title, cast.Creator.Type == CreatorType.Person);
+
+            foreach (var crew in series.Crew ?? [])
+                if (crew.Creator != null)
+                    Record(crew.Source, crew.Creator.Title, crew.Creator.Type == CreatorType.Person);
+
+            foreach (var studio in series.Studios ?? [])
+                if (!string.IsNullOrWhiteSpace(studio.Name) && !networkNames.Contains(studio.Name))
+                    Record(studio.ID.Source, studio.Name, false);
+
+            foreach (var studio in tmdbSeries?.Studios ?? [])
+                if (!string.IsNullOrWhiteSpace(studio.Name) && !networkNames.Contains(studio.Name))
+                    Record(MetadataSource.TMDB, studio.Name, false);
+        });
 
     /// <summary>Determines if a credit or studio name is blacklisted.</summary>
     /// <param name="name">The credit or studio name to evaluate.</param>

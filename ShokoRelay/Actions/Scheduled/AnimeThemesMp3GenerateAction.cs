@@ -41,7 +41,7 @@ public class AnimeThemesMp3GenerateAction(AnimeThemesMp3Generator mp3Generator, 
             ShokoRelayConstants.TaskAtMp3Build,
             VfsShared.VfsLock,
             () => mp3Generator.ProcessScheduledBatchAsync(token, progress),
-            ReportHelper.BuildAtMp3Report,
+            Report.BuildAtMp3Report,
             progress,
             logger,
             token

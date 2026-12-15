@@ -205,7 +205,7 @@ public static class ActionScheduleHelper
                     progress,
                     logger
                 ),
-            (builder, result) => ReportHelper.BuildSyncWatchedReport(builder, result, ratings, ignoreRewatches, includeProgress),
+            (builder, result) => Report.BuildSyncWatchedReport(builder, result, ratings, ignoreRewatches, includeProgress),
             progress,
             logger,
             cancellationToken
@@ -286,7 +286,7 @@ public static class ActionScheduleHelper
                 async () =>
                 {
                     var result = await executeAsync().ConfigureAwait(false);
-                    ReportHelper.WriteReport($"{taskName}.report", result, reportBuilder, logger);
+                    Report.WriteReport($"{taskName}.report", result, reportBuilder, logger);
                     progress.Report(100);
                 },
                 cancellationToken
