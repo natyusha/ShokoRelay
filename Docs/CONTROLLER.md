@@ -222,6 +222,8 @@ GET    /plex/metadata/refresh?filter={csv}                       -> RefreshPlexM
 
 GET    /plex/collections/build                                   -> BuildPlexCollections
        [?filter={csv}&assignment={true|false}&clean={true|false}&dryRun={true|false}&queue={true|false}]
+POST   /plex/collections/locks                                   -> SetPlexCollectionLocks
+       [?locked={true|false}&fields={csv}&filter={csv}&libraryName={name}&dryRun={true|false}]
 
 GET    /plex/ratings/apply                                       -> ApplyAudienceRatings
        [?filter={csv}&dryRun={true|false}&queue={true|false}]
@@ -240,6 +242,12 @@ GET    /plex/automation/run?queue={true|false}                   -> RunPlexAutom
   - Artwork is uploaded via direct file streaming to avoid loopback network restrictions on private IP addresses.
   - This will also scan Plex for smart collection names allowing their posters to be set.
   - Collections matching keywords configured in `Advanced.CollectionExclusions` are protected from item unassignment and deletion.
+- `SetPlexCollectionLocks` sets or removes Plex lock states on collection metadata fields (`title`, `titleSort`, `summary`) without modifying their current values.
+  - `locked`: (default false) set to false to unlock fields so Shoko Relay can manage them, or true to lock them.
+  - `fields`: (optional) comma-separated subset of `title`, `titleSort`, and `summary` (defaults to all three).
+  - `filter`: (optional) comma-separated Shoko or AniDB (`a`-prefixed) series IDs to target matching collections.
+  - `libraryName`: (optional) restrict processing to a specific Plex library title.
+  - `dryRun`: (default false) if true, previews lock state changes without modifying Plex.
 - `ApplyAudienceRatings` updates ratings for a comma-separated list of series IDs based on the configured source (AniDB/TMDB/AniList).
   - `dryRun`: (default false) if true, previews rating changes without modifying Plex.
 - `SyncPlexImages` queries Plex for generated episode thumbnails and scans VFS/collection paths for all local images, uploading and marking them as preferred in Shoko.

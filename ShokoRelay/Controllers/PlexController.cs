@@ -26,6 +26,7 @@ public sealed record PlexDiscoveryResult(List<PlexAvailableLibrary> Libraries, s
 /// <param name="metadataService">Shoko metadata service.</param>
 /// <param name="plexClient">Plex client.</param>
 /// <param name="plexAuth">Plex authentication service.</param>
+/// <param name="plexCollections">Plex collection service.</param>
 /// <param name="userService">Shoko user service.</param>
 /// <param name="userDataService">Shoko user data service.</param>
 /// <param name="plexMetadata">Plex metadata mapper.</param>
@@ -39,6 +40,7 @@ public class PlexController(
     IMetadataService metadataService,
     PlexClient plexClient,
     PlexAuth plexAuth,
+    PlexCollections plexCollections,
     IUserService userService,
     IUserDataService userDataService,
     PlexMetadata plexMetadata,
@@ -388,6 +390,190 @@ public class PlexController(
             job.Clean = clean;
             job.DryRun = dryRun;
         });
+    }
+
+    /// <summary>Sets or removes lock flags on Plex collection metadata fields (<c>title</c>, <c>titleSort</c>, and <c>summary</c>).</summary>
+    /// <param name="locked">When <c>true</c>, locks the selected fields; when <c>false</c> (default), unlocks them.</param>
+    /// <param name="fields">Optional comma-separated field names among <c>title</c>, <c>titleSort</c>, and <c>summary</c>. Defaults to all three.</param>
+    /// <param name="filter">Optional comma-separated list of Shoko or AniDB series IDs to limit to matching collections.</param>
+    /// <param name="libraryName">Optional Plex library section title filter.</param>
+    /// <param name="dryRun">When <c>true</c>, previews lock changes without modifying Plex.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A summary of processed, updated, and skipped collections.</returns>
+    [HttpPost("plex/collections/locks")]
+    public async Task<IActionResult> SetPlexCollectionLocks(
+        [FromQuery] bool locked = false,
+        [FromQuery] string? fields = null,
+        [FromQuery] string? filter = null,
+        [FromQuery] string? libraryName = null,
+        [FromQuery] bool dryRun = false,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (!PlexClient.IsEnabled)
+            return BadRequest(new RelayResponse<object>(Status: "error", Message: "Plex server configuration is missing or no library selected."));
+
+        var selectedFields = new List<string>();
+        if (string.IsNullOrWhiteSpace(fields))
+            selectedFields.AddRange(PlexCollections.MetadataLockFields);
+        else
+        {
+            var seenFields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var rawField in fields.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                string? canonicalField = PlexCollections.MetadataLockFields.FirstOrDefault(allowed => string.Equals(allowed, rawField, StringComparison.OrdinalIgnoreCase));
+                if (canonicalField == null)
+                    return BadRequest(new RelayResponse<object>(Status: "error", Message: $"Invalid collection field '{rawField}'. Allowed fields: {string.Join(", ", PlexCollections.MetadataLockFields)}."));
+
+                if (seenFields.Add(canonicalField))
+                    selectedFields.Add(canonicalField);
+            }
+        }
+
+        var targets = PlexClient.GetConfiguredTargets();
+        if (!string.IsNullOrWhiteSpace(libraryName))
+        {
+            string trimmedLibrary = libraryName.Trim();
+            targets = [.. targets.Where(target => string.Equals(target.Title, trimmedLibrary, StringComparison.OrdinalIgnoreCase))];
+            if (targets.Count == 0)
+                return NotFound(new RelayResponse<object>(Status: "error", Message: $"Plex library '{trimmedLibrary}' was not found."));
+        }
+
+        List<IShokoSeries> filterSeries = [];
+        if (!string.IsNullOrWhiteSpace(filter))
+        {
+            if (ValidatePlexFilterRequest(filter, out var resolvedSeries, out _) is { } guard)
+                return guard;
+            filterSeries = [.. resolvedSeries.OfType<IShokoSeries>()];
+        }
+
+        var (processed, updated, skipped, errors) = (0, 0, 0, 0);
+        var items = new List<object>();
+        var errorsList = new List<string>();
+        string logPrefix = dryRun ? "[DRYRUN] " : string.Empty;
+        string actionVerb = locked ? "Locking" : "Unlocking";
+
+        await SyncHelper.SyncLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            foreach (var target in targets)
+            {
+                using var overrideScope = ConfigProvider.BeginAgentOverrideScope(target.Agent);
+                List<PlexMetadataItem> collections;
+                try
+                {
+                    collections = await PlexClient.GetSectionCollectionsAsync(target, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+                {
+                    string errorDetail = PlexClient.FormatNetworkError(exception);
+                    errors++;
+                    errorsList.Add($"[{target.Title}] {errorDetail}");
+                    Logger.LogWarning("PlexCollections: Failed to query collections in '{Title}' on {ServerName} -> {Error}", target.Title, target.ServerName, errorDetail);
+                    continue;
+                }
+
+                if (filterSeries.Count > 0)
+                {
+                    var allowedTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    bool isMovieTarget = target.LibraryType == PlexLibraryType.Movie;
+                    foreach (var series in filterSeries)
+                    {
+                        if (plexMetadata.GetCollectionName(series, isMovie: isMovieTarget) is { Length: > 0 } collectionName)
+                            allowedTitles.Add(collectionName);
+                        if (series.TopLevelGroup is { } group)
+                        {
+                            if (TextHelper.ResolveCollectionTitle(group) is { Length: > 0 } resolvedTitle)
+                                allowedTitles.Add(resolvedTitle);
+                            if (group.PreferredTitle?.Value is { Length: > 0 } preferredTitle)
+                                allowedTitles.Add(preferredTitle);
+                        }
+                    }
+
+                    collections = [.. collections.Where(collection => !string.IsNullOrWhiteSpace(collection.Title) && allowedTitles.Contains(collection.Title))];
+                }
+
+                var collectionEntries = collections
+                    .Select(collection => (Parsed: int.TryParse(collection.RatingKey, out int ratingKey), RatingKey: ratingKey, Item: collection))
+                    .Where(entry => entry.Parsed && entry.RatingKey > 0)
+                    .ToList();
+
+                if (collectionEntries.Count == 0)
+                    continue;
+
+                var lockedFieldsByCollection = await plexCollections.GetLockedFieldsMapAsync(collectionEntries.Select(entry => entry.RatingKey), target, cancellationToken).ConfigureAwait(false);
+
+                foreach (var (_, ratingKey, collectionItem) in collectionEntries)
+                {
+                    processed++;
+                    string collectionTitle = collectionItem.Title ?? "Unknown";
+
+                    if (!lockedFieldsByCollection.TryGetValue(ratingKey, out var currentLockedFields))
+                    {
+                        errors++;
+                        errorsList.Add($"[{target.Title}] Failed to read lock state for '{collectionTitle}' (RatingKey: {ratingKey})");
+                        continue;
+                    }
+
+                    var fieldsToChange = selectedFields.Where(field => locked ? !currentLockedFields.Contains(field) : currentLockedFields.Contains(field)).ToList();
+                    if (fieldsToChange.Count == 0)
+                    {
+                        skipped++;
+                        continue;
+                    }
+
+                    if (dryRun || await plexCollections.SetCollectionFieldLocksAsync(ratingKey, fieldsToChange, locked, target, cancellationToken).ConfigureAwait(false))
+                    {
+                        updated++;
+                        items.Add(
+                            new
+                            {
+                                library = target.Title,
+                                server = target.ServerName,
+                                collection = collectionTitle,
+                                ratingKey,
+                                fields = fieldsToChange,
+                            }
+                        );
+                        Logger.LogInformation(
+                            "PlexCollections: {Prefix}{Action} [{Fields}] on collection '{Title}' (RatingKey: {RatingKey}) in '{Library}'",
+                            logPrefix,
+                            actionVerb,
+                            string.Join(", ", fieldsToChange),
+                            collectionTitle,
+                            ratingKey,
+                            target.Title
+                        );
+                    }
+                    else
+                    {
+                        errors++;
+                        errorsList.Add($"[{target.Title}] Failed to {(locked ? "lock" : "unlock")} fields for '{collectionTitle}' (RatingKey: {ratingKey})");
+                    }
+                }
+            }
+        }
+        finally
+        {
+            SyncHelper.SyncLock.Release();
+        }
+
+        return Ok(
+            new RelayResponse<object>(
+                Data: new
+                {
+                    locked,
+                    dryRun,
+                    fields = selectedFields,
+                    processed,
+                    updated,
+                    skipped,
+                    errors,
+                    items,
+                    errorsList,
+                }
+            )
+        );
     }
 
     /// <summary>Updates ratings in Plex based on Shoko metadata.</summary>

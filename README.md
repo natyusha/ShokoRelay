@@ -69,9 +69,9 @@ Installation can be completed via Shoko's WebUI (Recommended) or Manually. Both 
   - Once clicked the help button opens a modal containing more information about some of the more complex options
 
 > [!TIP]
-> When using symbolic links (**VFS Generation Mode** set to **Symbolic Links**, or when **Automatic** falls back to symbolic links on Windows), Windows requires **Developer Mode** (or running Shoko Server as Administrator) to create them. See [Microsoft's Developer Mode guide](https://learn.microsoft.com/en-us/windows/advanced-settings/developer-mode) for more details.
+> When using symlinks (**VFS Generation Mode** set to **Symbolic Links**, or when **Automatic** falls back to symlinks on Windows), Windows requires **Developer Mode** (or running Shoko Server as Administrator) to create them. See [Microsoft's Settings for developers](https://learn.microsoft.com/en-us/windows/advanced-settings/developer-mode) page for more details.
 >
-> Over an SMB share, symbolic links may also be hidden depending on the [Samba Configuration](https://www.samba.org/samba/docs/current/man-html/smb.conf.5.html). An example entry for `smb.conf` that may help to mitigate this is listed below:
+> Over an SMB share, symlinks may also be hidden depending on the [Samba Configuration](https://www.samba.org/samba/docs/current/man-html/smb.conf.5.html). An example entry for `smb.conf` that may help to mitigate this is listed below:
 >
 > ```ini
 > [global]
@@ -245,6 +245,8 @@ The button in the top right of the "Automation Controls" panel will run all thre
   - This enhanced metadata must be injected manually via Plex's HTTP API instead
 - Click the **Generate Collections** button in the "Quick Actions" section of the dashboard to start this process
 - If **Provider Settings > Advanced > Plex Data Path** is configured this action will also clean up old collection images
+- Collection `title`, `titleSort`, and `summary` fields are left unlocked and any fields locked manually in Plex are skipped so your custom overrides are preserved
+  - Collections whose fields were locked by earlier versions of Shoko Relay or other tools can be unlocked via `POST /api/plugin/ShokoRelay/plex/collections/locks` (under **Shoko Relay V1/Plex** in Swagger)
 - Manually configured Shoko group descriptions are used as the collection's summary when set, with a fallback to the primary series description (using the configured **Description Language**)
 - Collection sort titles append the primary series alternate title when the collection is inheriting its name from the primary series to make it more easily searchable in Plex
   - Configuring a sort title for a group in Shoko will override this behaviour and apply it as configured

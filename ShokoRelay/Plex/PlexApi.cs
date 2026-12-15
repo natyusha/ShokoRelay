@@ -164,6 +164,17 @@ public class PlexMetadataItem
     [JsonPropertyName("smart")]
     public string? Smart { get; set; }
 
+    /// <summary>List of field lock entries reported by Plex for this metadata item.</summary>
+    [JsonPropertyName("Field")]
+    public List<PlexField>? Field { get; set; }
+
+    /// <summary>Returns the set of metadata field names currently marked as locked on this item.</summary>
+    /// <returns>A case-insensitive set of locked field names.</returns>
+    public HashSet<string> GetLockedFieldNames() =>
+        Field?.Where(static field => field.IsLocked && !string.IsNullOrWhiteSpace(field.Name)).Select(static field => field.Name!).ToHashSet(StringComparer.OrdinalIgnoreCase)
+        ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Gets the calculated path to the metadata bundle inside Plex's Metadata directory.</summary>
     /// <summary>Gets the calculated path to the metadata bundle inside Plex's Metadata directory.</summary>
     /// <returns>The relative metadata directory path, or null if the GUID is missing.</returns>
     public string? GetMetadataDirectory()
@@ -307,5 +318,23 @@ public class PlexWebhookPayload
 /// <param name="Id">The numeric account ID on the server.</param>
 /// <param name="Name">The account username.</param>
 public sealed record PlexSystemAccount([property: JsonPropertyName("id")] int Id, [property: JsonPropertyName("name")] string? Name);
+
+/// <summary>Represents a metadata field lock entry returned by Plex.</summary>
+/// <param name="Name">The metadata field name (e.g., title, titleSort, summary).</param>
+/// <param name="Locked">Raw JSON lock indicator (boolean, integer, or numeric string).</param>
+public sealed record PlexField([property: JsonPropertyName("name")] string? Name, [property: JsonPropertyName("locked")] JsonElement? Locked)
+{
+    /// <summary>Indicates whether the field is currently locked in Plex.</summary>
+    [JsonIgnore]
+    public bool IsLocked =>
+        Locked is { } element
+        && element.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.Number => element.TryGetInt32(out int intValue) && intValue != 0,
+            JsonValueKind.String => element.GetString() is { } text && (string.Equals(text, "1", StringComparison.Ordinal) || string.Equals(text, "true", StringComparison.OrdinalIgnoreCase)),
+            _ => false,
+        };
+}
 
 #endregion

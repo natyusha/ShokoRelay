@@ -173,6 +173,9 @@ public class CollectionService(
                     .Where(collection => !string.IsNullOrEmpty(collection.Title) && int.TryParse(collection.RatingKey, out _))
                     .GroupBy(collection => collection.Title!, StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(group => group.Key, group => int.Parse(group.First().RatingKey!), StringComparer.OrdinalIgnoreCase);
+                var newlyCreatedCollectionIds = new HashSet<int>();
+                Dictionary<int, HashSet<string>>? lockedFieldsByCollection =
+                    !dryRun && allowedIds == null && collectionIdMap.Count > 0 ? await plexCollections.GetLockedFieldsMapAsync(collectionIdMap.Values, target, cancellationToken).ConfigureAwait(false) : null;
 
                 if (!dryRun && collections.Count > 0 && PruneStaleCollectionCacheKeys(cache, target.SectionId, collectionRatingKeyMap))
                     cacheModified = true;
@@ -183,9 +186,15 @@ public class CollectionService(
 
                 async Task<int> ResolveCollectionIdAsync(string title)
                 {
-                    return collectionIdMap.TryGetValue(title, out int existingId) ? existingId
-                        : !dryRun && await plexCollections.GetOrCreateCollectionIdAsync(title, target, cancellationToken).ConfigureAwait(false) is { } createdId ? (collectionIdMap[title] = createdId)
-                        : 0;
+                    if (collectionIdMap.TryGetValue(title, out int existingId))
+                        return existingId;
+                    if (!dryRun && await plexCollections.GetOrCreateCollectionIdAsync(title, target, cancellationToken).ConfigureAwait(false) is { } createdId)
+                    {
+                        collectionIdMap[title] = createdId;
+                        newlyCreatedCollectionIds.Add(createdId);
+                        return createdId;
+                    }
+                    return 0;
                 }
 
                 foreach (var item in items)
@@ -299,7 +308,10 @@ public class CollectionService(
                                     var tmdbSeries = primarySeries.GetLinkedSeries(MetadataSource.TMDB).FirstOrDefault();
                                     var tmdbMovie = primarySeries.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault();
                                     var summary = group != null ? TextHelper.ResolveCollectionDescription(group, primarySeries) : TextHelper.GetSanitizedDescription(primarySeries, tmdbMovie, tmdbSeries);
-                                    await plexCollections.UpdateCollectionMetadataAsync(collectionId, collectionName, titleSort, summary, target, cancellationToken).ConfigureAwait(false);
+                                    IReadOnlySet<string>? lockedFields = newlyCreatedCollectionIds.Contains(collectionId)
+                                        ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                                        : lockedFieldsByCollection?.GetValueOrDefault(collectionId);
+                                    await plexCollections.UpdateCollectionMetadataAsync(collectionId, collectionName, titleSort, summary, target, cancellationToken, lockedFields).ConfigureAwait(false);
                                 }
 
                                 foreach (var (prefix, suffix, suffixes, label, defaultFallback) in PlexConstants.CollectionImageConfigs)

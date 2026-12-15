@@ -40,11 +40,13 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
 {
     #region State
 
+    /// <summary>Collection metadata field names managed by Shoko Relay.</summary>
+    public static readonly string[] MetadataLockFields = ["title", "titleSort", "summary"];
+
     /// <summary>Whether Plex integration is enabled.</summary>
     public bool IsEnabled => plexClient.IsEnabled;
 
     #endregion
-
     #region Collection Discovery
 
     /// <summary>Looks up or creates a collection in a specific library target.</summary>
@@ -296,22 +298,145 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
 
     #region Metadata Updates
 
-    /// <summary>Updates the title, sort title, and summary of a collection.</summary>
+    /// <summary>Queries Plex for the set of currently locked metadata field names on a single collection.</summary>
+    /// <param name="collectionId">Plex collection rating key.</param>
+    /// <param name="target">The target Plex library.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A case-insensitive set of locked field names, or <c>null</c> if the lookup failed.</returns>
+    public async Task<HashSet<string>?> GetCollectionLockedFieldsAsync(int collectionId, PlexLibraryTarget target, CancellationToken cancellationToken = default)
+    {
+        if (!IsEnabled || collectionId <= 0 || target == null)
+            return null;
+
+        try
+        {
+            using var request = plexClient.CreateRequest(HttpMethod.Get, $"/library/metadata/{collectionId}", target);
+            using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            var container = await PlexApi.ReadContainerAsync(response, cancellationToken).ConfigureAwait(false);
+            return container?.Metadata?.FirstOrDefault()?.GetLockedFieldNames();
+        }
+        catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+        {
+            logger.LogWarning(
+                "PlexCollections: Failed to query lock state for collection {CollectionId} on {ServerUrl}/{SectionId} -> {Message}",
+                collectionId,
+                target.ServerUrl,
+                target.SectionId,
+                PlexClient.FormatNetworkError(exception)
+            );
+            return null;
+        }
+    }
+
+    /// <summary>Batch-fetches locked metadata field names for a set of Plex collections, falling back to single lookups for any missing items.</summary>
+    /// <param name="collectionIds">Collection rating keys to inspect.</param>
+    /// <param name="target">The target Plex library.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A dictionary mapping each resolved collection ID to its case-insensitive set of locked field names.</returns>
+    public async Task<Dictionary<int, HashSet<string>>> GetLockedFieldsMapAsync(IEnumerable<int> collectionIds, PlexLibraryTarget target, CancellationToken cancellationToken = default)
+    {
+        var lockedFieldsMap = new Dictionary<int, HashSet<string>>();
+        if (!IsEnabled || target == null)
+            return lockedFieldsMap;
+
+        foreach (int[] chunk in collectionIds.Where(static collectionId => collectionId > 0).Distinct().Chunk(50))
+        {
+            try
+            {
+                using var request = plexClient.CreateRequest(HttpMethod.Get, $"/library/metadata/{string.Join(',', chunk)}", target);
+                using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+                var container = await PlexApi.ReadContainerAsync(response, cancellationToken).ConfigureAwait(false);
+                if (container?.Metadata != null)
+                    foreach (var item in container.Metadata)
+                        if (int.TryParse(item.RatingKey, out int ratingKey))
+                            lockedFieldsMap[ratingKey] = item.GetLockedFieldNames();
+            }
+            catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+            {
+                logger.LogWarning("PlexCollections: Batch lock state lookup failed on {ServerUrl}/{SectionId} -> {Message}", target.ServerUrl, target.SectionId, PlexClient.FormatNetworkError(exception));
+                break;
+            }
+
+            foreach (int collectionId in chunk)
+                if (!lockedFieldsMap.ContainsKey(collectionId) && await GetCollectionLockedFieldsAsync(collectionId, target, cancellationToken).ConfigureAwait(false) is { } singleFields)
+                    lockedFieldsMap[collectionId] = singleFields;
+        }
+
+        return lockedFieldsMap;
+    }
+
+    /// <summary>Updates the unlocked title, sort title, and summary fields of a collection without locking them or overwriting locked user edits.</summary>
     /// <param name="collectionId">Collection ID.</param>
     /// <param name="title">New title.</param>
     /// <param name="titleSort">New sort title.</param>
     /// <param name="summary">New summary.</param>
     /// <param name="target">The target Plex library.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="lockedFields">Optional pre-fetched set of locked field names for this collection.</param>
     /// <returns>True on success.</returns>
-    public Task<bool> UpdateCollectionMetadataAsync(int collectionId, string title, string titleSort, string summary, PlexLibraryTarget target, CancellationToken cancellationToken = default) =>
-        plexClient.SendActionAsync(
+    public async Task<bool> UpdateCollectionMetadataAsync(
+        int collectionId,
+        string title,
+        string titleSort,
+        string summary,
+        PlexLibraryTarget target,
+        CancellationToken cancellationToken = default,
+        IReadOnlySet<string>? lockedFields = null
+    )
+    {
+        var effectiveLockedFields = lockedFields ?? await GetCollectionLockedFieldsAsync(collectionId, target, cancellationToken).ConfigureAwait(false);
+        if (effectiveLockedFields == null)
+        {
+            logger.LogWarning(
+                "PlexCollections: Skipping metadata update for collection {CollectionId} on {ServerUrl}/{SectionId} because lock state could not be read",
+                collectionId,
+                target.ServerUrl,
+                target.SectionId
+            );
+            return false;
+        }
+
+        var queryParams = new List<string>(3);
+        if (!effectiveLockedFields.Contains("title"))
+            queryParams.Add($"title={Uri.EscapeDataString(title)}");
+        if (!effectiveLockedFields.Contains("titleSort"))
+            queryParams.Add($"titleSort={Uri.EscapeDataString(titleSort)}");
+        if (!effectiveLockedFields.Contains("summary"))
+            queryParams.Add($"summary={Uri.EscapeDataString(summary)}");
+
+        if (queryParams.Count == 0)
+        {
+            logger.LogDebug("PlexCollections: Skipping metadata update for collection {CollectionId}; all fields are locked", collectionId);
+            return true;
+        }
+
+        return await plexClient
+            .SendActionAsync(HttpMethod.Put, $"/library/metadata/{collectionId}?{string.Join('&', queryParams)}", target, $"Update metadata for {collectionId}", cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Sets or clears the Plex lock state on the specified collection metadata fields without altering their current values.</summary>
+    /// <param name="collectionId">Plex collection rating key.</param>
+    /// <param name="fields">Collection metadata field names to update.</param>
+    /// <param name="locked"><c>true</c> to lock the fields; <c>false</c> to unlock them.</param>
+    /// <param name="target">The target Plex library.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True on success.</returns>
+    public Task<bool> SetCollectionFieldLocksAsync(int collectionId, IReadOnlyCollection<string> fields, bool locked, PlexLibraryTarget target, CancellationToken cancellationToken = default)
+    {
+        if (!IsEnabled || collectionId <= 0 || fields.Count == 0 || target == null)
+            return Task.FromResult(false);
+
+        string lockFlag = locked ? "1" : "0";
+        string query = string.Join('&', fields.Select(field => $"{field}.locked={lockFlag}"));
+        return plexClient.SendActionAsync(
             HttpMethod.Put,
-            $"/library/metadata/{collectionId}?title={Uri.EscapeDataString(title)}&title.locked=1&titleSort={Uri.EscapeDataString(titleSort)}&titleSort.locked=1&summary={Uri.EscapeDataString(summary)}&summary.locked=1",
+            $"/library/metadata/{collectionId}?{query}",
             target,
-            $"Update metadata for {collectionId}",
+            $"{(locked ? "Lock" : "Unlock")} metadata fields ({string.Join(", ", fields)}) for {collectionId}",
             cancellationToken
         );
+    }
 
     #endregion
 }
