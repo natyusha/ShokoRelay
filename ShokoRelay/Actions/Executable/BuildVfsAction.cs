@@ -53,8 +53,8 @@ public class BuildVfsAction(VfsBuilder vfsBuilder, AnimeThemesMapping atMapping,
             async () =>
             {
                 var result = await Task.Run(() => vfsBuilder.Build((int?)null, Clean, token, _progress.Slice(0m, 70m)), token).ConfigureAwait(false);
-                await atMapping.ApplyMappingIfExistsAsync(null, token, _progress.Slice(70m, 100m)).ConfigureAwait(false);
-                return result;
+                var atResult = await atMapping.ApplyMappingIfExistsAsync(null, token, _progress.Slice(70m, 100m)).ConfigureAwait(false);
+                return atResult != null ? result with { AnimeThemesLinks = atResult.LinksCreated } : result;
             },
             ReportHelper.BuildVfsReport,
             _progress,

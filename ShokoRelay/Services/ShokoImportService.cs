@@ -53,8 +53,14 @@ public class ShokoImportService(IVideoService videoService, IVideoReleaseService
     /// <param name="dryRun">When <c>true</c>, list missing files without deleting them.</param>
     /// <param name="cancellationToken">Optional cancellation token checked before modifying Shoko records.</param>
     /// <param name="skippedOfflineFolders">Optional collection populated with managed folders skipped because they appeared offline or unmounted.</param>
+    /// <param name="ignoredMatchedPaths">Optional collection populated with paths matched by ignore rules rather than missing on disk.</param>
     /// <returns>A read-only list of paths for files that were identified as missing or ignored.</returns>
-    public async Task<IReadOnlyList<string>> PurgeMissingFilesAsync(bool dryRun = false, CancellationToken cancellationToken = default, ICollection<string>? skippedOfflineFolders = null)
+    public async Task<IReadOnlyList<string>> PurgeMissingFilesAsync(
+        bool dryRun = false,
+        CancellationToken cancellationToken = default,
+        ICollection<string>? skippedOfflineFolders = null,
+        ICollection<string>? ignoredMatchedPaths = null
+    )
     {
         const string TaskName = ShokoRelayConstants.TaskShokoPurgeMissing;
         bool startedTask = !dryRun && TaskHelper.StartTask(TaskName);
@@ -93,11 +99,20 @@ public class ShokoImportService(IVideoService videoService, IVideoReleaseService
             }
 
             // A file is considered "missing" if its managed folder is online and it doesn't exist on disk OR if its path is blocked by Relay ignore rules
-            var toDelete = all.Where(videoFile =>
-                    IsFolderOnline(videoFile.ManagedFolder)
-                    && (!fileSystem.FileExists(videoFile.Path) || VfsShared.IsPathIgnored(videoFile.Path, videoService, Settings, ignoredNames, relativeTo: videoFile.ManagedFolder.Path, fileSystem: fileSystem))
-                )
-                .ToList();
+            var toDelete = new List<IVideoFile>();
+            foreach (var videoFile in all)
+            {
+                if (!IsFolderOnline(videoFile.ManagedFolder))
+                    continue;
+
+                if (!fileSystem.FileExists(videoFile.Path))
+                    toDelete.Add(videoFile);
+                else if (VfsShared.IsPathIgnored(videoFile.Path, videoService, Settings, ignoredNames, relativeTo: videoFile.ManagedFolder.Path, fileSystem: fileSystem))
+                {
+                    toDelete.Add(videoFile);
+                    ignoredMatchedPaths?.Add(videoFile.Path);
+                }
+            }
 
             if (!dryRun && toDelete.Count > 0)
             {

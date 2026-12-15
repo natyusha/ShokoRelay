@@ -80,16 +80,31 @@ public static partial class ReportHelper
     {
         var libraries = result.Libraries;
         string? customUrl = !string.IsNullOrWhiteSpace(result.CustomUrl) ? result.CustomUrl.Trim().TrimEnd('/') : null;
+        int unreachableCount = result.UnreachableServers?.Count ?? 0;
 
         AppendHeader(builder, "Plex Discovery Report");
         if (result.Servers != null)
             builder.AppendLine($"  Servers Found            : {result.Servers.Count}");
+        if (unreachableCount > 0)
+            builder.AppendLine($"  Unreachable Servers      : {unreachableCount}");
         builder.AppendLine($"  Libraries Found          : {libraries.Count}");
 
         if (customUrl != null)
             builder.AppendLine($"  Configured Override URL  : {customUrl}");
 
-        if (result.Servers is { Count: > 0 })
+        if (result.AccountServers is { Count: > 0 })
+        {
+            builder.AppendLine().AppendLine("Discovered Servers:");
+            foreach (var server in result.AccountServers)
+            {
+                int libraryCount = libraries.Count(library => string.Equals(library.ServerId, server.ServerId, StringComparison.OrdinalIgnoreCase));
+                string roleLabel = server.IsPrimary ? "Primary" : "Secondary";
+                builder.AppendLine($"  - {server.ServerName} (ID: {server.ServerId}) [Account: {server.AccountName} ({roleLabel})]");
+                builder.AppendLine($"    URL       : {(string.IsNullOrWhiteSpace(server.PreferredUri) ? "Unreachable / None" : server.PreferredUri)}");
+                builder.AppendLine($"    Libraries : {libraryCount}");
+            }
+        }
+        else if (result.Servers is { Count: > 0 })
         {
             builder.AppendLine().AppendLine("Discovered Servers:");
             foreach (var server in result.Servers)
@@ -98,6 +113,17 @@ public static partial class ReportHelper
                 builder.AppendLine($"  - {server.Name} (ID: {server.Id})");
                 builder.AppendLine($"    URL       : {(string.IsNullOrWhiteSpace(server.PreferredUri) ? "Unreachable / None" : server.PreferredUri)}");
                 builder.AppendLine($"    Libraries : {libraryCount}");
+            }
+        }
+
+        if (unreachableCount > 0)
+        {
+            builder.AppendLine().AppendLine("Failed / Offline Servers:");
+            foreach (var server in result.UnreachableServers!)
+            {
+                string roleLabel = server.IsPrimary ? "Primary" : "Secondary";
+                builder.AppendLine($"  - {server.ServerName} (ID: {server.ServerId}) [Account: {server.AccountName} ({roleLabel})]");
+                builder.AppendLine($"    Last URI  : {(string.IsNullOrWhiteSpace(server.PreferredUri) ? "None" : server.PreferredUri)}");
             }
         }
 
@@ -116,8 +142,9 @@ public static partial class ReportHelper
                 : result.AgentOverrides != null && result.AgentOverrides.TryGetValue(library.Agent, out var rawOverrides) && !string.IsNullOrWhiteSpace(rawOverrides)
                     ? rawOverrides.Replace("\r", "", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal)
                 : "Not Cached (Query provider in Plex)";
+            string accountSuffix = !string.IsNullOrWhiteSpace(library.AccountName) ? $" [Account: {library.AccountName}]" : "";
 
-            builder.AppendLine($"  - [{library.ServerName}] {library.Title}");
+            builder.AppendLine($"  - [{library.ServerName}] {library.Title}{accountSuffix}");
             builder.AppendLine($"    URL     : {library.ServerUrl}{urlLabel}");
             builder.AppendLine($"    Agent   : {library.Agent}");
             builder.AppendLine($"    Options : {optionsText}");
@@ -145,20 +172,48 @@ public static partial class ReportHelper
     /// <param name="result">Build result data.</param>
     public static void BuildCollectionsReport(StringBuilder builder, BuildCollectionsResult result)
     {
+        static string FormatArtworkBreakdown(Dictionary<string, int> counts) =>
+            string.Join(", ", PlexConstants.CollectionImageConfigs.Select(config => $"{config.Label}={counts.GetValueOrDefault(config.Label, 0)}"));
+
+        int existingCollections = Math.Max(0, result.TotalCollections - result.CollectionsCreated);
         var stats = new Dictionary<string, object>
         {
             ["Mode"] = result.DryRun ? "Dry Run" : "Live",
             ["Elapsed Time"] = $"{result.TotalElapsed.TotalSeconds:F2}s",
             ["Series Processed"] = result.Processed,
-            ["Total Collections"] = result.TotalCollections,
+            ["Total Collections"] = $"{result.TotalCollections} (Created: {result.CollectionsCreated}, Existing: {existingCollections})",
             ["Collections Assigned"] = result.Created,
-            ["Images Uploaded"] = result.Uploaded,
-            ["Images Already Uploaded"] = result.AlreadyUploaded,
+            ["Metadata Updated"] = result.MetadataUpdated,
+            ["Locked Fields Skipped"] = result.LockedFieldsSkipped,
+            ["Images Uploaded"] = result.Uploaded > 0 ? $"{result.Uploaded} ({FormatArtworkBreakdown(result.UploadedByType)})" : 0,
+            ["Images Already Uploaded"] = result.AlreadyUploaded > 0 ? $"{result.AlreadyUploaded} ({FormatArtworkBreakdown(result.AlreadyUploadedByType)})" : 0,
             ["Empty Collections Deleted"] = result.DeletedEmptyCollections,
             ["Errors"] = result.Errors,
         };
 
         var items = new List<string>();
+
+        if (result.PerLibrary.Count > 1)
+        {
+            bool multiServer = result.PerLibrary.Select(static library => library.ServerName).Where(static name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1;
+            items.Add("Per-Library Summary:");
+            foreach (
+                var library in result
+                    .PerLibrary.OrderBy(static entry => entry.IsMovie)
+                    .ThenBy(static entry => entry.ServerName, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(static entry => entry.TargetTitle, StringComparer.OrdinalIgnoreCase)
+            )
+            {
+                string label = multiServer && !string.IsNullOrWhiteSpace(library.ServerName) ? $"[{library.ServerName}] {library.TargetTitle}" : library.TargetTitle;
+                string typeTag = library.IsMovie ? "Movie" : "TV";
+                string errorSuffix = library.Errors > 0 ? $", Errors={library.Errors}" : "";
+                items.Add(
+                    $"  {label} ({typeTag}): Series={library.Processed}, Collections={library.TotalCollections}, Assigned={library.Created}, "
+                        + $"Uploaded={library.Uploaded}, AlreadyUploaded={library.AlreadyUploaded}, Deleted={library.DeletedEmptyCollections}{errorSuffix}"
+                );
+            }
+            items.Add("");
+        }
 
         void AddItems(string header, bool isMovie)
         {
@@ -184,6 +239,8 @@ public static partial class ReportHelper
             items.Add("Errors:");
             items.AddRange(result.ErrorsList.Select(error => $"  ERROR: {error}"));
         }
+        else if (items.Count > 0 && string.IsNullOrEmpty(items[^1]))
+            items.RemoveAt(items.Count - 1);
 
         BuildReport(builder, "Collection Build Report", stats, "Details:", items);
     }
@@ -202,10 +259,35 @@ public static partial class ReportHelper
             ["Series Updated"] = result.UpdatedShows,
             ["Episodes Processed"] = result.ProcessedEpisodes,
             ["Episodes Updated"] = result.UpdatedEpisodes,
+            ["Movies Processed"] = result.ProcessedMovies,
+            ["Movies Updated"] = result.UpdatedMovies,
+            ["Skipped (Unchanged)"] = result.SkippedUnchanged,
+            ["Skipped (No Source)"] = result.SkippedNoSourceRating,
             ["Errors"] = result.Errors,
         };
 
         var items = new List<string>();
+
+        if (result.PerLibrary.Count > 1)
+        {
+            bool multiServer = result.PerLibrary.Select(static library => library.ServerName).Where(static name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1;
+            items.Add("Per-Library Summary:");
+            foreach (
+                var library in result
+                    .PerLibrary.OrderBy(static entry => entry.IsMovie)
+                    .ThenBy(static entry => entry.ServerName, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(static entry => entry.TargetTitle, StringComparer.OrdinalIgnoreCase)
+            )
+            {
+                string label = multiServer && !string.IsNullOrWhiteSpace(library.ServerName) ? $"[{library.ServerName}] {library.TargetTitle}" : library.TargetTitle;
+                string countsText = library.IsMovie
+                    ? $"Movies={library.ProcessedMovies} (Updated={library.UpdatedMovies})"
+                    : $"Shows={library.ProcessedShows} (Updated={library.UpdatedShows}), Episodes={library.ProcessedEpisodes} (Updated={library.UpdatedEpisodes})";
+                string errorSuffix = library.Errors > 0 ? $", Errors={library.Errors}" : "";
+                items.Add($"  {label} ({(library.IsMovie ? "Movie" : "TV")}): {countsText}, Skipped={library.SkippedUnchanged + library.SkippedNoSourceRating}{errorSuffix}");
+            }
+            items.Add("");
+        }
 
         void AddChanges(string header, string type)
         {
@@ -227,6 +309,8 @@ public static partial class ReportHelper
             items.Add("Errors:");
             items.AddRange(result.ErrorsList.Select(error => $"  ERROR: {error}"));
         }
+        else if (items.Count > 0 && string.IsNullOrEmpty(items[^1]))
+            items.RemoveAt(items.Count - 1);
 
         BuildReport(builder, "Audience Rating Report", stats, "Details:", items);
     }
@@ -240,8 +324,12 @@ public static partial class ReportHelper
         {
             ["Elapsed Time"] = $"{result.TotalElapsed.TotalSeconds:F2}s",
             ["Images Processed"] = result.Processed,
-            ["Images Uploaded"] = result.Uploaded,
+            ["Images Uploaded"] =
+                result.Uploaded > 0
+                    ? $"{result.Uploaded} (Collection={result.CollectionPostersUploaded}, Series={result.SeriesArtUploaded}, LocalThumb={result.LocalThumbsUploaded}, PlexThumb={result.PlexThumbsUploaded})"
+                    : 0,
             ["Images Already Uploaded"] = result.Skipped,
+            ["Stale Images Purged"] = result.Purged,
             ["Errors"] = result.Errors,
         };
         var items = result.UploadedDetails.OrderBy(static detail => detail).Select(static detail => $"UPLOADED: {detail}").ToList();
@@ -260,13 +348,25 @@ public static partial class ReportHelper
         builder.AppendLine();
         builder.AppendLine("Tasks Executed:");
         builder.AppendLine($"  - Collection Generation    : {result.CollectionsElapsed.TotalSeconds:F2}s");
+        builder.AppendLine(
+            $"    Summary                  : Series={result.CollectionsResult.Processed}, Collections={result.CollectionsResult.TotalCollections}, "
+                + $"Assigned={result.CollectionsResult.Created}, Uploaded={result.CollectionsResult.Uploaded}, Deleted={result.CollectionsResult.DeletedEmptyCollections}, Errors={result.CollectionsResult.Errors}"
+        );
         builder.AppendLine($"    Report File URL          : {apiBase}/reports/{ShokoRelayConstants.TaskPlexCollectionsBuild}.report");
         builder.AppendLine($"  - Critic Rating Application: {result.RatingsElapsed.TotalSeconds:F2}s");
+        builder.AppendLine(
+            $"    Summary                  : Series={result.RatingsResult.UpdatedShows}/{result.RatingsResult.ProcessedShows}, "
+                + $"Episodes={result.RatingsResult.UpdatedEpisodes}/{result.RatingsResult.ProcessedEpisodes}, "
+                + $"Movies={result.RatingsResult.UpdatedMovies}/{result.RatingsResult.ProcessedMovies}, Errors={result.RatingsResult.Errors}"
+        );
         builder.AppendLine($"    Report File URL          : {apiBase}/reports/{ShokoRelayConstants.TaskPlexRatingsApply}.report");
 
-        if (result.ImageSyncElapsed.HasValue)
+        if (result.ImageSyncElapsed.HasValue && result.ImageSyncResult is { } imageSync)
         {
             builder.AppendLine($"  - Plex Image Sync          : {result.ImageSyncElapsed.Value.TotalSeconds:F2}s");
+            builder.AppendLine(
+                $"    Summary                  : Processed={imageSync.Processed}, Uploaded={imageSync.Uploaded}, AlreadyUploaded={imageSync.Skipped}, Purged={imageSync.Purged}, Errors={imageSync.Errors}"
+            );
             builder.AppendLine($"    Report File URL          : {apiBase}/reports/{ShokoRelayConstants.TaskPlexImagesSync}.report");
         }
 
@@ -299,7 +399,9 @@ public static partial class ReportHelper
             ["Movie Generation Mode"] = modeName,
             ["Series Processed"] = result.SeriesProcessed,
             ["Consolidated (Overrides)"] = result.ConsolidatedSeries,
-            ["Links Created"] = result.CreatedLinks,
+            ["Links Created"] = $"{result.CreatedLinks} (Video: {result.VideoLinks}, Sidecar: {result.SidecarLinks}, Extra: {result.ExtraLinks})",
+            ["Link Types"] = $"Hardlinks: {result.Hardlinks}, Symlinks: {result.Symlinks}",
+            ["AnimeThemes Restored"] = result.AnimeThemesLinks,
             ["Links Skipped"] = result.Skipped,
             ["Errors"] = result.Errors.Count,
         };
@@ -326,6 +428,13 @@ public static partial class ReportHelper
         {
             items.Add("Skipped Managed Folders:");
             items.AddRange(skippedManagedFolders.Select(static folderInfo => $"  {folderInfo}"));
+            items.Add("");
+        }
+
+        if (result.PerRootLinks.Count > 1)
+        {
+            items.Add("Per-Root Link Counts:");
+            items.AddRange(result.PerRootLinks.OrderBy(static pair => pair.Key, VfsShared.PathComparer).Select(static pair => $"  {pair.Key} ({pair.Value} links)"));
             items.Add("");
         }
 
@@ -379,9 +488,9 @@ public static partial class ReportHelper
         var stats = new Dictionary<string, object>
         {
             ["Elapsed Time"] = $"{result.TotalElapsed.TotalSeconds:F2}s",
-            ["Series Checked"] = result.SeriesChecked,
-            ["Broken Links Removed"] = result.BrokenLinksRemoved,
-            ["Orphaned Folders Removed"] = result.OrphanedFoldersRemoved,
+            ["Series Checked"] = $"{result.SeriesChecked} (TV: {result.TvSeriesChecked}, Movie: {result.MovieSeriesChecked})",
+            ["Broken Links Removed"] = $"{result.BrokenLinksRemoved} (TV: {result.TvBrokenLinksRemoved}, Movie: {result.MovieBrokenLinksRemoved})",
+            ["Orphaned Folders Removed"] = $"{result.OrphanedFoldersRemoved} (Series: {result.OrphanedSeriesFoldersRemoved}, Empty Subfolders: {result.EmptySubfoldersRemoved})",
             ["Errors"] = result.Errors.Count,
         };
         var items = result.RemovedItems.OrderBy(static removedItem => removedItem).ToList();
@@ -394,11 +503,12 @@ public static partial class ReportHelper
     /// <param name="result">The consolidated purge-missing result.</param>
     public static void BuildPurgeMissingReport(StringBuilder builder, ShokoController.PurgeMissingResult result)
     {
+        int totalShokoRemoved = result.Removed?.Count ?? 0;
         var stats = new Dictionary<string, object>
         {
             ["Mode"] = result.DryRun ? "Dry Run" : "Live",
             ["Trash Only"] = result.TrashOnly,
-            ["Shoko Missing Files"] = result.Removed?.Count ?? 0,
+            ["Shoko Missing Files"] = totalShokoRemoved > 0 ? $"{totalShokoRemoved} (Missing: {result.MissingFromDiskCount}, Ignored: {result.IgnoredRuleCount})" : 0,
             ["Plex Trash Items"] = result.PlexRemoved?.Count ?? 0,
         };
         if (result.SkippedOfflineFolders?.Count > 0)
@@ -457,6 +567,11 @@ public static partial class ReportHelper
         stats["Marked"] = result.MarkedWatched;
         stats["Progress Updated"] = result.ProgressUpdated;
         stats["Skipped"] = result.Skipped;
+        if (result.ToShokoResult is { } toShoko && result.ToPlexResult is { } toPlex)
+        {
+            stats["Plex 🡺 Shoko"] = $"Processed={toShoko.Processed}, Marked={toShoko.MarkedWatched}, Progress={toShoko.ProgressUpdated}, Skipped={toShoko.Skipped}";
+            stats["Plex 🡸 Shoko"] = $"Processed={toPlex.Processed}, Marked={toPlex.MarkedWatched}, Progress={toPlex.ProgressUpdated}, Skipped={toPlex.Skipped}";
+        }
         if (resolvedRatings || result.VotesFound > 0)
         {
             stats["Votes Found"] = result.VotesFound;
@@ -467,6 +582,14 @@ public static partial class ReportHelper
             stats["Errors"] = result.Errors;
 
         var items = new List<string>();
+        if (result.SkippedReasons.Count > 0)
+        {
+            items.Add("Skipped Breakdown:");
+            foreach (var (reason, count) in result.SkippedReasons.OrderByDescending(static entry => entry.Value).ThenBy(static entry => entry.Key, StringComparer.OrdinalIgnoreCase))
+                items.Add($"  {reason}: {count}");
+            items.Add("");
+        }
+
         if (result.PerUser.Count > 0)
         {
             items.Add("Per-User Summary:");
@@ -528,6 +651,15 @@ public static partial class ReportHelper
     public static void BuildSourceLinkReport(StringBuilder builder, SourceLinkResult result)
     {
         var stats = new Dictionary<string, object> { ["Mode"] = result.IsPurge ? "Purge" : "Map", ["Operations Completed"] = result.Count };
+        if (!result.IsPurge)
+        {
+            stats["Videos Linked"] = result.VideosLinked;
+            stats["Sidecars Linked"] = result.SidecarsLinked;
+            stats["Attachments Linked"] = result.AttachmentsLinked;
+            stats["Missing Sources Skipped"] = result.MissingSourcesSkipped;
+            if (result.PathEscapesRejected > 0)
+                stats["Path Escapes Rejected"] = result.PathEscapesRejected;
+        }
         BuildReport(builder, "Source Link Report", stats, result.IsPurge ? "Links Purged:" : "Links Created:", result.Details.OrderBy(static detail => detail));
     }
 
@@ -546,7 +678,9 @@ public static partial class ReportHelper
             ["Cross-Root Mode"] = modeName,
             ["Series Matched"] = result.SeriesMatched,
             ["Series Skipped"] = result.Skipped,
-            ["Links Created"] = result.LinksCreated,
+            ["Links Created"] = $"{result.LinksCreated} (TV: {result.TvLinks}, Movie: {result.MovieLinks})",
+            ["Filtered by Overlap"] = result.FilteredByOverlap,
+            ["Filtered by Prefer NC"] = result.FilteredByPreferNc,
             ["Errors"] = result.Errors.Count,
         };
         if (mode != AnimeThemesTransferMode.Disabled || result.Hardlinked > 0 || result.Copied > 0 || result.Moved > 0)
@@ -591,7 +725,9 @@ public static partial class ReportHelper
         var stats = new Dictionary<string, object>
         {
             ["Entries Written"] = result.EntriesWritten,
-            ["Reused"] = result.Reused,
+            ["Reused"] = $"{result.Reused} (Path: {result.ReusedByPath}, Filename: {result.ReusedByFilename})",
+            ["Newly Mapped"] = result.NewlyMapped,
+            ["Missing AniDB ID"] = result.MissingAnidbId,
             ["Errors"] = result.Errors,
         };
         BuildReport(builder, "AnimeThemes: Mapping Build Report", stats, "Messages:", result.Messages);
@@ -606,7 +742,8 @@ public static partial class ReportHelper
         {
             ["Root"] = result.Root,
             ["Processed"] = result.Processed,
-            ["Skipped"] = result.Skipped,
+            ["VFS Links Created"] = result.VfsLinksCreated,
+            ["Skipped"] = $"{result.Skipped} (Exists: {result.SkippedAlreadyExists}, Not Found: {result.SkippedNotFound}, Seasonal: {result.SkippedSeasonal}, Duplicate Series: {result.SkippedDuplicateSeries})",
             ["Errors"] = result.Errors,
         };
 
@@ -637,7 +774,7 @@ public static partial class ReportHelper
         {
             ["Non-OP1 Themes Checked"] = result.Processed,
             ["Missing Slugs Fixed"] = result.MissingSlugsFixed,
-            ["Non-Standard Themes"] = result.UpgradesFound,
+            ["Non-Standard Themes"] = $"{result.UpgradesFound} (OP: {result.OpUpgradesFound}, ED: {result.EdUpgradesFound})",
             ["Overridden Openings"] = result.OverriddenOps.Count,
             ["Overridden Endings"] = result.OverriddenEds.Count,
             ["Errors"] = result.ErrorsList.Count,
@@ -683,7 +820,10 @@ public static partial class ReportHelper
         var stats = new Dictionary<string, object>
         {
             ["Downloaded"] = result.Downloaded,
-            ["Skipped"] = result.Skipped,
+            ["Skipped (Already Mapped)"] = result.SkippedAlreadyMapped,
+            ["Unmapped Found Locally"] = result.UnmappedFoundLocally,
+            ["Auto-Mapped"] = result.AutoMapped,
+            ["Rate-Limit Retries"] = result.RateLimitRetries,
             ["Errors"] = result.Errors,
         };
         var items = result.Downloads.OrderBy(static download => download).Select(static download => $"DOWNLOADED: {download}").ToList();

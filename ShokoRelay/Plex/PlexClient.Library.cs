@@ -213,13 +213,13 @@ public partial class PlexClient
             }
 
             if (trashedSize == 0)
-                return (true, [], "Trash is already empty.");
+                return (true, [], $"Trash is already empty (0/{totalSize}, 0.0%).");
 
             double percent = (double)trashedSize / totalSize * 100;
 
             // Critical guard: if a network mount drops entirely, 100% of the library is trashed. Always abort regardless of threshold setting.
             if (percent >= 100)
-                return (false, trashedItems, "Catastrophic failure detected: 100% of library is trashed. Aborting to prevent data loss.");
+                return (false, trashedItems, $"Catastrophic failure detected: 100% of library is trashed ({trashedSize}/{totalSize}). Aborting to prevent data loss.");
 
             if (percent > threshold)
                 return (false, trashedItems, $"Safety threshold exceeded. {trashedSize}/{totalSize} ({percent:F1}%) items trashed (Limit: {threshold}%).");
@@ -232,7 +232,7 @@ public partial class PlexClient
                     return (false, trashedItems, $"Plex API rejected the empty trash request: {emptyResponse.StatusCode}");
             }
 
-            return (true, trashedItems, $"Successfully processed {trashedSize} trashed items ({percent:F1}%).");
+            return (true, trashedItems, $"Successfully processed {trashedSize}/{totalSize} trashed items ({percent:F1}%).");
         }
         catch (Exception exception) when (IsNetworkOrTimeoutError(exception, cancellationToken))
         {

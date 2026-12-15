@@ -95,13 +95,15 @@ public partial class VfsBuilder
                 state.Session,
                 (vfsBase, season, fileName, source) =>
                 {
-                    string path = string.IsNullOrEmpty(season)
-                        ? Path.Combine(vfsBase, state.RootFolderName, state.FolderId.ToString(), fileName)
-                        : Path.Combine(vfsBase, state.RootFolderName, state.FolderId.ToString(), season, fileName);
+                    string rootPath = Path.Combine(vfsBase, state.RootFolderName);
+                    string path = string.IsNullOrEmpty(season) ? Path.Combine(rootPath, state.FolderId.ToString(), fileName) : Path.Combine(rootPath, state.FolderId.ToString(), season, fileName);
+                    state.ExtraLinks++;
+                    state.PerRootLinks[rootPath] = state.PerRootLinks.GetValueOrDefault(rootPath, 0) + 1;
                     state.ExpectedFiles.Add(path);
-                    state.OnLink?.Invoke(Path.Combine(vfsBase, state.RootFolderName), season, fileName, source);
+                    state.OnLink?.Invoke(rootPath, season, fileName, source);
                 },
-                state.SkipCheck
+                state.SkipCheck,
+                isHardLink => RecordLinkType(state, isHardLink)
             );
     }
 
@@ -190,10 +192,16 @@ public partial class VfsBuilder
                     if (state.ExpectedFiles.Contains(destinationFilePath))
                         continue;
 
-                    if (VfsShared.TryCreateLink(sourceInfo.SourcePath, destinationFilePath, logger, fileSystem, skipExistenceCheck: state.SkipCheck))
+                    if (
+                        VfsShared.TryCreateLink(sourceInfo.SourcePath, destinationFilePath, logger, fileSystem, skipExistenceCheck: state.SkipCheck, onLinkCreated: isHardLink =>
+                            RecordLinkType(state, isHardLink)
+                        )
+                    )
                     {
                         state.Created++;
+                        state.ExtraLinks++;
                         state.Planned++;
+                        state.PerRootLinks[rootPath] = state.PerRootLinks.GetValueOrDefault(rootPath, 0) + 1;
                         state.ExpectedFiles.Add(destinationFilePath);
                         state.OnLink?.Invoke(rootPath, $"Movie ❯ {folderName}", $"{extraSeason.Folder}/{fileName}", sourceInfo.SourcePath);
                     }
@@ -368,10 +376,22 @@ public partial class VfsBuilder
         }
 
         string? linkError = null;
-        if (VfsShared.TryCreateLink(sourcePath, destinationFilePath, logger, fileSystem, skipExistenceCheck: state.SkipCheck, onError: reason => linkError = reason))
+        if (
+            VfsShared.TryCreateLink(
+                sourcePath,
+                destinationFilePath,
+                logger,
+                fileSystem,
+                skipExistenceCheck: state.SkipCheck,
+                onError: reason => linkError = reason,
+                onLinkCreated: isHardLink => RecordLinkType(state, isHardLink)
+            )
+        )
         {
             state.Created++;
+            state.VideoLinks++;
             state.Planned++;
+            state.PerRootLinks[rootPath] = state.PerRootLinks.GetValueOrDefault(rootPath, 0) + 1;
             state.ExpectedFiles.Add(destinationFilePath);
             state.OnLink?.Invoke(rootPath, seasonLabel, fileName, sourcePath);
             return true;
@@ -436,10 +456,13 @@ public partial class VfsBuilder
             ref state.Created,
             (name, source) =>
             {
+                state.SidecarLinks++;
+                state.PerRootLinks[importRoot] = state.PerRootLinks.GetValueOrDefault(importRoot, 0) + 1;
                 state.ExpectedFiles.Add(Path.Combine(destinationEpisodeDir, name));
                 state.OnLink?.Invoke(importRoot, episodeSeasonLabel, name, source);
             },
-            state.SkipCheck
+            state.SkipCheck,
+            isHardLink => RecordLinkType(state, isHardLink)
         );
     }
 
@@ -458,12 +481,26 @@ public partial class VfsBuilder
                 state.ExpectedFiles,
                 (name, source) =>
                 {
+                    state.SidecarLinks++;
+                    state.PerRootLinks[importRoot] = state.PerRootLinks.GetValueOrDefault(importRoot, 0) + 1;
                     state.ExpectedFiles.Add(Path.Combine(destinationSeriesDir, name));
                     state.OnLink?.Invoke(importRoot, seriesSeasonLabel, name, source);
                 },
-                state.SkipCheck
+                state.SkipCheck,
+                isHardLink => RecordLinkType(state, isHardLink)
             );
         state.PendingSeriesMetaDirs.Clear();
+    }
+
+    /// <summary>Increments the hardlink or symlink counter on <paramref name="state"/> based on the created link type.</summary>
+    /// <param name="state">The active series build state.</param>
+    /// <param name="isHardLink"><c>true</c> if a hard link was created; <c>false</c> for a symbolic link.</param>
+    private static void RecordLinkType(SeriesBuildState state, bool isHardLink)
+    {
+        if (isHardLink)
+            state.Hardlinks++;
+        else
+            state.Symlinks++;
     }
 
     #endregion

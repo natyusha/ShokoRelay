@@ -257,7 +257,19 @@ public class ShokoController(
     /// <param name="PlexRemoved">List of Plex trashed item display names.</param>
     /// <param name="PlexMessages">List of Plex trash status messages.</param>
     /// <param name="SkippedOfflineFolders">Optional list of offline or unmounted managed folders skipped during missing-file evaluation.</param>
-    public record PurgeMissingResult(bool DryRun, bool TrashOnly, int Processed, List<string> Removed, List<string> PlexRemoved, List<string> PlexMessages, List<string>? SkippedOfflineFolders = null);
+    /// <param name="MissingFromDiskCount">Number of removed files missing from disk.</param>
+    /// <param name="IgnoredRuleCount">Number of removed files matched by Relay ignore rules.</param>
+    public record PurgeMissingResult(
+        bool DryRun,
+        bool TrashOnly,
+        int Processed,
+        List<string> Removed,
+        List<string> PlexRemoved,
+        List<string> PlexMessages,
+        List<string>? SkippedOfflineFolders = null,
+        int MissingFromDiskCount = 0,
+        int IgnoredRuleCount = 0
+    );
 
     /// <summary>Removes records for video files that no longer exist on disk from Shoko, or safely empties Plex trash.</summary>
     /// <param name="dryRun">Whether to skip writes.</param>

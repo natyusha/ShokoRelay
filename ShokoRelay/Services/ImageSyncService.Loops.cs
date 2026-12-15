@@ -21,7 +21,7 @@ public partial class ImageSyncService
         ConcurrentDictionary<int, string?> preferredOrderingIdCache,
         ConcurrentBag<string> errorsBag,
         ConcurrentBag<string> uploadedBag,
-        Action<bool, bool, bool, bool> addStats,
+        Action<ImageSyncCategory, bool, bool, bool, bool, int> addStats,
         CancellationToken cancellationToken,
         IProgress<decimal>? progress = null
     )
@@ -104,14 +104,14 @@ public partial class ImageSyncService
                                     .Any(xref => xref.Source == ServiceRegistration.RelayPlexSource || xref.Source == ServiceRegistration.RelaySource)
                             )
                             {
-                                await PurgeEntityImagesAsync(
+                                int purgedCount = await PurgeEntityImagesAsync(
                                         episode,
                                         ImageEntityType.Backdrop,
                                         xref => xref.Source == ServiceRegistration.RelayPlexSource || xref.Source == ServiceRegistration.RelaySource,
                                         cancellationToken: itemToken
                                     )
                                     .ConfigureAwait(false);
-                                addStats(false, false, false, false);
+                                addStats(ImageSyncCategory.PlexThumb, false, false, false, false, purgedCount);
                             }
                             return;
                         }
@@ -145,7 +145,7 @@ public partial class ImageSyncService
 
                             if (isMismatch)
                             {
-                                addStats(true, false, false, true);
+                                addStats(ImageSyncCategory.PlexThumb, true, false, false, true, 0);
                                 errorsBag.Add($"[Coordinate Mismatch] {episodeLogName} (Plex: S{item.ParentIndex.Value:D2}E{item.Index.Value:D2}, Shoko: {coordsText})");
                                 return;
                             }
@@ -165,7 +165,7 @@ public partial class ImageSyncService
                             )
                             .FirstOrDefault();
 
-                        var (fileExists, wasUploaded, wasSkipped, hasError) = await ProcessLocalAssetAsync(
+                        var (fileExists, wasUploaded, wasSkipped, hasError, purgedLocal) = await ProcessLocalAssetAsync(
                                 localThumb,
                                 episode,
                                 ImageEntityType.Backdrop,
@@ -177,7 +177,7 @@ public partial class ImageSyncService
                                 itemToken
                             )
                             .ConfigureAwait(false);
-                        addStats(fileExists, wasUploaded, wasSkipped, hasError);
+                        addStats(ImageSyncCategory.LocalThumb, fileExists, wasUploaded, wasSkipped, hasError, purgedLocal);
 
                         bool purgePlexThumb = fileExists || Settings.TmdbThumbnails;
                         var plexBackdropFilter = new ImageCrossReferenceFilteringOptions
@@ -191,23 +191,26 @@ public partial class ImageSyncService
                             if (episode.GetImageCrossReferences(plexBackdropFilter).Count > 0)
                             {
                                 logger.LogInformation("ImageSyncService: {Reason} ... Purging Plex thumbnail for -> {LogName}", fileExists ? "Local thumbnail found" : "TMDB Thumbnails enabled", episodeLogName);
-                                await PurgeEntityImagesAsync(episode, ImageEntityType.Backdrop, ServiceRegistration.RelayPlexSource, itemToken).ConfigureAwait(false);
+                                int purgedPlex = await PurgeEntityImagesAsync(episode, ImageEntityType.Backdrop, ServiceRegistration.RelayPlexSource, itemToken).ConfigureAwait(false);
+                                addStats(ImageSyncCategory.PlexThumb, false, false, false, false, purgedPlex);
                             }
                         }
                         else
                         {
                             if (string.IsNullOrWhiteSpace(item.Thumb))
                             {
-                                addStats(true, false, false, true);
+                                int purgedPlex =
+                                    episode.GetImageCrossReferences(plexBackdropFilter).Count > 0
+                                        ? await PurgeEntityImagesAsync(episode, ImageEntityType.Backdrop, ServiceRegistration.RelayPlexSource, itemToken).ConfigureAwait(false)
+                                        : 0;
+                                addStats(ImageSyncCategory.PlexThumb, true, false, false, true, purgedPlex);
                                 errorsBag.Add($"[Missing Plex Thumbnail] {episodeLogName} (No thumbnail generated or available in Plex)");
-                                if (episode.GetImageCrossReferences(plexBackdropFilter).Count > 0)
-                                    await PurgeEntityImagesAsync(episode, ImageEntityType.Backdrop, ServiceRegistration.RelayPlexSource, itemToken).ConfigureAwait(false);
                             }
                             else
                             {
                                 var (plexHandled, plexUploaded, plexSkipped, plexError) = await ProcessPlexThumbnailAsync(item.Thumb, episode, episodeLogName, target, errorsBag, uploadedBag, itemToken)
                                     .ConfigureAwait(false);
-                                addStats(plexHandled, plexUploaded, plexSkipped, plexError);
+                                addStats(ImageSyncCategory.PlexThumb, plexHandled, plexUploaded, plexSkipped, plexError, 0);
                             }
                         }
                     }
@@ -223,14 +226,14 @@ public partial class ImageSyncService
             {
                 string errorDetail = PlexClient.FormatNetworkError(exception);
                 sectionScanFailed = true;
-                addStats(true, false, false, true);
+                addStats(ImageSyncCategory.PlexThumb, true, false, false, true, 0);
                 errorsBag.Add($"Failed to scan Plex section {target.SectionId}: {errorDetail}");
                 logger.LogWarning("ImageSyncService: Failed to scan library section {SectionId} -> {Error}", target.SectionId, errorDetail);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 sectionScanFailed = true;
-                addStats(true, false, false, true);
+                addStats(ImageSyncCategory.PlexThumb, true, false, false, true, 0);
                 errorsBag.Add($"Failed to scan Plex section {target.SectionId}: {exception.Message}");
                 logger.LogWarning(exception, "ImageSyncService: Failed to scan library section {SectionId}", target.SectionId);
             }
@@ -260,6 +263,7 @@ public partial class ImageSyncService
 
             foreach (var group in orphanedXrefsByEpisode)
             {
+                int purgedCount;
                 if (metadataService.GetShokoEpisodeByID(group.Key) is { } episode)
                 {
                     string? preferredOrderingId = episode.Series != null ? MapHelper.GetPreferredTmdbOrderingId(episode.Series, preferredOrderingIdCache) : null;
@@ -268,15 +272,15 @@ public partial class ImageSyncService
                     var episodeLogName = $"{episode.Series?.GetDisplayTitle()} [{episode.ShokoSeriesID}] - {coordsText}";
 
                     logger.LogDebug("ImageSyncService: Episode thumbnail for -> {LogName} is no longer present in Plex ... Purging from Shoko", episodeLogName);
-                    await PurgeEntityImagesAsync(episode, ImageEntityType.Backdrop, ServiceRegistration.RelayPlexSource, cancellationToken).ConfigureAwait(false);
+                    purgedCount = await PurgeEntityImagesAsync(episode, ImageEntityType.Backdrop, ServiceRegistration.RelayPlexSource, cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
                     logger.LogDebug("ImageSyncService: Episode [{EpisodeId}] no longer exists in Shoko ... Purging orphaned Plex thumbnail", group.Key);
-                    await PurgeCrossReferencesAsync(group.Select(static item => item.Xref), cancellationToken).ConfigureAwait(false);
+                    purgedCount = await PurgeCrossReferencesAsync(group.Select(static item => item.Xref), cancellationToken).ConfigureAwait(false);
                 }
 
-                addStats(false, false, false, false);
+                addStats(ImageSyncCategory.PlexThumb, false, false, false, false, purgedCount);
             }
         }
     }
@@ -292,7 +296,7 @@ public partial class ImageSyncService
         List<IShokoSeries> allSeries,
         ConcurrentBag<string> errorsBag,
         ConcurrentBag<string> uploadedBag,
-        Action<bool, bool, bool, bool> addStats,
+        Action<ImageSyncCategory, bool, bool, bool, bool, int> addStats,
         CancellationToken cancellationToken,
         IProgress<decimal>? progress = null
     )
@@ -315,7 +319,7 @@ public partial class ImageSyncService
                 string? groupPosterFile = groupSeries
                     .Select(series => PlexHelper.FindCollectionImagePathByGroup(series, group.LocalID, "", metadataService, fileSystem, seriesRootsCache, directoryFilesCache))
                     .FirstOrDefault(path => !string.IsNullOrEmpty(path));
-                var (fileExists, wasUploaded, wasSkipped, hasError) = await ProcessLocalAssetAsync(
+                var (fileExists, wasUploaded, wasSkipped, hasError, purgedCount) = await ProcessLocalAssetAsync(
                         groupPosterFile,
                         group,
                         ImageEntityType.Primary,
@@ -328,7 +332,7 @@ public partial class ImageSyncService
                     )
                     .ConfigureAwait(false);
 
-                addStats(fileExists, wasUploaded, wasSkipped, hasError);
+                addStats(ImageSyncCategory.CollectionPoster, fileExists, wasUploaded, wasSkipped, hasError, purgedCount);
             }
             finally
             {
@@ -348,7 +352,7 @@ public partial class ImageSyncService
         List<IShokoSeries> allSeries,
         ConcurrentBag<string> errorsBag,
         ConcurrentBag<string> uploadedBag,
-        Action<bool, bool, bool, bool> addStats,
+        Action<ImageSyncCategory, bool, bool, bool, bool, int> addStats,
         CancellationToken cancellationToken,
         IProgress<decimal>? progress = null
     )
@@ -377,8 +381,8 @@ public partial class ImageSyncService
                                     .Count > 0
                             )
                             {
-                                await PurgeEntityImagesAsync(series, config.Type, ServiceRegistration.RelaySource, token).ConfigureAwait(false);
-                                addStats(false, false, false, false);
+                                int purgedCount = await PurgeEntityImagesAsync(series, config.Type, ServiceRegistration.RelaySource, token).ConfigureAwait(false);
+                                addStats(ImageSyncCategory.SeriesArt, false, false, false, false, purgedCount);
                             }
                         return;
                     }
@@ -395,7 +399,7 @@ public partial class ImageSyncService
                             .FirstOrDefault()
                             ?.File;
 
-                        var (fileExists, wasUploaded, wasSkipped, hasError) = await ProcessLocalAssetAsync(
+                        var (fileExists, wasUploaded, wasSkipped, hasError, purgedCount) = await ProcessLocalAssetAsync(
                                 foundFile,
                                 series,
                                 config.Type,
@@ -408,7 +412,7 @@ public partial class ImageSyncService
                             )
                             .ConfigureAwait(false);
 
-                        addStats(fileExists, wasUploaded, wasSkipped, hasError);
+                        addStats(ImageSyncCategory.SeriesArt, fileExists, wasUploaded, wasSkipped, hasError, purgedCount);
                     }
                 }
                 finally

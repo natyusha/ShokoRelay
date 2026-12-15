@@ -25,6 +25,7 @@ public partial class VfsBuilder
         var removed = new ConcurrentBag<string>();
         var errors = new ConcurrentBag<string>();
         var (brokenLinks, orphanedFolders, seriesChecked, blueprintUpdated) = (0, 0, 0, 0);
+        var (tvSeriesChecked, movieSeriesChecked, tvBrokenLinksRemoved, movieBrokenLinksRemoved, orphanedSeriesFoldersRemoved, emptySubfoldersRemoved) = (0, 0, 0, 0, 0, 0);
 
         string rootName = VfsShared.ResolveRootFolderName();
         string movieRootName = VfsShared.ResolveMovieRootFolderName();
@@ -54,7 +55,7 @@ public partial class VfsBuilder
         var stagedProgress = progress.InStages(1m, 1m);
         stagedProgress.Report(0);
 
-        void AuditRoot(string rootFolderName, HashSet<int> validIds)
+        void AuditRoot(string rootFolderName, HashSet<int> validIds, bool isMovieRoot)
         {
             var rootFolders = allRoots
                 .Select(root => Path.Combine(root, rootFolderName))
@@ -84,6 +85,7 @@ public partial class VfsBuilder
                         {
                             fileSystem.DeleteDirectory(seriesFolder, true);
                             Interlocked.Increment(ref orphanedFolders);
+                            Interlocked.Increment(ref orphanedSeriesFoldersRemoved);
                             removed.Add($"[Orphaned Series] {seriesFolder}");
 
                             if (parsedFolderId > 0)
@@ -99,6 +101,10 @@ public partial class VfsBuilder
                     }
 
                     Interlocked.Increment(ref seriesChecked);
+                    if (isMovieRoot)
+                        Interlocked.Increment(ref movieSeriesChecked);
+                    else
+                        Interlocked.Increment(ref tvSeriesChecked);
 
                     IReadOnlyList<FileSystemEntry> filesToAudit;
                     try
@@ -118,6 +124,10 @@ public partial class VfsBuilder
                             {
                                 VfsShared.DeleteSymbolicLink(fileSystem, entry.Path);
                                 Interlocked.Increment(ref brokenLinks);
+                                if (isMovieRoot)
+                                    Interlocked.Increment(ref movieBrokenLinksRemoved);
+                                else
+                                    Interlocked.Increment(ref tvBrokenLinksRemoved);
                                 removed.Add($"[Broken Link] {entry.Path}");
                             }
                         }
@@ -133,6 +143,7 @@ public partial class VfsBuilder
                             {
                                 fileSystem.DeleteDirectory(subDir, false);
                                 Interlocked.Increment(ref orphanedFolders);
+                                Interlocked.Increment(ref emptySubfoldersRemoved);
                                 removed.Add($"[Empty Folder] {subDir}");
                             }
                         }
@@ -145,9 +156,9 @@ public partial class VfsBuilder
             });
         }
 
-        AuditRoot(rootName, validFolderIds);
+        AuditRoot(rootName, validFolderIds, isMovieRoot: false);
         stagedProgress.NextStage();
-        AuditRoot(movieRootName, validMovieFolders);
+        AuditRoot(movieRootName, validMovieFolders, isMovieRoot: true);
         stagedProgress.Complete();
 
         if (blueprintUpdated > 0)
@@ -161,7 +172,20 @@ public partial class VfsBuilder
             orphanedFolders,
             stopwatch.ElapsedMilliseconds
         );
-        return new VfsAuditResult(seriesChecked, brokenLinks, orphanedFolders, [.. removed.OrderBy(item => item)], [.. errors.OrderBy(item => item)], stopwatch.Elapsed);
+        return new VfsAuditResult(
+            seriesChecked,
+            brokenLinks,
+            orphanedFolders,
+            [.. removed.OrderBy(item => item)],
+            [.. errors.OrderBy(item => item)],
+            stopwatch.Elapsed,
+            tvSeriesChecked,
+            movieSeriesChecked,
+            tvBrokenLinksRemoved,
+            movieBrokenLinksRemoved,
+            orphanedSeriesFoldersRemoved,
+            emptySubfoldersRemoved
+        );
     }
 
     #endregion

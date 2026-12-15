@@ -6,6 +6,34 @@ namespace ShokoRelay.Services;
 
 #region Data Models
 
+/// <summary>Per-library counters captured during a collection build operation.</summary>
+/// <param name="ServerId">Parent Plex server identifier.</param>
+/// <param name="ServerName">Parent Plex server display name.</param>
+/// <param name="TargetTitle">Title of the Plex target section.</param>
+/// <param name="SectionId">Plex section ID.</param>
+/// <param name="IsMovie">Whether the target library is a movie library.</param>
+/// <param name="Processed">Number of distinct series processed in this library.</param>
+/// <param name="TotalCollections">Total number of collections evaluated in this library.</param>
+/// <param name="Created">Number of collections assigned in this library.</param>
+/// <param name="Uploaded">Number of collection images uploaded in this library.</param>
+/// <param name="AlreadyUploaded">Number of collection images already cached and skipped in this library.</param>
+/// <param name="DeletedEmptyCollections">Number of empty collections deleted in this library.</param>
+/// <param name="Errors">Count of errors encountered in this library.</param>
+public sealed record CollectionLibrarySummary(
+    string ServerId,
+    string ServerName,
+    string TargetTitle,
+    int SectionId,
+    bool IsMovie,
+    int Processed,
+    int TotalCollections,
+    int Created,
+    int Uploaded,
+    int AlreadyUploaded,
+    int DeletedEmptyCollections,
+    int Errors
+);
+
 /// <summary>Result returned by <see cref="CollectionService.BuildCollectionsAsync"/>.</summary>
 /// <param name="Processed">Number of series processed.</param>
 /// <param name="TotalCollections">Total number of collections evaluated across target libraries.</param>
@@ -21,6 +49,12 @@ namespace ShokoRelay.Services;
 /// <param name="ErrorsList">List of specific error messages.</param>
 /// <param name="TotalElapsed">The total time elapsed during the task.</param>
 /// <param name="DryRun">Whether the run was executed as a dry run without modifying Plex.</param>
+/// <param name="PerLibrary">Per-library execution summaries.</param>
+/// <param name="CollectionsCreated">Number of brand-new collections created in Plex during this run.</param>
+/// <param name="MetadataUpdated">Number of collections whose unlocked metadata was written to Plex.</param>
+/// <param name="LockedFieldsSkipped">Number of locked collection metadata fields skipped to preserve user edits.</param>
+/// <param name="UploadedByType">Uploaded artwork counts keyed by artwork type label.</param>
+/// <param name="AlreadyUploadedByType">Skipped cached artwork counts keyed by artwork type label.</param>
 public sealed record BuildCollectionsResult(
     int Processed,
     int TotalCollections,
@@ -35,8 +69,24 @@ public sealed record BuildCollectionsResult(
     List<CollectionDeletionDetail> DeletedCollections,
     List<string> ErrorsList,
     TimeSpan TotalElapsed,
-    bool DryRun = false
-);
+    bool DryRun = false,
+    List<CollectionLibrarySummary>? PerLibrary = null,
+    int CollectionsCreated = 0,
+    int MetadataUpdated = 0,
+    int LockedFieldsSkipped = 0,
+    Dictionary<string, int>? UploadedByType = null,
+    Dictionary<string, int>? AlreadyUploadedByType = null
+)
+{
+    /// <summary>Per-library execution summaries.</summary>
+    public List<CollectionLibrarySummary> PerLibrary { get; init; } = PerLibrary ?? [];
+
+    /// <summary>Uploaded artwork counts keyed by artwork type label.</summary>
+    public Dictionary<string, int> UploadedByType { get; init; } = UploadedByType ?? new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Skipped cached artwork counts keyed by artwork type label.</summary>
+    public Dictionary<string, int> AlreadyUploadedByType { get; init; } = AlreadyUploadedByType ?? new(StringComparer.OrdinalIgnoreCase);
+}
 
 #endregion
 
@@ -95,13 +145,16 @@ public class CollectionService(
         progress?.Report(0);
         try
         {
-            var (totalCollections, created, uploaded, alreadyUploaded, errors, uniqueSeries) = (0, 0, 0, 0, 0, new HashSet<int>());
-            var (createdList, uploadedDetails, errorsList, dryRunDeletedList) = (
+            var (totalCollections, collectionsCreated, created, metadataUpdated, lockedFieldsSkipped, uploaded, alreadyUploaded, errors, uniqueSeries) = (0, 0, 0, 0, 0, 0, 0, 0, new HashSet<int>());
+            var (createdList, uploadedDetails, errorsList, dryRunDeletedList, perLibrary) = (
                 new List<CollectionAssignmentDetail>(),
                 new List<CollectionUploadDetail>(),
                 new List<string>(),
-                new List<CollectionDeletionDetail>()
+                new List<CollectionDeletionDetail>(),
+                new List<CollectionLibrarySummary>()
             );
+            var uploadedByType = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var alreadyUploadedByType = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             HashSet<int>? allowedIds = seriesList != null ? [.. seriesList.WhereNotNull().Select(series => OverrideHelper.GetPrimary(series.LocalID, metadataService))] : null;
             var targets = plexClient.GetConfiguredTargets();
 
@@ -117,18 +170,6 @@ public class CollectionService(
             var cache = LoadUploadCache(cachePath);
             bool cacheModified = !dryRun && PruneStaleSectionCacheKeys(cache, targets);
 
-            void RecordUploadOutcome(ImageUploadOutcome uploadOutcome)
-            {
-                if (uploadOutcome == ImageUploadOutcome.Uploaded)
-                {
-                    uploaded++;
-                    if (!dryRun)
-                        cacheModified = true;
-                }
-                else if (uploadOutcome == ImageUploadOutcome.Skipped)
-                    alreadyUploaded++;
-            }
-
             if (!dryRun && clean && !string.IsNullOrWhiteSpace(Settings.Advanced.PlexMetadataPath) && fileSystem.DirectoryExists(Settings.Advanced.PlexMetadataPath))
             {
                 progress?.Report(2);
@@ -142,6 +183,26 @@ public class CollectionService(
             {
                 using var overrideScope = configProvider.BeginAgentOverrideScope(target.Agent);
                 bool isMovieTarget = target.LibraryType == PlexLibraryType.Movie;
+                var targetSeriesIds = new HashSet<int>();
+                var (targetTotalCollections, targetCreated, targetUploaded, targetAlreadyUploaded, targetDryRunDeleted, targetErrors) = (0, 0, 0, 0, 0, 0);
+
+                void RecordUploadOutcome(ImageUploadOutcome uploadOutcome, string artworkLabel)
+                {
+                    if (uploadOutcome == ImageUploadOutcome.Uploaded)
+                    {
+                        uploaded++;
+                        targetUploaded++;
+                        uploadedByType[artworkLabel] = uploadedByType.GetValueOrDefault(artworkLabel, 0) + 1;
+                        if (!dryRun)
+                            cacheModified = true;
+                    }
+                    else if (uploadOutcome == ImageUploadOutcome.Skipped)
+                    {
+                        alreadyUploaded++;
+                        targetAlreadyUploaded++;
+                        alreadyUploadedByType[artworkLabel] = alreadyUploadedByType.GetValueOrDefault(artworkLabel, 0) + 1;
+                    }
+                }
 
                 List<PlexMetadataItem> items;
                 List<PlexMetadataItem> collections;
@@ -161,8 +222,10 @@ public class CollectionService(
                 {
                     string errorDetail = PlexClient.FormatNetworkError(exception);
                     errors++;
+                    targetErrors++;
                     errorsList.Add($"[{target.Title}] {errorDetail}");
                     logger.LogWarning("CollectionService: Failed to query library '{Title}' on {ServerName} -> {Error}", target.Title, target.ServerName, errorDetail);
+                    perLibrary.Add(new CollectionLibrarySummary(target.ServerId, target.ServerName, target.Title, target.SectionId, isMovieTarget, 0, 0, 0, 0, 0, 0, targetErrors));
                     targetStages?.NextStage();
                     continue;
                 }
@@ -220,6 +283,7 @@ public class CollectionService(
                             continue;
 
                         uniqueSeries.Add(seriesId.Value);
+                        targetSeriesIds.Add(seriesId.Value);
                         var series = metadataService.GetShokoSeriesByID(seriesId.Value);
                         string? collectionName = null;
                         if (series != null)
@@ -278,6 +342,7 @@ public class CollectionService(
                                 if (assignmentOk)
                                 {
                                     created++;
+                                    targetCreated++;
                                     logger.LogInformation(
                                         "CollectionService: {Prefix}Assigned '{Collection}' to -> {Title} [{SeriesId}]",
                                         logPrefix,
@@ -290,6 +355,7 @@ public class CollectionService(
                                 else
                                 {
                                     errors++;
+                                    targetErrors++;
                                     errorsList.Add($"Failed assignment: {seriesId.Value}");
                                 }
                             }
@@ -305,6 +371,7 @@ public class CollectionService(
                                 if (posted.Add($"{postedKey}\0metadata"))
                                 {
                                     totalCollections++;
+                                    targetTotalCollections++;
                                     if (!dryRun && collectionId > 0)
                                     {
                                         var group = metadataService.GetShokoGroupByID(series!.TopLevelGroupID);
@@ -316,7 +383,12 @@ public class CollectionService(
                                         IReadOnlySet<string>? lockedFields = newlyCreatedCollectionIds.Contains(collectionId)
                                             ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
                                             : lockedFieldsByCollection?.GetValueOrDefault(collectionId);
-                                        await plexCollections.UpdateCollectionMetadataAsync(collectionId, collectionName, titleSort, summary, target, cancellationToken, lockedFields).ConfigureAwait(false);
+                                        var metadataOutcome = await plexCollections
+                                            .UpdateCollectionMetadataAsync(collectionId, collectionName, titleSort, summary, target, cancellationToken, lockedFields)
+                                            .ConfigureAwait(false);
+                                        if (metadataOutcome.Updated)
+                                            metadataUpdated++;
+                                        lockedFieldsSkipped += metadataOutcome.LockedFieldsSkipped;
                                     }
                                 }
 
@@ -362,7 +434,8 @@ public class CollectionService(
                                                 cancellationToken,
                                                 dryRun
                                             )
-                                            .ConfigureAwait(false)
+                                            .ConfigureAwait(false),
+                                        label
                                     );
                                 }
                             }
@@ -408,7 +481,8 @@ public class CollectionService(
                                             cancellationToken,
                                             dryRun
                                         )
-                                        .ConfigureAwait(false)
+                                        .ConfigureAwait(false),
+                                    label
                                 );
                             }
 
@@ -428,6 +502,7 @@ public class CollectionService(
                             && int.TryParse(collection.RatingKey, out int emptyId)
                         )
                         {
+                            targetDryRunDeleted++;
                             logger.LogInformation(
                                 "CollectionService: {Prefix}Would delete empty collection '{Title}' (RatingKey: {RatingKey}) in section {SectionId}",
                                 logPrefix,
@@ -435,9 +510,28 @@ public class CollectionService(
                                 emptyId,
                                 target.SectionId
                             );
-                            dryRunDeletedList.Add(new CollectionDeletionDetail(target.Title, isMovieTarget, collection.Title ?? "Unknown", emptyId, target.SectionId));
+                            dryRunDeletedList.Add(new CollectionDeletionDetail(target.Title, isMovieTarget, collection.Title ?? "Unknown", emptyId, target.SectionId, target.ServerId));
                         }
                 }
+
+                collectionsCreated += newlyCreatedCollectionIds.Count;
+
+                perLibrary.Add(
+                    new CollectionLibrarySummary(
+                        target.ServerId,
+                        target.ServerName,
+                        target.Title,
+                        target.SectionId,
+                        isMovieTarget,
+                        targetSeriesIds.Count,
+                        targetTotalCollections,
+                        targetCreated,
+                        targetUploaded,
+                        targetAlreadyUploaded,
+                        targetDryRunDeleted,
+                        targetErrors
+                    )
+                );
 
                 targetStages?.NextStage();
             }
@@ -447,6 +541,17 @@ public class CollectionService(
                 : dryRun ? dryRunDeletedList
                 : await plexCollections.DeleteEmptyCollectionsAsync(cancellationToken).ConfigureAwait(false);
             if (!dryRun && deletedList.Count > 0)
+            {
+                for (int libraryIndex = 0; libraryIndex < perLibrary.Count; libraryIndex++)
+                {
+                    var library = perLibrary[libraryIndex];
+                    int libraryDeletedCount = deletedList.Count(deletion =>
+                        deletion.SectionId == library.SectionId && (string.IsNullOrEmpty(deletion.ServerId) || string.Equals(deletion.ServerId, library.ServerId, StringComparison.OrdinalIgnoreCase))
+                    );
+                    if (libraryDeletedCount > 0)
+                        perLibrary[libraryIndex] = library with { DeletedEmptyCollections = libraryDeletedCount };
+                }
+
                 foreach (var deletion in deletedList)
                 foreach (
                     var cacheKey in cache
@@ -460,6 +565,7 @@ public class CollectionService(
                     cache.Remove(cacheKey);
                     cacheModified = true;
                 }
+            }
 
             if (!dryRun && cacheModified)
                 try
@@ -485,7 +591,13 @@ public class CollectionService(
                 deletedList,
                 errorsList,
                 stopwatch.Elapsed,
-                dryRun
+                dryRun,
+                perLibrary,
+                collectionsCreated,
+                metadataUpdated,
+                lockedFieldsSkipped,
+                uploadedByType,
+                alreadyUploadedByType
             );
         }
         finally

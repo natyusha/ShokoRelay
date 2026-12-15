@@ -139,12 +139,19 @@ public partial class AnimeThemesMapping(
             var uniqueFiles = filesBag.DistinctBy(item => item.RelativePath, StringComparer.OrdinalIgnoreCase).ToList();
             var toProcess = new List<(string File, string RelativePath)>();
 
+            var (reusedByPath, reusedByFilename) = (0, 0);
             foreach (var (file, relativePath) in uniqueFiles)
             {
                 if (existing.TryGetValue(relativePath, out var oldEntry) && oldEntry.AniDbId > 0)
+                {
                     entries.Add(oldEntry);
+                    reusedByPath++;
+                }
                 else if (existingByFilename.TryGetValue(Path.GetFileName(file), out var oldByName) && oldByName.AniDbId > 0)
+                {
                     entries.Add(oldByName with { FilePath = relativePath });
+                    reusedByFilename++;
+                }
                 else
                     toProcess.Add((file, relativePath));
             }
@@ -154,7 +161,7 @@ public partial class AnimeThemesMapping(
             int reusedCount = entries.Count;
             var errorsBag = new ConcurrentBag<(int Year, string FilePath, string Message)>();
             var newMappingsBag = new ConcurrentBag<(int Year, string FilePath, string Message)>();
-            int errors = 0;
+            var (errors, newlyMapped, missingAnidbId) = (0, 0, 0);
             bool wasCancelled = false;
             var itemProgress = progress.Throttle().ForItems(toProcess.Count);
             itemProgress.Report(0);
@@ -182,11 +189,13 @@ public partial class AnimeThemesMapping(
 
                             if (idMissing)
                             {
+                                Interlocked.Increment(ref missingAnidbId);
                                 errorsBag.Add((year, item.RelativePath, $"AniDB ID still missing on AnimeThemes for {item.RelativePath}"));
                                 logger.LogWarning("AnimeThemes Map: Recorded '{Path}' with missing AniDB ID", item.RelativePath);
                             }
                             else
                             {
+                                Interlocked.Increment(ref newlyMapped);
                                 string mapMessage = $"Mapped: {item.RelativePath} -> VideoID: {lookup.VideoId}, AniDB ID: {lookup.AniDbId}";
                                 newMappingsBag.Add((year, item.RelativePath, mapMessage));
                                 logger.LogDebug("AnimeThemes Map: Mapped '{Path}' -> VideoID: {VideoId}, AniDB ID: {AnidbId}", item.RelativePath, lookup.VideoId, lookup.AniDbId);
@@ -248,7 +257,7 @@ public partial class AnimeThemesMapping(
                 .. errorsBag.OrderBy(errorItem => errorItem.Year).ThenBy(errorItem => errorItem.FilePath).Select(errorItem => errorItem.Message),
                 .. newMappingsBag.OrderBy(mappingItem => mappingItem.Year).ThenBy(mappingItem => mappingItem.FilePath).Select(mappingItem => mappingItem.Message),
             ];
-            return new AnimeThemesMappingBuildResult(mapPath, finalEntries.Count, reusedCount, errors, finalMessages);
+            return new AnimeThemesMappingBuildResult(mapPath, finalEntries.Count, reusedCount, errors, finalMessages, reusedByPath, reusedByFilename, newlyMapped, missingAnidbId);
         }
         finally
         {

@@ -31,6 +31,13 @@ public record RootCleanupDetails(string Path, long ElapsedMs);
 /// <param name="CleanupDetails">Details regarding root folder deletions.</param>
 /// <param name="TotalElapsed">Total time taken for the entire operation.</param>
 /// <param name="SkippedFolders">Optional list of managed folders skipped because they are source-only or excluded.</param>
+/// <param name="VideoLinks">Count of video links created.</param>
+/// <param name="SidecarLinks">Count of sidecar, subtitle, attachment, and series metadata links created.</param>
+/// <param name="ExtraLinks">Count of Plex local extra links created.</param>
+/// <param name="Hardlinks">Count of hard links created or matched.</param>
+/// <param name="Symlinks">Count of symbolic links created or matched.</param>
+/// <param name="PerRootLinks">Link counts keyed by VFS root path.</param>
+/// <param name="AnimeThemesLinks">Count of AnimeThemes VFS links restored after building.</param>
 public record VfsBuildResult(
     string RootPath,
     int SeriesProcessed,
@@ -43,8 +50,19 @@ public record VfsBuildResult(
     List<SeriesProcessDetails> SeriesDetails,
     List<RootCleanupDetails> CleanupDetails,
     TimeSpan TotalElapsed,
-    List<string>? SkippedFolders = null
-);
+    List<string>? SkippedFolders = null,
+    int VideoLinks = 0,
+    int SidecarLinks = 0,
+    int ExtraLinks = 0,
+    int Hardlinks = 0,
+    int Symlinks = 0,
+    Dictionary<string, int>? PerRootLinks = null,
+    int AnimeThemesLinks = 0
+)
+{
+    /// <summary>Link counts keyed by VFS root path.</summary>
+    public Dictionary<string, int> PerRootLinks { get; init; } = PerRootLinks ?? new(VfsShared.PathComparer);
+}
 
 /// <summary>Result returned by <see cref="VfsBuilder.Audit"/>.</summary>
 /// <param name="SeriesChecked">Number of valid series folders checked.</param>
@@ -53,7 +71,26 @@ public record VfsBuildResult(
 /// <param name="RemovedItems">List of deleted paths.</param>
 /// <param name="Errors">Encountered errors.</param>
 /// <param name="TotalElapsed">Total time taken for the audit operation.</param>
-public record VfsAuditResult(int SeriesChecked, int BrokenLinksRemoved, int OrphanedFoldersRemoved, List<string> RemovedItems, List<string> Errors, TimeSpan TotalElapsed = default);
+/// <param name="TvSeriesChecked">Number of TV VFS series folders checked.</param>
+/// <param name="MovieSeriesChecked">Number of Movie VFS folders checked.</param>
+/// <param name="TvBrokenLinksRemoved">Number of broken symlinks removed from TV VFS folders.</param>
+/// <param name="MovieBrokenLinksRemoved">Number of broken symlinks removed from Movie VFS folders.</param>
+/// <param name="OrphanedSeriesFoldersRemoved">Number of orphaned top-level series/movie folders deleted.</param>
+/// <param name="EmptySubfoldersRemoved">Number of empty season/extra subfolders deleted.</param>
+public record VfsAuditResult(
+    int SeriesChecked,
+    int BrokenLinksRemoved,
+    int OrphanedFoldersRemoved,
+    List<string> RemovedItems,
+    List<string> Errors,
+    TimeSpan TotalElapsed = default,
+    int TvSeriesChecked = 0,
+    int MovieSeriesChecked = 0,
+    int TvBrokenLinksRemoved = 0,
+    int MovieBrokenLinksRemoved = 0,
+    int OrphanedSeriesFoldersRemoved = 0,
+    int EmptySubfoldersRemoved = 0
+);
 
 /// <summary>Represents a file entity inside the VFS Blueprint.</summary>
 /// <param name="Name">The formatted filename.</param>
@@ -228,11 +265,29 @@ internal sealed class SeriesBuildState(
     /// <summary>Successful links created count.</summary>
     public int Created;
 
+    /// <summary>Video links created count.</summary>
+    public int VideoLinks;
+
+    /// <summary>Sidecar and series metadata links created count.</summary>
+    public int SidecarLinks;
+
+    /// <summary>Local extra links created count.</summary>
+    public int ExtraLinks;
+
+    /// <summary>Hard links created or verified count.</summary>
+    public int Hardlinks;
+
+    /// <summary>Symbolic links created or verified count.</summary>
+    public int Symlinks;
+
     /// <summary>Skipped links count.</summary>
     public int Skipped;
 
     /// <summary>Planned links count.</summary>
     public int Planned;
+
+    /// <summary>Link counts keyed by VFS root path for this series.</summary>
+    public Dictionary<string, int> PerRootLinks { get; } = new(VfsShared.PathComparer);
 
     /// <summary>Encountered error messages.</summary>
     public List<string> Errors { get; } = [];

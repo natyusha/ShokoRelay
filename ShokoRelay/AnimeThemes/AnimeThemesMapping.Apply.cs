@@ -11,9 +11,11 @@ public partial class AnimeThemesMapping
     /// <param name="seriesFilter">Optional collection of series IDs to limit processing to.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="progress">Optional progress reporter (0 to 100).</param>
-    /// <returns>A task representing the optional mapping application.</returns>
-    public Task ApplyMappingIfExistsAsync(IReadOnlyCollection<int>? seriesFilter = null, CancellationToken cancellationToken = default, IProgress<decimal>? progress = null) =>
-        File.Exists(Path.Combine(configProvider.ConfigDirectory, ShokoRelayConstants.FileAtMapping)) ? ApplyMappingAsync(seriesFilter, cancellationToken, progress) : Task.CompletedTask;
+    /// <returns>The mapping apply result, or <c>null</c> if the mapping file does not exist.</returns>
+    public Task<AnimeThemesMappingApplyResult?> ApplyMappingIfExistsAsync(IReadOnlyCollection<int>? seriesFilter = null, CancellationToken cancellationToken = default, IProgress<decimal>? progress = null) =>
+        File.Exists(Path.Combine(configProvider.ConfigDirectory, ShokoRelayConstants.FileAtMapping))
+            ? ApplyMappingAsync(seriesFilter, cancellationToken, progress).ContinueWith(static task => (AnimeThemesMappingApplyResult?)task.Result, TaskContinuationOptions.OnlyOnRanToCompletion)
+            : Task.FromResult<AnimeThemesMappingApplyResult?>(null);
 
     /// <summary>Read a previously built mapping file and create/update VFS links for matching theme files.</summary>
     /// <remarks>
@@ -40,6 +42,7 @@ public partial class AnimeThemesMapping
             string? absoluteThemeRoot = VfsShared.ResolveAnimeThemesAbsolutePath();
             string themeRootName = VfsShared.ResolveAnimeThemesFolderName();
             string vfsRoot = VfsShared.ResolveRootFolderName();
+            string movieRootName = VfsShared.ResolveMovieRootFolderName();
             var transferMode = absoluteThemeRoot != null ? AnimeThemesTransferMode.Disabled : Settings.Advanced.AnimeThemesCrossRootMode;
             if (absoluteThemeRoot != null && Settings.Advanced.AnimeThemesCrossRootMode != AnimeThemesTransferMode.Disabled)
                 logger.LogDebug("AnimeThemes VFS: Absolute AnimeThemes Path '{Path}' is active; cross-root transfer mode is ignored (cross-volume links fall back to symbolic links).", absoluteThemeRoot);
@@ -114,6 +117,7 @@ public partial class AnimeThemesMapping
 
                     foreach (var vfsPath in vfsPaths)
                     {
+                        bool isMovieVfsPath = string.Equals(Path.GetFileName(Path.GetDirectoryName(vfsPath)), movieRootName, VfsShared.PathComparison);
                         string shortsDir = Path.Combine(vfsPath, "Shorts");
                         string vfsBase = Path.GetDirectoryName(Path.GetDirectoryName(vfsPath))!;
                         var orderedManagedRoots = (managedRootsByVfsBase.TryGetValue(vfsBase, out var mappedRoots) && mappedRoots.Count > 0 ? mappedRoots : [vfsBase])
@@ -122,27 +126,32 @@ public partial class AnimeThemesMapping
                         var orderedThemeDirs = absoluteThemeRoot != null ? [absoluteThemeRoot] : orderedManagedRoots.Select(managedRoot => Path.Combine(managedRoot, themeRootName)).ToList();
                         var plannedFilenames = new HashSet<string>(VfsShared.PathComparer);
 
-                        var resolvedLinks = AnimeThemesHelper.ResolveSeriesThemeLinks(overrideSeries, entriesByAniDb, relativePath =>
-                        {
-                            string normalizedRelative = VfsShared.NormalizeSeparators(relativePath);
-                            if (absoluteThemeRoot != null)
+                        var resolvedLinks = AnimeThemesHelper.ResolveSeriesThemeLinks(
+                            overrideSeries,
+                            entriesByAniDb,
+                            relativePath =>
                             {
-                                string absCandidate = Path.Combine(absoluteThemeRoot, normalizedRelative);
-                                return fileSystem.FileExists(absCandidate) ? (true, Path.GetFullPath(absCandidate), absoluteThemeRoot) : (false, null, null);
-                            }
+                                string normalizedRelative = VfsShared.NormalizeSeparators(relativePath);
+                                if (absoluteThemeRoot != null)
+                                {
+                                    string absCandidate = Path.Combine(absoluteThemeRoot, normalizedRelative);
+                                    return fileSystem.FileExists(absCandidate) ? (true, Path.GetFullPath(absCandidate), absoluteThemeRoot) : (false, null, null);
+                                }
 
-                            foreach (string candidateRoot in orderedManagedRoots)
-                            {
-                                string candidateSource = Path.Combine(candidateRoot, themeRootName, normalizedRelative);
-                                if (fileSystem.FileExists(candidateSource))
-                                    return (true, Path.GetFullPath(candidateSource), candidateRoot);
-                            }
+                                foreach (string candidateRoot in orderedManagedRoots)
+                                {
+                                    string candidateSource = Path.Combine(candidateRoot, themeRootName, normalizedRelative);
+                                    if (fileSystem.FileExists(candidateSource))
+                                        return (true, Path.GetFullPath(candidateSource), candidateRoot);
+                                }
 
-                            string fallbackRoot = orderedManagedRoots[0];
-                            return crossRootContext?.HasSourceFor(relativePath) == true
-                                ? (false, Path.GetFullPath(Path.Combine(fallbackRoot, themeRootName, normalizedRelative)), fallbackRoot)
-                                : (false, null, null);
-                        });
+                                string fallbackRoot = orderedManagedRoots[0];
+                                return crossRootContext?.HasSourceFor(relativePath) == true
+                                    ? (false, Path.GetFullPath(Path.Combine(fallbackRoot, themeRootName, normalizedRelative)), fallbackRoot)
+                                    : (false, null, null);
+                            },
+                            state.ResolutionCounters
+                        );
 
                         foreach (var item in resolvedLinks)
                         {
@@ -179,6 +188,10 @@ public partial class AnimeThemesMapping
                                             : 0
                                         );
                                     Interlocked.Increment(ref state.Created);
+                                    if (isMovieVfsPath)
+                                        Interlocked.Increment(ref state.MovieLinks);
+                                    else
+                                        Interlocked.Increment(ref state.TvLinks);
                                     state.CacheEntries.Add(new WebmCacheEntry(destinationPath, item.Entry.VideoId, bitmask));
                                 }
                                 else
@@ -310,7 +323,11 @@ public partial class AnimeThemesMapping
                 [.. state.Errors],
                 [.. state.CacheEntries],
                 [.. state.TransferDetails],
-                stopwatch.Elapsed
+                stopwatch.Elapsed,
+                state.TvLinks,
+                state.MovieLinks,
+                state.ResolutionCounters.FilteredByOverlap,
+                state.ResolutionCounters.FilteredByPreferNc
             );
         }
         finally
@@ -565,6 +582,12 @@ public partial class AnimeThemesMapping
         /// <summary>Total links successfully created.</summary>
         public int Created;
 
+        /// <summary>Total links created inside TV VFS folders.</summary>
+        public int TvLinks;
+
+        /// <summary>Total links created inside Movie VFS folders.</summary>
+        public int MovieLinks;
+
         /// <summary>Total files skipped.</summary>
         public int Skipped;
 
@@ -579,6 +602,9 @@ public partial class AnimeThemesMapping
 
         /// <summary>Total cross-root theme files moved.</summary>
         public int Moved;
+
+        /// <summary>Counters recording theme entries excluded by overlap or Prefer-NC rules.</summary>
+        public ThemeResolutionCounters ResolutionCounters { get; } = new();
 
         /// <summary>Thread-safe collection of error messages.</summary>
         public ConcurrentBag<string> Errors = [];

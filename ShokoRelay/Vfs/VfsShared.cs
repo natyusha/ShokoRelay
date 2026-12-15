@@ -60,6 +60,7 @@ internal static partial class VfsShared
     /// <param name="checkVfsDisabled">Whether to apply VFS generation disable and link-mode settings.</param>
     /// <param name="useHardLinks">Optional override forcing hard links (<c>true</c>) or symlinks (<c>false</c>); defaults to <see cref="ShouldUseHardLinks"/> when <paramref name="checkVfsDisabled"/> is <c>true</c>.</param>
     /// <param name="onError">Optional callback invoked with the concise error reason when link creation fails.</param>
+    /// <param name="onLinkCreated">Optional callback invoked with <c>true</c> for a hard link or <c>false</c> for a symbolic link when the link is created or verified.</param>
     /// <returns>True if the link exists and is correct, or was successfully created.</returns>
     public static bool TryCreateLink(
         string source,
@@ -71,11 +72,15 @@ internal static partial class VfsShared
         bool skipExistenceCheck = false,
         bool checkVfsDisabled = true,
         bool? useHardLinks = null,
-        Action<string>? onError = null
+        Action<string>? onError = null,
+        Action<bool>? onLinkCreated = null
     )
     {
         if (checkVfsDisabled && Settings.Advanced.DisableVfsGeneration)
+        {
+            onLinkCreated?.Invoke(fileSystem != null && (useHardLinks ?? ShouldUseHardLinks()));
             return true;
+        }
 
         bool createHardLink = fileSystem != null && (useHardLinks ?? (checkVfsDisabled && ShouldUseHardLinks()));
         string linkDir = Path.GetDirectoryName(destination) ?? string.Empty;
@@ -112,7 +117,10 @@ internal static partial class VfsShared
                     if (existingStat is SymbolicLinkStat symlinkStat)
                     {
                         if (!createHardLink && string.Equals(NormalizeSeparators(symlinkStat.Target ?? string.Empty), NormalizeSeparators(relativeTarget), PathComparison))
+                        {
+                            onLinkCreated?.Invoke(false);
                             return true;
+                        }
 
                         if (symlinkStat.IsDirectoryLink == true)
                             fileSystem.DeleteDirectory(destination, recursive: false);
@@ -122,7 +130,10 @@ internal static partial class VfsShared
                     else if (existingStat is FileStat fileStat)
                     {
                         if (createHardLink && fileSystem.GetFileStat(effectiveSource) is { } sourceStat && fileStat.Identity == sourceStat.Identity)
+                        {
+                            onLinkCreated?.Invoke(true);
                             return true;
+                        }
 
                         fileSystem.DeleteFile(destination);
                     }
@@ -137,7 +148,10 @@ internal static partial class VfsShared
                     if (fileInfo.Exists || fileInfo.LinkTarget != null)
                     {
                         if (string.Equals(NormalizeSeparators(fileInfo.LinkTarget ?? string.Empty), NormalizeSeparators(relativeTarget), PathComparison))
+                        {
+                            onLinkCreated?.Invoke(false);
                             return true;
+                        }
 
                         fileInfo.Delete();
                     }
@@ -163,6 +177,7 @@ internal static partial class VfsShared
                     stopwatch.Stop();
                     if (stopwatch.ElapsedMilliseconds > 20)
                         logger.LogDebug("VFS: Hardlink created -> '{Link}' in {Elapsed}ms", destination, stopwatch.ElapsedMilliseconds);
+                    onLinkCreated?.Invoke(true);
                     return true;
                 }
                 catch (IOException ioException)
@@ -185,6 +200,7 @@ internal static partial class VfsShared
                 stopwatch.Stop();
                 if (stopwatch.ElapsedMilliseconds > 20)
                     logger.LogDebug("VFS: Symlink created -> '{Link}' in {Elapsed}ms", destination, stopwatch.ElapsedMilliseconds);
+                onLinkCreated?.Invoke(false);
                 return true;
             }
 
@@ -192,6 +208,8 @@ internal static partial class VfsShared
             stopwatch.Stop();
             if (stopwatch.ElapsedMilliseconds > 20)
                 logger.LogDebug("VFS: Symlink created -> '{Link}' in {Elapsed}ms", destination, stopwatch.ElapsedMilliseconds); // only log slow operations, to avoid spamming the logs
+            if (info.Exists)
+                onLinkCreated?.Invoke(false);
             return info.Exists;
         }
         catch (Exception exception)

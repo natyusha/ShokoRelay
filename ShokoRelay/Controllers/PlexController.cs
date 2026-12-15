@@ -12,12 +12,29 @@ namespace ShokoRelay.Controllers;
 
 #region Data Models
 
+/// <summary>Server discovery record paired with owning Plex account metadata.</summary>
+/// <param name="ServerId">Server identifier.</param>
+/// <param name="ServerName">Server display name.</param>
+/// <param name="PreferredUri">Resolved server URI, or <c>null</c> if unreachable.</param>
+/// <param name="AccountName">Owning Plex account username or label.</param>
+/// <param name="IsPrimary">Whether the owning account is the primary linked account.</param>
+public sealed record PlexDiscoveryAccountServer(string ServerId, string ServerName, string? PreferredUri, string AccountName, bool IsPrimary);
+
 /// <summary>Result of a Plex discovery refresh.</summary>
 /// <param name="Libraries">List of discovered libraries.</param>
 /// <param name="CustomUrl">The custom server URL configured at the time of discovery.</param>
 /// <param name="Servers">Optional list of discovered Plex servers.</param>
 /// <param name="AgentOverrides">Optional snapshot of cached <c>/options/</c> override strings keyed by Plex agent scheme.</param>
-public sealed record PlexDiscoveryResult(List<PlexAvailableLibrary> Libraries, string? CustomUrl, List<PlexServerInfo>? Servers = null, IReadOnlyDictionary<string, string>? AgentOverrides = null);
+/// <param name="AccountServers">Optional server records annotated with linked account ownership.</param>
+/// <param name="UnreachableServers">Optional list of servers that failed all connection attempts.</param>
+public sealed record PlexDiscoveryResult(
+    List<PlexAvailableLibrary> Libraries,
+    string? CustomUrl,
+    List<PlexServerInfo>? Servers = null,
+    IReadOnlyDictionary<string, string>? AgentOverrides = null,
+    List<PlexDiscoveryAccountServer>? AccountServers = null,
+    List<PlexDiscoveryAccountServer>? UnreachableServers = null
+);
 
 #endregion
 

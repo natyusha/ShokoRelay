@@ -9,6 +9,22 @@ namespace ShokoRelay.Services;
 
 #region Data Models
 
+/// <summary>Identifies the source category of a synced image asset.</summary>
+internal enum ImageSyncCategory
+{
+    /// <summary>Local collection poster image.</summary>
+    CollectionPoster,
+
+    /// <summary>Local series artwork (poster, backdrop, or logo).</summary>
+    SeriesArt,
+
+    /// <summary>Local episode or movie thumbnail image.</summary>
+    LocalThumb,
+
+    /// <summary>Plex-generated episode thumbnail image.</summary>
+    PlexThumb,
+}
+
 /// <summary>Represents the final result of an image synchronization task.</summary>
 /// <param name="Processed">Total number of images evaluated.</param>
 /// <param name="Uploaded">Total number of images successfully uploaded to Shoko.</param>
@@ -17,7 +33,25 @@ namespace ShokoRelay.Services;
 /// <param name="UploadedDetails">List of specific images that were uploaded.</param>
 /// <param name="ErrorsList">List of specific error messages and items failing to provide thumbnails.</param>
 /// <param name="TotalElapsed">The total time elapsed during the task.</param>
-public sealed record ImageSyncResult(int Processed, int Uploaded, int Skipped, int Errors, List<string> UploadedDetails, List<string> ErrorsList, TimeSpan TotalElapsed);
+/// <param name="Purged">Total number of stale or orphaned images purged from Shoko.</param>
+/// <param name="CollectionPostersUploaded">Number of collection posters uploaded.</param>
+/// <param name="SeriesArtUploaded">Number of local series artwork files uploaded.</param>
+/// <param name="LocalThumbsUploaded">Number of local episode or movie thumbnails uploaded.</param>
+/// <param name="PlexThumbsUploaded">Number of Plex-generated thumbnails uploaded.</param>
+public sealed record ImageSyncResult(
+    int Processed,
+    int Uploaded,
+    int Skipped,
+    int Errors,
+    List<string> UploadedDetails,
+    List<string> ErrorsList,
+    TimeSpan TotalElapsed,
+    int Purged = 0,
+    int CollectionPostersUploaded = 0,
+    int SeriesArtUploaded = 0,
+    int LocalThumbsUploaded = 0,
+    int PlexThumbsUploaded = 0
+);
 
 #endregion
 
@@ -79,14 +113,27 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
             var preferredOrderingIdCache = new ConcurrentDictionary<int, string?>();
             var errorsBag = new ConcurrentBag<string>();
             var uploadedBag = new ConcurrentBag<string>();
-            var (processed, uploaded, skipped, errors) = (0, 0, 0, 0);
+            var (processed, uploaded, skipped, purged, errors) = (0, 0, 0, 0, 0);
+            var (collectionPostersUploaded, seriesArtUploaded, localThumbsUploaded, plexThumbsUploaded) = (0, 0, 0, 0);
 
-            void AddStats(bool handled, bool wasUploaded, bool wasSkipped, bool hasError)
+            void AddStats(ImageSyncCategory category, bool handled, bool wasUploaded, bool wasSkipped, bool hasError, int purgedCount = 0)
             {
+                if (purgedCount > 0)
+                    Interlocked.Add(ref purged, purgedCount);
                 if (handled && (wasUploaded || wasSkipped || hasError))
                     Interlocked.Increment(ref processed);
                 if (wasUploaded)
+                {
                     Interlocked.Increment(ref uploaded);
+                    _ = category switch
+                    {
+                        ImageSyncCategory.CollectionPoster => Interlocked.Increment(ref collectionPostersUploaded),
+                        ImageSyncCategory.SeriesArt => Interlocked.Increment(ref seriesArtUploaded),
+                        ImageSyncCategory.LocalThumb => Interlocked.Increment(ref localThumbsUploaded),
+                        ImageSyncCategory.PlexThumb => Interlocked.Increment(ref plexThumbsUploaded),
+                        _ => 0,
+                    };
+                }
                 else if (wasSkipped)
                     Interlocked.Increment(ref skipped);
                 else if (hasError)
@@ -110,7 +157,20 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
             stages.Complete();
             stopwatch.Stop();
             logger.LogInformation("ImageSyncService: Finished synchronization -> uploaded {UploadedCount} new images to Shoko in {Elapsed}ms", uploaded, stopwatch.ElapsedMilliseconds);
-            return new ImageSyncResult(processed, uploaded, skipped, errors, [.. uploadedBag.OrderBy(item => item)], [.. errorsBag.OrderBy(item => item)], stopwatch.Elapsed);
+            return new ImageSyncResult(
+                processed,
+                uploaded,
+                skipped,
+                errors,
+                [.. uploadedBag.OrderBy(item => item)],
+                [.. errorsBag.OrderBy(item => item)],
+                stopwatch.Elapsed,
+                purged,
+                collectionPostersUploaded,
+                seriesArtUploaded,
+                localThumbsUploaded,
+                plexThumbsUploaded
+            );
         }
         finally
         {
@@ -160,7 +220,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
     /// <param name="errorsBag">Thread-safe collection for recording upload errors.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A tuple indicating whether the file exists, was uploaded, was skipped, or errored.</returns>
-    private async Task<(bool FileExists, bool Uploaded, bool Skipped, bool Error)> ProcessLocalAssetAsync(
+    private async Task<(bool FileExists, bool Uploaded, bool Skipped, bool Error, int Purged)> ProcessLocalAssetAsync(
         string? foundFile,
         IWithImages entity,
         ImageEntityType imageType,
@@ -198,12 +258,13 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
 
         if (!exists)
         {
+            int purgedCount = 0;
             if (existingXrefs.Count > 0)
             {
                 logger.LogDebug("ImageSyncService: Local {Label} for -> {Entity} no longer present on disk ... Purging from Shoko", label, entityName);
-                await PurgeEntityImagesAsync(entity, imageType, ServiceRegistration.RelaySource, cancellationToken).ConfigureAwait(false);
+                purgedCount = await PurgeEntityImagesAsync(entity, imageType, ServiceRegistration.RelaySource, cancellationToken).ConfigureAwait(false);
             }
-            return (false, false, false, false);
+            return (false, false, false, false, purgedCount);
         }
 
         string md5;
@@ -212,16 +273,17 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
 
         var matchingXref = existingXrefs.FirstOrDefault(xref => string.Equals(xref.GetImage()?.ResourceID, md5, StringComparison.OrdinalIgnoreCase));
         if (matchingXref != null)
-            return (true, false, true, false); // Skipped: We already own this exact image for this entity. Shoko handles the IsPreferred exclusivity natively.
+            return (true, false, true, false, 0); // Skipped: We already own this exact image for this entity. Shoko handles the IsPreferred exclusivity natively.
 
         logger.LogDebug("ImageSyncService: Local {Label} changed or new for -> {Entity} ... Uploading", label, entityName);
 
+        int replacedPurged = 0;
         try
         {
             await _imageWriteLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await PurgeEntityImagesUnlockedAsync(entity, imageType, xref => xref.Source == ServiceRegistration.RelaySource).ConfigureAwait(false);
+                replacedPurged = await PurgeEntityImagesUnlockedAsync(entity, imageType, xref => xref.Source == ServiceRegistration.RelaySource).ConfigureAwait(false);
 
                 // Upload a local file from disk to Shoko and establish explicit ownership using the RelaySource cross-reference
                 using var stream = fileSystem.OpenFile(foundFile!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -237,7 +299,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
                 uploadedBag.Add(uploadDetail);
                 logger.LogDebug("ImageSyncService: Successfully uploaded and preferred {Label} for -> {Entity}", label, entityName);
             }
-            return (true, true, false, false);
+            return (true, true, false, false, replacedPurged);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -247,7 +309,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
         {
             errorsBag.Add($"Failed to process {label} for -> {entityName}: {exception.Message}");
             logger.LogWarning(exception, "ImageSyncService: Failed to upload {Label} for -> {Entity}", label, entityName);
-            return (true, false, false, true);
+            return (true, false, false, true, replacedPurged);
         }
     }
 
@@ -345,8 +407,8 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
     /// <param name="imageType">The target image entity type.</param>
     /// <param name="xrefSource">The cross-reference metadata source to purge.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A task representing the asynchronous purge operation.</returns>
-    private Task PurgeEntityImagesAsync(IWithImages entity, ImageEntityType imageType, MetadataSource xrefSource, CancellationToken cancellationToken = default) =>
+    /// <returns>The number of orphaned images purged.</returns>
+    private Task<int> PurgeEntityImagesAsync(IWithImages entity, ImageEntityType imageType, MetadataSource xrefSource, CancellationToken cancellationToken = default) =>
         PurgeEntityImagesAsync(entity, imageType, xref => xref.Source == xrefSource, xrefSource, cancellationToken);
 
     /// <summary>Purges stale or demoted cross-referenced images for an entity based on a matching predicate.</summary>
@@ -355,8 +417,8 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
     /// <param name="predicate">Filter predicate to select cross-references for purging.</param>
     /// <param name="xrefSource">Optional cross-reference metadata source to filter on at the database level.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A task representing the asynchronous purge operation.</returns>
-    private async Task PurgeEntityImagesAsync(
+    /// <returns>The number of orphaned images purged.</returns>
+    private async Task<int> PurgeEntityImagesAsync(
         IWithImages entity,
         ImageEntityType imageType,
         Func<IImageCrossReference, bool> predicate,
@@ -367,7 +429,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
         await _imageWriteLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await PurgeEntityImagesUnlockedAsync(entity, imageType, predicate, xrefSource).ConfigureAwait(false);
+            return await PurgeEntityImagesUnlockedAsync(entity, imageType, predicate, xrefSource).ConfigureAwait(false);
         }
         finally
         {
@@ -380,8 +442,8 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
     /// <param name="imageType">The target image entity type.</param>
     /// <param name="predicate">Filter predicate to select cross-references for purging.</param>
     /// <param name="xrefSource">Optional cross-reference metadata source to filter on at the database level.</param>
-    /// <returns>A task representing the asynchronous purge operation.</returns>
-    private async Task PurgeEntityImagesUnlockedAsync(IWithImages entity, ImageEntityType imageType, Func<IImageCrossReference, bool> predicate, MetadataSource? xrefSource = null)
+    /// <returns>The number of orphaned images purged.</returns>
+    private async Task<int> PurgeEntityImagesUnlockedAsync(IWithImages entity, ImageEntityType imageType, Func<IImageCrossReference, bool> predicate, MetadataSource? xrefSource = null)
     {
         try
         {
@@ -391,11 +453,12 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
                 XrefSource = xrefSource,
                 LinkedEntityImages = false,
             };
-            await PurgeCrossReferencesUnlockedAsync(entity.GetImageCrossReferences(filterOptions).Where(predicate)).ConfigureAwait(false);
+            return await PurgeCrossReferencesUnlockedAsync(entity.GetImageCrossReferences(filterOptions).Where(predicate)).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
             logger.LogWarning(exception, "ImageSyncService: Failed to purge stale images for entity of type {Type}", entity.GetType().Name);
+            return 0;
         }
     }
 

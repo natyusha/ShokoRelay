@@ -38,6 +38,8 @@ public sealed class PlexDiscoveryJob(PlexAuth plexAuth, ConfigProvider configPro
                 var accounts = configProvider.GetAllPlexAccounts();
                 var allLibraries = new List<PlexAvailableLibrary>();
                 var allServers = new List<PlexServerInfo>();
+                var accountServers = new List<PlexDiscoveryAccountServer>();
+                var unreachableServers = new List<PlexDiscoveryAccountServer>();
                 string clientIdentifier = configProvider.GetPlexClientIdentifier();
 
                 for (int accountIndex = 0; accountIndex < accounts.Count; accountIndex++)
@@ -45,16 +47,27 @@ public sealed class PlexDiscoveryJob(PlexAuth plexAuth, ConfigProvider configPro
                     var account = accounts[accountIndex];
                     var accountInfo = await plexAuth.GetAccountInfoAsync(account.Token, CancellationToken).ConfigureAwait(false);
                     string? adminName = accountInfo?.Title ?? accountInfo?.Username;
-                    var discovery = await plexAuth.DiscoverShokoLibrariesAsync(account.Token, clientIdentifier, CancellationToken).ConfigureAwait(false);
+                    string accountLabel = !string.IsNullOrWhiteSpace(adminName) ? adminName : (!string.IsNullOrWhiteSpace(account.AdminUsername) ? account.AdminUsername : account.Id);
+                    var failedForAccount = new List<PlexServerInfo>();
+                    var discovery = await plexAuth.DiscoverShokoLibrariesAsync(account.Token, clientIdentifier, CancellationToken, failedForAccount).ConfigureAwait(false);
                     PlexAuth.PersistDiscoveryResults(configProvider, discovery, account.Id, adminName);
 
                     if (discovery.Servers != null)
+                    {
                         allServers.AddRange(discovery.Servers);
-                    allLibraries.AddRange(PlexAuth.CollectDiscoveredLibraries(discovery.ShokoLibraries));
+                        var failedIds = failedForAccount.Select(static server => server.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                        foreach (var server in discovery.Servers)
+                            if (failedIds.Contains(server.Id))
+                                unreachableServers.Add(new PlexDiscoveryAccountServer(server.Id, server.Name, server.PreferredUri, accountLabel, account.IsPrimary));
+                            else
+                                accountServers.Add(new PlexDiscoveryAccountServer(server.Id, server.Name, server.PreferredUri, accountLabel, account.IsPrimary));
+                    }
+
+                    allLibraries.AddRange(PlexAuth.CollectDiscoveredLibraries(discovery.ShokoLibraries, account.Id, accountLabel));
                     Progress.Report(100m * (accountIndex + 1) / Math.Max(1, accounts.Count));
                 }
 
-                return new PlexDiscoveryResult(allLibraries, configProvider.GetSettings().Advanced.PlexServerUrl, allServers, configProvider.GetAgentOverrides());
+                return new PlexDiscoveryResult(allLibraries, configProvider.GetSettings().Advanced.PlexServerUrl, allServers, configProvider.GetAgentOverrides(), accountServers, unreachableServers);
             },
             semaphore: SyncHelper.SyncLock
         );

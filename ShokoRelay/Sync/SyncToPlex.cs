@@ -190,7 +190,7 @@ public class SyncToPlex(
                 var itemProgress = bucketStages.Throttle().ForItems(Math.Max(1, userWatched.Count + (actualProgress ? plexMap.Count : 0)));
                 itemProgress.Report(0);
 
-                var candidateSkippedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var candidateSkippedReasons = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
                 foreach (var (userData, episode) in userWatched)
                 {
@@ -344,7 +344,7 @@ public class SyncToPlex(
                                     )
                                 );
                             else if (!string.IsNullOrEmpty(plexItem.RatingKey))
-                                candidateSkippedKeys.Add(plexItem.RatingKey);
+                                candidateSkippedReasons[plexItem.RatingKey] = "Already Watched";
                         }
                     }
                     finally
@@ -393,7 +393,7 @@ public class SyncToPlex(
                                 if (durationMs <= 0 || shokoProgressMs >= durationMs || Math.Abs(shokoProgressMs - (plexItem.ViewOffset ?? 0)) < 5000)
                                 {
                                     if (!string.IsNullOrEmpty(plexItem.RatingKey))
-                                        candidateSkippedKeys.Add(plexItem.RatingKey);
+                                        candidateSkippedReasons.TryAdd(plexItem.RatingKey, "Progress Unchanged");
                                     continue;
                                 }
 
@@ -432,7 +432,7 @@ public class SyncToPlex(
                                     }
 
                                 if (!string.IsNullOrEmpty(plexItem.RatingKey))
-                                    candidateSkippedKeys.Remove(plexItem.RatingKey);
+                                    candidateSkippedReasons.Remove(plexItem.RatingKey);
                                 result = SyncHelper.IncProgressUpdated(result, result.PerUser, userName);
                                 logger.LogInformation(
                                     "WatchedSyncService: {Prefix}Plex 🡸 Shoko: {User} updated progress for {Type} -> {Title} [{SeriesId}] - S{Season:D2}E{Episode:D2} to {Offset} (RatingKey: {RatingKey}) on {Server}",
@@ -476,8 +476,8 @@ public class SyncToPlex(
                     }
 
                 result.PerUser[userName] = result.PerUser[userName] with { Processed = Math.Max(result.PerUser[userName].Processed, activeUserEpisodeCount) };
-                foreach (var _ in candidateSkippedKeys)
-                    result = SyncHelper.IncSkipped(result, result.PerUser, userName);
+                foreach (var skipReason in candidateSkippedReasons.Values)
+                    result = SyncHelper.IncSkipped(result, result.PerUser, userName, skipReason);
 
                 bucketStages.NextStage();
             }
@@ -488,7 +488,7 @@ public class SyncToPlex(
         result = SyncHelper.RecordUnresolvedUserErrors(result, unresolvedUsers, resolvedUsers, logger);
 
         foreach (var (plexUser, _) in activeSourceEpisodes.Where(key => !matchedGlobal.Contains(key)))
-            result = SyncHelper.IncSkipped(result, result.PerUser, plexUser);
+            result = SyncHelper.IncSkipped(result, result.PerUser, plexUser, "Not Matched in Plex");
 
         return result with
         {

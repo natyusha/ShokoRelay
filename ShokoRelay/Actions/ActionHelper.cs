@@ -231,7 +231,10 @@ public static class ActionScheduleHelper
     )
     {
         var skippedOfflineFolders = new List<string>();
-        List<string> removed = trashOnly ? [] : [.. await shokoImportService.PurgeMissingFilesAsync(dryRun, cancellationToken, skippedOfflineFolders).ConfigureAwait(false)];
+        var ignoredMatchedPaths = new List<string>();
+        List<string> removed = trashOnly ? [] : [.. await shokoImportService.PurgeMissingFilesAsync(dryRun, cancellationToken, skippedOfflineFolders, ignoredMatchedPaths).ConfigureAwait(false)];
+        int ignoredCount = ignoredMatchedPaths.Count;
+        int missingFromDiskCount = Math.Max(0, removed.Count - ignoredCount);
         progress?.Report(50);
 
         var plexRemoved = new List<string>();
@@ -249,7 +252,7 @@ public static class ActionScheduleHelper
         else if (trashOnly)
             plexMessages.Add("Empty Plex Trash is disabled. Configure a threshold under Provider Settings > Advanced or pass 'threshold=N'.");
 
-        return new ShokoController.PurgeMissingResult(dryRun, trashOnly, removed.Count, removed, plexRemoved, plexMessages, skippedOfflineFolders);
+        return new ShokoController.PurgeMissingResult(dryRun, trashOnly, removed.Count, removed, plexRemoved, plexMessages, skippedOfflineFolders, missingFromDiskCount, ignoredCount);
     }
 
     /// <summary>Validates that VFS generation is not disabled in Shoko Relay settings.</summary>

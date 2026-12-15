@@ -195,11 +195,13 @@ public class PlexAuth(HttpClient httpClient, ConfigProvider configProvider, ILog
     /// <param name="token">Admin token.</param>
     /// <param name="clientIdentifier">Client ID.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="unreachableServers">Optional collection populated with servers that failed all connection attempts.</param>
     /// <returns>Discovery results containing server and library pairs.</returns>
     public async Task<(bool TokenValid, List<PlexServerInfo> Servers, List<(PlexLibraryInfo Library, PlexServerInfo Server)> ShokoLibraries)> DiscoverShokoLibrariesAsync(
         string token,
         string clientIdentifier,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        ICollection<PlexServerInfo>? unreachableServers = null
     )
     {
         var (tokenValid, servers, devices) = await GetPlexServerListAsync(token, clientIdentifier, cancellationToken).ConfigureAwait(false);
@@ -268,7 +270,10 @@ public class PlexAuth(HttpClient httpClient, ConfigProvider configProvider, ILog
                 }
 
                 if (!isOk)
+                {
+                    unreachableServers?.Add(server);
                     logger.LogWarning("Plex Discovery: Failed to establish any connection to server -> {Name} ... check for DNS rebinding protection, firewall rules, or docker network isolation", server.Name);
+                }
             }
         }
         return (tokenValid, servers, list);
@@ -276,8 +281,10 @@ public class PlexAuth(HttpClient httpClient, ConfigProvider configProvider, ILog
 
     /// <summary>De-duplicates and converts discovered Plex library and server pairs into stored library entries.</summary>
     /// <param name="pairs">Tuples of Library and Server information.</param>
+    /// <param name="accountId">Owning linked Plex account identifier.</param>
+    /// <param name="accountName">Owning linked Plex account display name.</param>
     /// <returns>A unique list of available libraries.</returns>
-    public static List<PlexAvailableLibrary> CollectDiscoveredLibraries(IEnumerable<(PlexLibraryInfo Library, PlexServerInfo Server)>? pairs)
+    public static List<PlexAvailableLibrary> CollectDiscoveredLibraries(IEnumerable<(PlexLibraryInfo Library, PlexServerInfo Server)>? pairs, string accountId = "primary", string accountName = "")
     {
         var collected = new List<PlexAvailableLibrary>();
         if (pairs == null)
@@ -302,6 +309,8 @@ public class PlexAuth(HttpClient httpClient, ConfigProvider configProvider, ILog
                     ServerName = server.Name,
                     ServerUrl = server.PreferredUri ?? string.Empty,
                     Locations = library.Locations,
+                    AccountId = accountId,
+                    AccountName = accountName,
                 }
             );
         }

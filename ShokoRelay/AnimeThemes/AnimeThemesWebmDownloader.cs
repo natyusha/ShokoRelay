@@ -21,7 +21,21 @@ public record AnimeThemesWebmQuery(string? Name, int? Year, string? Season, int?
 /// <param name="Errors">Count of encountered errors.</param>
 /// <param name="Downloads">List of filenames successfully downloaded.</param>
 /// <param name="Messages">List of operation messages.</param>
-public record WebmDownloadResult(int Downloaded, int Skipped, int Errors, List<string> Downloads, List<string> Messages);
+/// <param name="SkippedAlreadyMapped">Count of local files skipped because they already have a valid AniDB mapping.</param>
+/// <param name="UnmappedFoundLocally">Count of unmapped local files queued for AniDB ID resolution.</param>
+/// <param name="AutoMapped">Count of newly downloaded or resolved entries appended to the mapping CSV.</param>
+/// <param name="RateLimitRetries">Count of HTTP 429/503 rate-limit retries performed.</param>
+public record WebmDownloadResult(
+    int Downloaded,
+    int Skipped,
+    int Errors,
+    List<string> Downloads,
+    List<string> Messages,
+    int SkippedAlreadyMapped = 0,
+    int UnmappedFoundLocally = 0,
+    int AutoMapped = 0,
+    int RateLimitRetries = 0
+);
 
 #endregion
 
@@ -73,7 +87,7 @@ public class AnimeThemesWebmDownloader(
         var messages = new List<string>();
         var downloads = new List<string>();
         var downloadedItems = new List<(string RelativePath, string FileName)>();
-        var (downloaded, skipped, errors) = (0, 0, 0);
+        var (downloaded, skipped, errors, skippedAlreadyMapped, unmappedFoundLocally, autoMapped, rateLimitRetries) = (0, 0, 0, 0, 0, 0, 0);
 
         string? absoluteThemeRoot = VfsShared.ResolveAnimeThemesAbsolutePath();
         string themeRootName = VfsShared.ResolveAnimeThemesFolderName();
@@ -160,9 +174,11 @@ public class AnimeThemesWebmDownloader(
                 {
                     logger.LogDebug("AnimeThemes WebM: Skipping already mapped theme -> {Basename}...", safeBasename);
                     skipped++;
+                    skippedAlreadyMapped++;
                     return;
                 }
 
+                unmappedFoundLocally++;
                 downloadedItems.Add((existingRelativePath, safeBasename));
                 logger.LogInformation("AnimeThemes WebM: Found unmapped local theme -> {Basename}, checking for AniDB ID...", safeBasename);
                 return;
@@ -206,6 +222,7 @@ public class AnimeThemesWebmDownloader(
             }
             catch (HttpRequestException exception) when (exception.StatusCode is HttpStatusCode.ServiceUnavailable or HttpStatusCode.TooManyRequests)
             {
+                rateLimitRetries++;
                 DeletePartialFile(targetPath);
                 logger.LogWarning("AnimeThemes WebM: Rate limited (503/429) on item -> {ItemId}. Waiting 90 seconds before retrying...", itemId);
                 await Task.Delay(TimeSpan.FromSeconds(90), cancellationToken).ConfigureAwait(false);
@@ -342,12 +359,15 @@ public class AnimeThemesWebmDownloader(
         finally
         {
             if (await mappingService.AppendEntriesToMappingFileAsync(downloadedItems, CancellationToken.None).ConfigureAwait(false) is int mapped && mapped > 0)
+            {
+                autoMapped = mapped;
                 messages.Add($"Auto-mapped {mapped} new entries into {ShokoRelayConstants.FileAtMapping}");
+            }
             progress?.Report(100);
         }
 
         logger.LogInformation("AnimeThemes WebM: Download operation finished -> {Downloaded} downloaded, {Skipped} skipped, {Errors} errors", downloaded, skipped, errors);
-        return new WebmDownloadResult(downloaded, skipped, errors, downloads, messages);
+        return new WebmDownloadResult(downloaded, skipped, errors, downloads, messages, skippedAlreadyMapped, unmappedFoundLocally, autoMapped, rateLimitRetries);
     }
 
     #endregion

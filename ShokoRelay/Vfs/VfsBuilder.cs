@@ -58,6 +58,8 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
         OverrideHelper.Reload();
 
         var (stopwatch, created, skipped, seriesProcessed, planned) = (Stopwatch.StartNew(), 0, 0, 0, 0);
+        var (videoLinks, sidecarLinks, extraLinks, hardlinks, symlinks) = (0, 0, 0, 0, 0);
+        var perRootLinks = new ConcurrentDictionary<string, int>(VfsShared.PathComparer);
         var seriesDetailsBag = new ConcurrentBag<SeriesProcessDetails>();
         var cleanupDetails = new List<RootCleanupDetails>();
         var skippedDetailsBag = new ConcurrentBag<string>();
@@ -183,31 +185,35 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
                     foreach (var rootDict in blueprint.Values)
                         rootDict.TryRemove(folderId, out _);
 
-                    var (seriesCreated, seriesSkipped, seriesSkippedList, seriesErrors, seriesPlanned) = BuildSeries(
-                        series,
-                        rootName,
-                        isCleanBuild,
-                        isFiltered,
-                        ignoredFolders,
-                        session,
-                        (vfsRoot, season, fileName, source) =>
+                    var (
+                        seriesCreated,
+                        seriesSkipped,
+                        seriesSkippedList,
+                        seriesErrors,
+                        seriesPlanned,
+                        seriesVideoLinks,
+                        seriesSidecarLinks,
+                        seriesExtraLinks,
+                        seriesHardlinks,
+                        seriesSymlinks,
+                        seriesPerRootLinks
+                    ) = BuildSeries(series, rootName, isCleanBuild, isFiltered, ignoredFolders, session, (vfsRoot, season, fileName, source) =>
+                    {
+                        if (string.IsNullOrEmpty(season))
                         {
-                            if (string.IsNullOrEmpty(season))
-                            {
-                                if (!rootFilesByRoot.TryGetValue(vfsRoot, out var rootFiles))
-                                    rootFilesByRoot[vfsRoot] = rootFiles = new(StringComparer.OrdinalIgnoreCase);
-                                rootFiles.TryAdd(fileName, source ?? "Local Metadata");
-                            }
-                            else
-                            {
-                                if (!seasonsByRoot.TryGetValue(vfsRoot, out var rootSeasons))
-                                    seasonsByRoot[vfsRoot] = rootSeasons = new(StringComparer.OrdinalIgnoreCase);
-                                if (!rootSeasons.TryGetValue(season, out var seasonDict))
-                                    rootSeasons[season] = seasonDict = new(StringComparer.OrdinalIgnoreCase);
-                                seasonDict.TryAdd(fileName, source ?? "Local Metadata");
-                            }
+                            if (!rootFilesByRoot.TryGetValue(vfsRoot, out var rootFiles))
+                                rootFilesByRoot[vfsRoot] = rootFiles = new(StringComparer.OrdinalIgnoreCase);
+                            rootFiles.TryAdd(fileName, source ?? "Local Metadata");
                         }
-                    );
+                        else
+                        {
+                            if (!seasonsByRoot.TryGetValue(vfsRoot, out var rootSeasons))
+                                seasonsByRoot[vfsRoot] = rootSeasons = new(StringComparer.OrdinalIgnoreCase);
+                            if (!rootSeasons.TryGetValue(season, out var seasonDict))
+                                rootSeasons[season] = seasonDict = new(StringComparer.OrdinalIgnoreCase);
+                            seasonDict.TryAdd(fileName, source ?? "Local Metadata");
+                        }
+                    });
 
                     var rootsInvolved = rootFilesByRoot.Keys.Concat(seasonsByRoot.Keys).Distinct(VfsShared.PathComparer).ToList();
                     if (seriesCreated > 0 || rootsInvolved.Count > 0)
@@ -253,6 +259,13 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
                     Interlocked.Add(ref created, seriesCreated);
                     Interlocked.Add(ref skipped, seriesSkipped);
                     Interlocked.Add(ref planned, seriesPlanned);
+                    Interlocked.Add(ref videoLinks, seriesVideoLinks);
+                    Interlocked.Add(ref sidecarLinks, seriesSidecarLinks);
+                    Interlocked.Add(ref extraLinks, seriesExtraLinks);
+                    Interlocked.Add(ref hardlinks, seriesHardlinks);
+                    Interlocked.Add(ref symlinks, seriesSymlinks);
+                    foreach (var (rootPath, count) in seriesPerRootLinks)
+                        perRootLinks.AddOrUpdate(rootPath, count, (_, existingCount) => existingCount + count);
                     foreach (var skippedItem in seriesSkippedList)
                         skippedDetailsBag.Add(skippedItem);
                     foreach (var error in seriesErrors)
@@ -302,7 +315,13 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
             [.. seriesDetailsBag.OrderBy(item => item.Name)],
             cleanupDetails,
             stopwatch.Elapsed,
-            skippedFolders
+            skippedFolders,
+            videoLinks,
+            sidecarLinks,
+            extraLinks,
+            hardlinks,
+            symlinks,
+            new Dictionary<string, int>(perRootLinks, VfsShared.PathComparer)
         );
     }
 
@@ -314,16 +333,20 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
     /// <param name="ignoredFolders">List of folders in Shoko destinations to exclude from processing.</param>
     /// <param name="session">Active build session context containing caches.</param>
     /// <param name="onLink">Callback to invoke when a link is confirmed as expected.</param>
-    /// <returns>A tuple of counts: Created, Skipped, SkippedDetails, Errors, Planned.</returns>
-    private (int Created, int Skipped, List<string> SkippedDetails, List<string> Errors, int Planned) BuildSeries(
-        IShokoSeries series,
-        string rootFolderName,
-        bool cleanRoot,
-        bool isFiltered,
-        HashSet<string> ignoredFolders,
-        VfsBuildSession session,
-        Action<string, string, string, string?>? onLink = null
-    )
+    /// <returns>A tuple of counts and per-root tallies for the series.</returns>
+    private (
+        int Created,
+        int Skipped,
+        List<string> SkippedDetails,
+        List<string> Errors,
+        int Planned,
+        int VideoLinks,
+        int SidecarLinks,
+        int ExtraLinks,
+        int Hardlinks,
+        int Symlinks,
+        Dictionary<string, int> PerRootLinks
+    ) BuildSeries(IShokoSeries series, string rootFolderName, bool cleanRoot, bool isFiltered, HashSet<string> ignoredFolders, VfsBuildSession session, Action<string, string, string, string?>? onLink = null)
     {
         var (displayTitle, _, _) = TextHelper.ResolveFullSeriesTitles(series);
         int folderId = series.GetPrimaryId(metadataService);
@@ -347,7 +370,7 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
         {
             var emptyErrors = new List<string>();
             PruneSeries(rootFolderName, folderId, emptyErrors.Add);
-            return (0, 0, [], emptyErrors, 0);
+            return (0, 0, [], emptyErrors, 0, 0, 0, 0, 0, 0, new Dictionary<string, int>(VfsShared.PathComparer));
         }
 
         // Collect the base names of all source video files (including excluded Credits) to prevent them from being linked as series-level metadata
@@ -435,7 +458,7 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
 
         CleanupOrphanedFilesAndFolders(state.ResolvedVfsSeriesPaths, state.ExpectedFiles, session);
 
-        return (state.Created, state.Skipped, state.SkippedDetails, state.Errors, state.Planned);
+        return (state.Created, state.Skipped, state.SkippedDetails, state.Errors, state.Planned, state.VideoLinks, state.SidecarLinks, state.ExtraLinks, state.Hardlinks, state.Symlinks, state.PerRootLinks);
     }
 
     #endregion

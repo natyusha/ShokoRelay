@@ -271,7 +271,7 @@ public class SyncToShoko(
                     {
                         if (item.LibrarySectionId.HasValue && item.LibrarySectionId != target.SectionId)
                         {
-                            result = SyncHelper.IncSkipped(result, result.PerUser, userName);
+                            result = SyncHelper.IncSkipped(result, result.PerUser, userName, "Wrong Library Section");
                             continue;
                         }
 
@@ -284,7 +284,7 @@ public class SyncToShoko(
 
                         if (GetCachedEpisode(item) is not { } episode)
                         {
-                            result = SyncHelper.IncSkipped(result, result.PerUser, userName);
+                            result = SyncHelper.IncSkipped(result, result.PerUser, userName, "Unmatched in Shoko");
                             continue;
                         }
 
@@ -422,7 +422,10 @@ public class SyncToShoko(
                         }
 
                         if (!wouldMark && !wouldUpdateProgress && !rated)
-                            result = SyncHelper.IncSkipped(result, result.PerUser, userName);
+                        {
+                            string skipReason = alreadyWatched ? "Already Watched" : (!(episode.Videos?.Count > 0) ? "No Files in Shoko" : "Already Processed");
+                            result = SyncHelper.IncSkipped(result, result.PerUser, userName, skipReason);
+                        }
 
                         SyncHelper.AddPerUserChange(
                             result.PerUserChanges,

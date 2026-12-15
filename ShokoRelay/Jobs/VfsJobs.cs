@@ -63,7 +63,9 @@ public sealed class VfsBuildJob(
                 var result =
                     filterIds.Count > 0 ? vfsBuilder.Build(filterIds, Clean, CancellationToken, Progress.Slice(0m, 70m)) : vfsBuilder.Build((int?)null, Clean, CancellationToken, Progress.Slice(0m, 70m));
 
-                await atMapping.ApplyMappingIfExistsAsync(filterIds.Count > 0 ? filterIds : null, CancellationToken, Progress.Slice(70m, 100m)).ConfigureAwait(false);
+                var atResult = await atMapping.ApplyMappingIfExistsAsync(filterIds.Count > 0 ? filterIds : null, CancellationToken, Progress.Slice(70m, 100m)).ConfigureAwait(false);
+                if (atResult != null)
+                    result = result with { AnimeThemesLinks = atResult.LinksCreated };
 
                 if (plexClient.IsEnabled && filterIds.Count > 0)
                     foreach (int id in filterIds)

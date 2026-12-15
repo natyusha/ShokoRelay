@@ -75,13 +75,21 @@ public sealed record AnimeThemesMappingEntry(
 /// <param name="Reused">Count of entries reused from an existing mapping.</param>
 /// <param name="Errors">Count of encountered errors.</param>
 /// <param name="Messages">Detailed diagnostic messages.</param>
-public sealed record AnimeThemesMappingBuildResult(string MapPath, int EntriesWritten, int Reused, int Errors, IReadOnlyList<string> Messages);
-
-/// <summary>Represents an entry for the WebM VFS cache used by the video player.</summary>
-/// <param name="VfsPath">Relative path within the VFS.</param>
-/// <param name="VideoId">AnimeThemes video identifier.</param>
-/// <param name="Bitmask">Attribute flags bitmask.</param>
-public sealed record WebmCacheEntry(string VfsPath, int VideoId, int Bitmask);
+/// <param name="ReusedByPath">Count of reused entries matched by relative path.</param>
+/// <param name="ReusedByFilename">Count of reused entries matched by filename fallback.</param>
+/// <param name="NewlyMapped">Count of entries newly resolved with an AniDB ID.</param>
+/// <param name="MissingAnidbId">Count of newly resolved entries still missing an AniDB ID.</param>
+public sealed record AnimeThemesMappingBuildResult(
+    string MapPath,
+    int EntriesWritten,
+    int Reused,
+    int Errors,
+    IReadOnlyList<string> Messages,
+    int ReusedByPath = 0,
+    int ReusedByFilename = 0,
+    int NewlyMapped = 0,
+    int MissingAnidbId = 0
+);
 
 /// <summary>Outcome of applying a mapping file to create VFS links.</summary>
 /// <param name="LinksCreated">Count of successful symlinks.</param>
@@ -94,6 +102,10 @@ public sealed record WebmCacheEntry(string VfsPath, int VideoId, int Bitmask);
 /// <param name="CacheEntries">Data generated for the standalone video player cache.</param>
 /// <param name="TransferDetails">Details of cross-root theme file transfers.</param>
 /// <param name="Elapsed">Total time taken for the operation.</param>
+/// <param name="TvLinks">Count of theme links created inside TV VFS folders.</param>
+/// <param name="MovieLinks">Count of theme links created inside Movie VFS folders.</param>
+/// <param name="FilteredByOverlap">Count of theme entries excluded by the configured overlap level.</param>
+/// <param name="FilteredByPreferNc">Count of duplicate credited theme entries discarded in favour of NC versions.</param>
 public sealed record AnimeThemesMappingApplyResult(
     int LinksCreated,
     int Skipped,
@@ -104,8 +116,28 @@ public sealed record AnimeThemesMappingApplyResult(
     IReadOnlyList<string> Errors,
     IReadOnlyList<WebmCacheEntry> CacheEntries,
     IReadOnlyList<string> TransferDetails,
-    TimeSpan Elapsed
+    TimeSpan Elapsed,
+    int TvLinks = 0,
+    int MovieLinks = 0,
+    int FilteredByOverlap = 0,
+    int FilteredByPreferNc = 0
 );
+
+/// <summary>Represents an entry for the WebM VFS cache used by the video player.</summary>
+/// <param name="VfsPath">Relative path within the VFS.</param>
+/// <param name="VideoId">AnimeThemes video identifier.</param>
+/// <param name="Bitmask">Attribute flags bitmask.</param>
+public sealed record WebmCacheEntry(string VfsPath, int VideoId, int Bitmask);
+
+/// <summary>Thread-safe counters recording theme entries filtered during VFS resolution.</summary>
+internal sealed class ThemeResolutionCounters
+{
+    /// <summary>Count of entries excluded by <see cref="AdvancedConfig.AnimeThemesOverlapLevel"/>.</summary>
+    public int FilteredByOverlap;
+
+    /// <summary>Count of credited entries excluded in favour of NC versions by <see cref="AdvancedConfig.AnimeThemesPreferNc"/>.</summary>
+    public int FilteredByPreferNc;
+}
 
 /// <summary>Internal helper record used when looking up theme metadata by video identifier.</summary>
 /// <inheritdoc cref="AnimeThemesMappingEntry" />
@@ -374,11 +406,13 @@ internal static partial class AnimeThemesHelper
     /// <param name="overrideSeries">The ordered list of Shoko series in the override group (primary first).</param>
     /// <param name="entriesByAniDb">Parsed mapping entries indexed by AniDB anime ID.</param>
     /// <param name="resolveSource">Resolver returning the local existence flag, physical source path (or <c>null</c> to skip), and physical managed folder root for a relative theme path.</param>
+    /// <param name="counters">Optional thread-safe counters tracking filtered overlap and Prefer-NC entries.</param>
     /// <returns>The deduplicated list of resolved theme link candidates.</returns>
     internal static List<ResolvedThemeCandidate> ResolveSeriesThemeLinks(
         IReadOnlyList<IShokoSeries> overrideSeries,
         ILookup<int, AnimeThemesMappingEntry> entriesByAniDb,
-        Func<string, (bool ExistsLocally, string? SourcePath, string? TargetManagedRoot)> resolveSource
+        Func<string, (bool ExistsLocally, string? SourcePath, string? TargetManagedRoot)> resolveSource,
+        ThemeResolutionCounters? counters = null
     )
     {
         var results = new List<ResolvedThemeCandidate>();
@@ -388,10 +422,15 @@ internal static partial class AnimeThemesHelper
                     entriesByAniDb[series.AnidbAnimeID]
                         // Determine if a theme mapping's overlap level is allowed based on the configured overlap restriction
                         .Where(entry =>
-                            Settings.Advanced.AnimeThemesOverlapLevel == AnimeThemesOverlapLevel.All
-                            || entry.Overlap.Equals("None", StringComparison.Ordinal)
-                            || (Settings.Advanced.AnimeThemesOverlapLevel == AnimeThemesOverlapLevel.TransitionOnly && entry.Overlap.Equals("Transition", StringComparison.Ordinal))
-                        )
+                        {
+                            bool allowed =
+                                Settings.Advanced.AnimeThemesOverlapLevel == AnimeThemesOverlapLevel.All
+                                || entry.Overlap.Equals("None", StringComparison.Ordinal)
+                                || (Settings.Advanced.AnimeThemesOverlapLevel == AnimeThemesOverlapLevel.TransitionOnly && entry.Overlap.Equals("Transition", StringComparison.Ordinal));
+                            if (!allowed && counters != null)
+                                Interlocked.Increment(ref counters.FilteredByOverlap);
+                            return allowed;
+                        })
                         .Select(entry =>
                         {
                             string relativePath = entry.FilePath.TrimLeadingSlashes();
@@ -427,6 +466,8 @@ internal static partial class AnimeThemesHelper
             // NC Filtering: If enabled, prefer versions without credits over those with credits
             var finalSurvivors =
                 (Settings.Advanced.AnimeThemesPreferNc && sourceSurvivors.Any(candidate => candidate!.Entry.Nc)) ? [.. sourceSurvivors.Where(candidate => candidate!.Entry.Nc)] : sourceSurvivors;
+            if (counters != null && finalSurvivors.Count < sourceSurvivors.Count)
+                Interlocked.Add(ref counters.FilteredByPreferNc, sourceSurvivors.Count - finalSurvivors.Count);
 
             int counter = 1;
             foreach (var item in finalSurvivors)

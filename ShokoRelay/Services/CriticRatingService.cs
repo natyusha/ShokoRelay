@@ -7,11 +7,43 @@ namespace ShokoRelay.Services;
 
 /// <summary>Represents a specific rating update for the report log.</summary>
 /// <param name="Title">Display title of the item.</param>
-/// <param name="Type">Type of item (Show or Episode).</param>
+/// <param name="Type">Type of item (Series, Episode, or Movie).</param>
 /// <param name="RatingKey">Plex rating key.</param>
 /// <param name="OldRating">Previous rating in Plex.</param>
 /// <param name="NewRating">New rating applied from Shoko.</param>
 public sealed record RatingChange(string Title, string Type, string RatingKey, double? OldRating, double? NewRating);
+
+/// <summary>Per-library counters captured during a critic rating application run.</summary>
+/// <param name="ServerId">Parent Plex server identifier.</param>
+/// <param name="ServerName">Parent Plex server display name.</param>
+/// <param name="TargetTitle">Title of the Plex target section.</param>
+/// <param name="SectionId">Plex section ID.</param>
+/// <param name="IsMovie">Whether the target library is a movie library.</param>
+/// <param name="ProcessedShows">Total shows processed in this library.</param>
+/// <param name="UpdatedShows">Count of shows updated in this library.</param>
+/// <param name="ProcessedEpisodes">Total episodes processed in this library.</param>
+/// <param name="UpdatedEpisodes">Count of episodes updated in this library.</param>
+/// <param name="ProcessedMovies">Total movies processed in this library.</param>
+/// <param name="UpdatedMovies">Count of movies updated in this library.</param>
+/// <param name="SkippedUnchanged">Count of items skipped because their Plex rating already matched.</param>
+/// <param name="SkippedNoSourceRating">Count of items skipped because the configured source had no rating.</param>
+/// <param name="Errors">Count of errors encountered in this library.</param>
+public sealed record RatingLibrarySummary(
+    string ServerId,
+    string ServerName,
+    string TargetTitle,
+    int SectionId,
+    bool IsMovie,
+    int ProcessedShows,
+    int UpdatedShows,
+    int ProcessedEpisodes,
+    int UpdatedEpisodes,
+    int ProcessedMovies,
+    int UpdatedMovies,
+    int SkippedUnchanged,
+    int SkippedNoSourceRating,
+    int Errors
+);
 
 /// <summary>Aggregated status returned by <see cref="CriticRatingService.ApplyRatingsAsync"/>.</summary>
 /// <param name="ProcessedShows">Total shows processed.</param>
@@ -23,6 +55,11 @@ public sealed record RatingChange(string Title, string Type, string RatingKey, d
 /// <param name="AppliedChanges">List of detailed rating changes.</param>
 /// <param name="TotalElapsed">The total time elapsed during the task.</param>
 /// <param name="DryRun">Whether the run was executed as a dry run without modifying Plex.</param>
+/// <param name="ProcessedMovies">Total movies processed.</param>
+/// <param name="UpdatedMovies">Count of movies where ratings changed.</param>
+/// <param name="SkippedUnchanged">Count of items skipped because their Plex rating already matched.</param>
+/// <param name="SkippedNoSourceRating">Count of items skipped because the configured source had no rating.</param>
+/// <param name="PerLibrary">Per-library execution summaries.</param>
 public sealed record ApplyRatingsResult(
     int ProcessedShows,
     int UpdatedShows,
@@ -32,8 +69,17 @@ public sealed record ApplyRatingsResult(
     List<string> ErrorsList,
     List<RatingChange> AppliedChanges,
     TimeSpan TotalElapsed,
-    bool DryRun = false
-);
+    bool DryRun = false,
+    int ProcessedMovies = 0,
+    int UpdatedMovies = 0,
+    int SkippedUnchanged = 0,
+    int SkippedNoSourceRating = 0,
+    List<RatingLibrarySummary>? PerLibrary = null
+)
+{
+    /// <summary>Per-library execution summaries.</summary>
+    public List<RatingLibrarySummary> PerLibrary { get; init; } = PerLibrary ?? [];
+}
 
 #endregion
 
@@ -74,6 +120,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
             var appliedChanges = new List<RatingChange>();
             var preferredOrderingIdCache = new Dictionary<int, string?>();
             var counters = new RatingCounters();
+            var perLibrary = new List<RatingLibrarySummary>();
 
             if (!plexClient.IsEnabled)
                 return new ApplyRatingsResult(0, 0, 0, 0, 0, errorsList, appliedChanges, stopwatch.Elapsed, dryRun);
@@ -89,6 +136,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
             foreach (var target in targets)
             {
                 using var overrideScope = configProvider.BeginAgentOverrideScope(target.Agent);
+                var targetCounters = new RatingCounters();
                 try
                 {
                     if (allowedSet != null)
@@ -118,7 +166,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                                                 isMovie: true,
                                                 allowedSet,
                                                 preferredOrderingIdCache,
-                                                counters,
+                                                targetCounters,
                                                 appliedChanges,
                                                 errorsList,
                                                 dryRun,
@@ -143,7 +191,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                                             .GetMetadataItemsAsync(target, $"/library/metadata/{ratingKey}?X-Plex-Container-Start=0&X-Plex-Container-Size=1", cancellationToken)
                                             .ConfigureAwait(false)
                                     )
-                                        await ProcessShowRatingAsync(showItem, target, allowedSet, counters, appliedChanges, errorsList, dryRun, cancellationToken).ConfigureAwait(false);
+                                        await ProcessShowRatingAsync(showItem, target, allowedSet, targetCounters, appliedChanges, errorsList, dryRun, cancellationToken).ConfigureAwait(false);
 
                                     foreach (
                                         var episodeItem in await plexClient
@@ -156,7 +204,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                                                 isMovie: false,
                                                 allowedSet,
                                                 preferredOrderingIdCache,
-                                                counters,
+                                                targetCounters,
                                                 appliedChanges,
                                                 errorsList,
                                                 dryRun,
@@ -182,7 +230,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                         {
                             try
                             {
-                                await ProcessShowRatingAsync(showItem, target, allowedSet, counters, appliedChanges, errorsList, dryRun, cancellationToken).ConfigureAwait(false);
+                                await ProcessShowRatingAsync(showItem, target, allowedSet, targetCounters, appliedChanges, errorsList, dryRun, cancellationToken).ConfigureAwait(false);
                             }
                             finally
                             {
@@ -194,7 +242,18 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                         {
                             try
                             {
-                                await ProcessEpisodeOrMovieRatingAsync(episodeItem, target, isMovie: false, allowedSet, preferredOrderingIdCache, counters, appliedChanges, errorsList, dryRun, cancellationToken)
+                                await ProcessEpisodeOrMovieRatingAsync(
+                                        episodeItem,
+                                        target,
+                                        isMovie: false,
+                                        allowedSet,
+                                        preferredOrderingIdCache,
+                                        targetCounters,
+                                        appliedChanges,
+                                        errorsList,
+                                        dryRun,
+                                        cancellationToken
+                                    )
                                     .ConfigureAwait(false);
                             }
                             finally
@@ -213,7 +272,18 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                         {
                             try
                             {
-                                await ProcessEpisodeOrMovieRatingAsync(movieItem, target, isMovie: true, allowedSet, preferredOrderingIdCache, counters, appliedChanges, errorsList, dryRun, cancellationToken)
+                                await ProcessEpisodeOrMovieRatingAsync(
+                                        movieItem,
+                                        target,
+                                        isMovie: true,
+                                        allowedSet,
+                                        preferredOrderingIdCache,
+                                        targetCounters,
+                                        appliedChanges,
+                                        errorsList,
+                                        dryRun,
+                                        cancellationToken
+                                    )
                                     .ConfigureAwait(false);
                             }
                             finally
@@ -226,10 +296,30 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                 catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
                 {
                     string errorDetail = PlexClient.FormatNetworkError(exception);
-                    counters.Errors++;
+                    targetCounters.Errors++;
                     errorsList.Add($"[{target.Title}] {errorDetail}");
                     logger.LogWarning("CriticRatingService: Failed to scan library '{Title}' on {ServerName} -> {Error}", target.Title, target.ServerName, errorDetail);
                 }
+
+                counters.Merge(targetCounters);
+                perLibrary.Add(
+                    new RatingLibrarySummary(
+                        target.ServerId,
+                        target.ServerName,
+                        target.Title,
+                        target.SectionId,
+                        target.LibraryType == PlexLibraryType.Movie,
+                        targetCounters.ProcessedShows,
+                        targetCounters.UpdatedShows,
+                        targetCounters.ProcessedEpisodes,
+                        targetCounters.UpdatedEpisodes,
+                        targetCounters.ProcessedMovies,
+                        targetCounters.UpdatedMovies,
+                        targetCounters.SkippedUnchanged,
+                        targetCounters.SkippedNoSourceRating,
+                        targetCounters.Errors
+                    )
+                );
 
                 targetStages.NextStage();
             }
@@ -237,10 +327,11 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
             stopwatch.Stop();
             targetStages.Complete();
             logger.LogInformation(
-                "CriticRatingService: {Prefix}Task finished -> Updated {SeriesCount} series and {EpisodeCount} episodes in {Elapsed}ms",
+                "CriticRatingService: {Prefix}Task finished -> Updated {SeriesCount} series, {EpisodeCount} episodes, and {MovieCount} movies in {Elapsed}ms",
                 logPrefix,
                 counters.UpdatedShows,
                 counters.UpdatedEpisodes,
+                counters.UpdatedMovies,
                 stopwatch.ElapsedMilliseconds
             );
             return new ApplyRatingsResult(
@@ -252,7 +343,12 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                 errorsList,
                 appliedChanges,
                 stopwatch.Elapsed,
-                dryRun
+                dryRun,
+                counters.ProcessedMovies,
+                counters.UpdatedMovies,
+                counters.SkippedUnchanged,
+                counters.SkippedNoSourceRating,
+                perLibrary
             );
         }
         finally
@@ -276,14 +372,41 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
         /// <summary>Total shows whose rating was updated in Plex.</summary>
         public int UpdatedShows;
 
-        /// <summary>Total episodes or movies evaluated.</summary>
+        /// <summary>Total episodes evaluated.</summary>
         public int ProcessedEpisodes;
 
-        /// <summary>Total episodes or movies whose rating was updated in Plex.</summary>
+        /// <summary>Total episodes whose rating was updated in Plex.</summary>
         public int UpdatedEpisodes;
+
+        /// <summary>Total movies evaluated.</summary>
+        public int ProcessedMovies;
+
+        /// <summary>Total movies whose rating was updated in Plex.</summary>
+        public int UpdatedMovies;
+
+        /// <summary>Total items skipped because their Plex rating already matched.</summary>
+        public int SkippedUnchanged;
+
+        /// <summary>Total items skipped because no source rating was available.</summary>
+        public int SkippedNoSourceRating;
 
         /// <summary>Total rating lookup or push errors encountered.</summary>
         public int Errors;
+
+        /// <summary>Accumulates counters from a single target library into the global totals.</summary>
+        /// <param name="other">Per-target counters to merge.</param>
+        public void Merge(RatingCounters other)
+        {
+            ProcessedShows += other.ProcessedShows;
+            UpdatedShows += other.UpdatedShows;
+            ProcessedEpisodes += other.ProcessedEpisodes;
+            UpdatedEpisodes += other.UpdatedEpisodes;
+            ProcessedMovies += other.ProcessedMovies;
+            UpdatedMovies += other.UpdatedMovies;
+            SkippedUnchanged += other.SkippedUnchanged;
+            SkippedNoSourceRating += other.SkippedNoSourceRating;
+            Errors += other.Errors;
+        }
     }
 
     /// <summary>Evaluates and pushes a critic rating update for a single Plex show item.</summary>
@@ -337,6 +460,11 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
 
         if (!NeedsRatingUpdate(item.Rating, rating))
         {
+            if (rating == null || Settings.CriticRatingMode == CriticRatingMode.None)
+                counters.SkippedNoSourceRating++;
+            else
+                counters.SkippedUnchanged++;
+
             logger.LogTrace(
                 "CriticRatingService: Skipped series -> {Title} [{LocalId}] (RatingKey: {RatingKey}) because rating {Rating} matches Plex",
                 series.GetDisplayTitle(),
@@ -401,7 +529,6 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
         if (episode == null || (allowedSet != null && !allowedSet.Contains(OverrideHelper.GetPrimary(episode.ShokoSeriesID, metadataService))))
             return;
 
-        counters.ProcessedEpisodes++;
         double? ResolveTmdbMovieOrSeriesRating() =>
             (episode.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault() ?? episode.Series?.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault()) is { Rating: > 0 } linkedMovie ? linkedMovie.Rating
             : episode.GetLinkedEpisodes(MetadataSource.TMDB).FirstOrDefault() is { Rating: > 0 } linkedEpisode ? linkedEpisode.Rating
@@ -410,6 +537,11 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
 
         double? ResolveAniListSeriesRating() =>
             MetadataSource.TryGet("anilist", out var anilistSource) && episode.Series?.GetLinkedSeries(anilistSource).FirstOrDefault() is { Rating: > 0 } anilistSeries ? anilistSeries.Rating : null;
+
+        if (isMovie)
+            counters.ProcessedMovies++;
+        else
+            counters.ProcessedEpisodes++;
 
         bool isMovieOverride =
             !isMovie
@@ -440,13 +572,21 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
 
         if (!NeedsRatingUpdate(item.Rating, rating))
         {
+            if (rating == null || Settings.CriticRatingMode == CriticRatingMode.None)
+                counters.SkippedNoSourceRating++;
+            else
+                counters.SkippedUnchanged++;
+
             logger.LogTrace("CriticRatingService: Skipped {Kind} -> {LogName} because rating {Rating} matches Plex", kindLabel, episodeLogName, item.Rating?.ToString("F2") ?? "n/a");
             return;
         }
 
         if (dryRun || await ApplyRatingAsync(item.RatingKey!, rating, target, cancellationToken).ConfigureAwait(false))
         {
-            counters.UpdatedEpisodes++;
+            if (isMovie)
+                counters.UpdatedMovies++;
+            else
+                counters.UpdatedEpisodes++;
             appliedChanges.Add(
                 new RatingChange($"{episode.Series?.GetDisplayTitle()} [{episode.ShokoSeriesID}] - S{coords.Season:D2}E{coords.Episode:D2}", isMovie ? "Movie" : "Episode", item.RatingKey!, item.Rating, rating)
             );

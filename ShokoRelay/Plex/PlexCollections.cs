@@ -27,7 +27,14 @@ public sealed record CollectionUploadDetail(string TargetTitle, bool IsMovie, st
 /// <param name="CollectionName">Name of the collection.</param>
 /// <param name="RatingKey">Plex collection rating key.</param>
 /// <param name="SectionId">Plex section ID.</param>
-public sealed record CollectionDeletionDetail(string TargetTitle, bool IsMovie, string CollectionName, int RatingKey, int SectionId = 0);
+/// <param name="ServerId">Parent Plex server identifier.</param>
+public sealed record CollectionDeletionDetail(string TargetTitle, bool IsMovie, string CollectionName, int RatingKey, int SectionId = 0, string ServerId = "");
+
+/// <summary>Outcome of updating unlocked metadata fields on a Plex collection.</summary>
+/// <param name="Success">Whether the check and optional update succeeded.</param>
+/// <param name="Updated">Whether a metadata <c>PUT</c> was sent to Plex.</param>
+/// <param name="LockedFieldsSkipped">Number of managed fields skipped because they are locked in Plex.</param>
+public readonly record struct CollectionMetadataUpdateResult(bool Success, bool Updated, int LockedFieldsSkipped);
 
 #endregion
 
@@ -286,7 +293,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
                     if (await plexClient.SendActionAsync(HttpMethod.Delete, $"/library/collections/{id}", target, $"Delete collection {id}", cancellationToken).ConfigureAwait(false))
                     {
                         logger.LogInformation("PlexCollections: Deleted empty collection '{Title}' (RatingKey: {RatingKey}) in section {SectionId}", collectionItem.Title ?? "Unknown", id, target.SectionId);
-                        deleted.Add(new CollectionDeletionDetail(target.Title, isMovie, collectionItem.Title ?? "Unknown", id, target.SectionId));
+                        deleted.Add(new CollectionDeletionDetail(target.Title, isMovie, collectionItem.Title ?? "Unknown", id, target.SectionId, target.ServerId));
                     }
                 }
             }
@@ -373,8 +380,8 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
     /// <param name="target">The target Plex library.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="lockedFields">Optional pre-fetched set of locked field names for this collection.</param>
-    /// <returns>True on success.</returns>
-    public async Task<bool> UpdateCollectionMetadataAsync(
+    /// <returns>A <see cref="CollectionMetadataUpdateResult"/> describing success, update execution, and skipped locked field count.</returns>
+    public async Task<CollectionMetadataUpdateResult> UpdateCollectionMetadataAsync(
         int collectionId,
         string title,
         string titleSort,
@@ -393,26 +400,37 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
                 target.ServerUrl,
                 target.SectionId
             );
-            return false;
+            return new CollectionMetadataUpdateResult(false, false, 0);
         }
 
         var queryParams = new List<string>(3);
+        int lockedFieldsSkipped = 0;
+
         if (!effectiveLockedFields.Contains("title"))
             queryParams.Add($"title={Uri.EscapeDataString(title)}");
+        else
+            lockedFieldsSkipped++;
+
         if (!effectiveLockedFields.Contains("titleSort"))
             queryParams.Add($"titleSort={Uri.EscapeDataString(titleSort)}");
+        else
+            lockedFieldsSkipped++;
+
         if (!effectiveLockedFields.Contains("summary"))
             queryParams.Add($"summary={Uri.EscapeDataString(summary)}");
+        else
+            lockedFieldsSkipped++;
 
         if (queryParams.Count == 0)
         {
             logger.LogDebug("PlexCollections: Skipping metadata update for collection {CollectionId}; all fields are locked", collectionId);
-            return true;
+            return new CollectionMetadataUpdateResult(true, false, lockedFieldsSkipped);
         }
 
-        return await plexClient
+        bool success = await plexClient
             .SendActionAsync(HttpMethod.Put, $"/library/metadata/{collectionId}?{string.Join('&', queryParams)}", target, $"Update metadata for {collectionId}", cancellationToken)
             .ConfigureAwait(false);
+        return new CollectionMetadataUpdateResult(success, success, lockedFieldsSkipped);
     }
 
     /// <summary>Sets or clears the Plex lock state on the specified collection metadata fields without altering their current values.</summary>

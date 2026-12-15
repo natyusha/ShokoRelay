@@ -75,7 +75,7 @@ public partial class AnimeThemesMp3Generator
         var overriddenOps = new ConcurrentBag<string>();
         var overriddenEds = new ConcurrentBag<string>();
         var errors = new ConcurrentBag<string>();
-        var (processed, fixedCount) = (0, 0);
+        var (processed, fixedCount, opUpgradesFound, edUpgradesFound) = (0, 0, 0, 0);
         int cacheUpdated = 0;
 
         var cache = GetCachedThemeMp3s();
@@ -158,6 +158,11 @@ public partial class AnimeThemesMp3Generator
 
                                 if (hasOpUpgrade || hasEdUpgrade)
                                 {
+                                    if (hasOpUpgrade)
+                                        Interlocked.Increment(ref opUpgradesFound);
+                                    else
+                                        Interlocked.Increment(ref edUpgradesFound);
+
                                     string newUpgrade = (hasOpUpgrade ? firstOpTheme!.Slug : firstEdTheme!.Slug)!;
                                     if (newUpgrade != upgrade)
                                     {
@@ -196,7 +201,7 @@ public partial class AnimeThemesMp3Generator
         }
 
         logger.LogInformation("AnimeThemes MP3: Audit complete -> {Processed} non-default themes checked, {Upgrades} upgrades found, {Fixes} missing slugs fixed", processed, upgrades.Count, fixedCount);
-        return new ThemeMp3AuditResult(processed, upgrades.Count, fixedCount, [.. upgrades], [.. overriddenOps], [.. overriddenEds], [.. errors]);
+        return new ThemeMp3AuditResult(processed, upgrades.Count, fixedCount, [.. upgrades], [.. overriddenOps], [.. overriddenEds], [.. errors], opUpgradesFound, edUpgradesFound);
     }
 
     #endregion

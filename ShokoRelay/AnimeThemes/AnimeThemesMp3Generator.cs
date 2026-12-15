@@ -26,6 +26,7 @@ public record AnimeThemesMp3Query(string? Path, string? Slug, int Offset = 0, bo
 /// <param name="SeriesId">The Shoko Series ID.</param>
 /// <param name="Slug">The specific theme slug (e.g. Opening 1).</param>
 /// <param name="DurationSeconds">The duration of the resulting audio file.</param>
+/// <param name="VfsLinksCreated">Number of VFS Theme.mp3 symlinks created or verified for this folder.</param>
 public record ThemeMp3OperationResult(
     string Folder,
     string Status,
@@ -36,7 +37,8 @@ public record ThemeMp3OperationResult(
     string? AnimeSlug = null,
     int? SeriesId = null,
     string? Slug = null,
-    double? DurationSeconds = null
+    double? DurationSeconds = null,
+    int VfsLinksCreated = 0
 );
 
 /// <summary>Aggregated results of a batch MP3 generation operation.</summary>
@@ -45,7 +47,23 @@ public record ThemeMp3OperationResult(
 /// <param name="Processed">Count of successful generations.</param>
 /// <param name="Skipped">Count of skipped folders.</param>
 /// <param name="Errors">Count of encountered errors.</param>
-public record ThemeMp3BatchResult(string Root, IReadOnlyList<ThemeMp3OperationResult> Items, int Processed, int Skipped, int Errors);
+/// <param name="VfsLinksCreated">Total VFS Theme.mp3 symlinks created or verified.</param>
+/// <param name="SkippedAlreadyExists">Count skipped because Theme.mp3 already existed.</param>
+/// <param name="SkippedNotFound">Count skipped because no matching theme entry was found on AnimeThemes.</param>
+/// <param name="SkippedSeasonal">Count skipped due to the current season filter.</param>
+/// <param name="SkippedDuplicateSeries">Count skipped because another folder already processed the same series.</param>
+public record ThemeMp3BatchResult(
+    string Root,
+    IReadOnlyList<ThemeMp3OperationResult> Items,
+    int Processed,
+    int Skipped,
+    int Errors,
+    int VfsLinksCreated = 0,
+    int SkippedAlreadyExists = 0,
+    int SkippedNotFound = 0,
+    int SkippedSeasonal = 0,
+    int SkippedDuplicateSeries = 0
+);
 
 /// <summary>Aggregated results of an MP3 audit operation.</summary>
 /// <param name="Processed">Number of non-OP1 themes evaluated.</param>
@@ -55,7 +73,19 @@ public record ThemeMp3BatchResult(string Root, IReadOnlyList<ThemeMp3OperationRe
 /// <param name="OverriddenOps">List of overridden opening themes (e.g. OP2, OP3).</param>
 /// <param name="OverriddenEds">List of overridden ending themes (e.g. ED2, ED3).</param>
 /// <param name="ErrorsList">List of specific error messages.</param>
-public record ThemeMp3AuditResult(int Processed, int UpgradesFound, int MissingSlugsFixed, List<string> Upgrades, List<string> OverriddenOps, List<string> OverriddenEds, List<string> ErrorsList);
+/// <param name="OpUpgradesFound">Number of themes with an available OP upgrade.</param>
+/// <param name="EdUpgradesFound">Number of themes with an available lower-numbered ED upgrade.</param>
+public record ThemeMp3AuditResult(
+    int Processed,
+    int UpgradesFound,
+    int MissingSlugsFixed,
+    List<string> Upgrades,
+    List<string> OverriddenOps,
+    List<string> OverriddenEds,
+    List<string> ErrorsList,
+    int OpUpgradesFound = 0,
+    int EdUpgradesFound = 0
+);
 
 #endregion
 
@@ -373,6 +403,7 @@ public partial class AnimeThemesMp3Generator(
             int primaryId = series.GetPrimaryId(metadataService);
             var vfsPaths = VfsShared.ResolveSeriesVfsPaths(series, metadataService).ToList();
             string? vfsLink = null;
+            int vfsLinksCreated = 0;
             lock (_vfsLinkLock)
                 foreach (var vfsPath in vfsPaths)
                 {
@@ -386,7 +417,10 @@ public partial class AnimeThemesMp3Generator(
 
                     logger.LogDebug("AnimeThemes MP3: Linking Theme.mp3 to VFS -> {Destination}", destination);
                     if (VfsShared.TryCreateLink(themePath, destination, logger, fileSystem))
+                    {
                         vfsLink = destination; // Track the last successful link to trigger the Plex refresh
+                        vfsLinksCreated++;
+                    }
                 }
 
             // After a successful VFS link is created, trigger a Plex metadata refresh to ensure the new Theme.mp3 is picked up by the server.
@@ -397,7 +431,7 @@ public partial class AnimeThemesMp3Generator(
                 AddToThemeMp3Cache(folder, StandardizeSlug(slugRaw));
 
             logger.LogInformation("AnimeThemes MP3: Successfully generated Theme.mp3 -> {Title} [{LocalId}] ({Slug})", series.GetDisplayTitle(), series.LocalID, slugDisplay);
-            return new(folder, "ok", null, themePath, vfsLink, animeTitle, animeSlug, series.LocalID, slugRaw, duration.TotalSeconds);
+            return new(folder, "ok", null, themePath, vfsLink, animeTitle, animeSlug, series.LocalID, slugRaw, duration.TotalSeconds, vfsLinksCreated);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -497,7 +531,8 @@ public partial class AnimeThemesMp3Generator(
     private async Task<ThemeMp3BatchResult> ExecuteFoldersBatchAsync(List<string> folders, AnimeThemesMp3Query query, string reportRoot, CancellationToken cancellationToken, IProgress<decimal>? progress)
     {
         logger.LogInformation("AnimeThemes MP3: Starting batch generation for root -> {Root}", reportRoot);
-        var (results, processed, skipped, errors) = (new List<ThemeMp3OperationResult>(), 0, 0, 0);
+        var (results, processed, skipped, errors, vfsLinksCreated) = (new List<ThemeMp3OperationResult>(), 0, 0, 0, 0);
+        var (skippedAlreadyExists, skippedNotFound, skippedSeasonal, skippedDuplicateSeries) = (0, 0, 0, 0);
         var processedSeries = new ConcurrentDictionary<int, byte>();
         var newlyGenerated = new ConcurrentBag<(string Folder, string Slug)>();
         var seriesIdsToRefresh = new ConcurrentBag<int>();
@@ -518,13 +553,24 @@ public partial class AnimeThemesMp3Generator(
                         if (processResult.Status == "ok")
                         {
                             processed++;
+                            vfsLinksCreated += processResult.VfsLinksCreated;
                             if (!string.IsNullOrWhiteSpace(processResult.Folder))
                                 newlyGenerated.Add((processResult.Folder, StandardizeSlug(processResult.Slug)));
                             if (!string.IsNullOrEmpty(processResult.VfsLinkPath) && processResult.SeriesId is > 0)
                                 seriesIdsToRefresh.Add(processResult.SeriesId.Value);
                         }
                         else if (processResult.Status == "skipped")
+                        {
                             skipped++;
+                            if (string.Equals(processResult.Message, "Theme.mp3 already exists.", StringComparison.Ordinal))
+                                skippedAlreadyExists++;
+                            else if (string.Equals(processResult.Message, "Series does not match the current season filter.", StringComparison.Ordinal))
+                                skippedSeasonal++;
+                            else if (string.Equals(processResult.Message, "Theme already processed for this series in another directory.", StringComparison.Ordinal))
+                                skippedDuplicateSeries++;
+                            else
+                                skippedNotFound++;
+                        }
                         else
                             errors++;
                     }
@@ -552,7 +598,7 @@ public partial class AnimeThemesMp3Generator(
             RefreshGeneratedSeriesInPlex([.. seriesIdsToRefresh.Distinct()]);
 
         logger.LogInformation("AnimeThemes MP3: Batch generation {Status} -> {Processed} processed, {Skipped} skipped, {Errors} errors", wasCancelled ? "cancelled" : "finished", processed, skipped, errors);
-        return new ThemeMp3BatchResult(reportRoot, results, processed, skipped, errors);
+        return new ThemeMp3BatchResult(reportRoot, results, processed, skipped, errors, vfsLinksCreated, skippedAlreadyExists, skippedNotFound, skippedSeasonal, skippedDuplicateSeries);
     }
 
     /// <summary>Standardizes a raw or display theme slug into the canonical 'OP#' or 'ED#' format.</summary>

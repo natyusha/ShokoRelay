@@ -67,6 +67,9 @@ public record PlexWatchedChange(
 /// <param name="PerUser">Per-user stats.</param>
 /// <param name="PerUserChanges">Detailed per-user change list.</param>
 /// <param name="ErrorsList">Encountered error messages.</param>
+/// <param name="SkippedReasons">Counts of skipped items broken down by reason.</param>
+/// <param name="ToShokoResult">Optional sub-result from the Plex-to-Shoko pass during a bidirectional run.</param>
+/// <param name="ToPlexResult">Optional sub-result from the Shoko-to-Plex pass during a bidirectional run.</param>
 public record PlexWatchedSyncResult(
     string Direction = "",
     bool DryRun = false,
@@ -80,7 +83,10 @@ public record PlexWatchedSyncResult(
     int VotesSkipped = 0,
     Dictionary<string, PlexWatchedUserResult>? PerUser = null,
     Dictionary<string, List<PlexWatchedChange>>? PerUserChanges = null,
-    List<string>? ErrorsList = null
+    List<string>? ErrorsList = null,
+    Dictionary<string, int>? SkippedReasons = null,
+    PlexWatchedSyncResult? ToShokoResult = null,
+    PlexWatchedSyncResult? ToPlexResult = null
 )
 {
     /// <inheritdoc />
@@ -91,6 +97,9 @@ public record PlexWatchedSyncResult(
 
     /// <inheritdoc />
     public List<string> ErrorsList { get; init; } = ErrorsList ?? [];
+
+    /// <summary>Counts of skipped items broken down by reason.</summary>
+    public Dictionary<string, int> SkippedReasons { get; init; } = SkippedReasons ?? new(StringComparer.OrdinalIgnoreCase);
 }
 
 #endregion
@@ -220,18 +229,14 @@ public static partial class SyncHelper
         AccumulateUsers(toPlex.PerUser);
 
         var mergedChanges = new Dictionary<string, List<PlexWatchedChange>>(StringComparer.OrdinalIgnoreCase);
-        void AccumulateChanges(Dictionary<string, List<PlexWatchedChange>> source, string directionLabel)
+        var mergedSkippedReasons = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        void AccumulateSkippedReasons(Dictionary<string, int> source)
         {
-            foreach (var (user, changes) in source)
-            {
-                if (!mergedChanges.TryGetValue(user, out var list))
-                    mergedChanges[user] = list = [];
-                foreach (var change in changes)
-                    list.Add(change with { Direction = directionLabel });
-            }
+            foreach (var (reason, reasonCount) in source)
+                mergedSkippedReasons[reason] = mergedSkippedReasons.GetValueOrDefault(reason, 0) + reasonCount;
         }
-        AccumulateChanges(toShoko.PerUserChanges, "Plex 🡺 Shoko");
-        AccumulateChanges(toPlex.PerUserChanges, "Plex 🡸 Shoko");
+        AccumulateSkippedReasons(toShoko.SkippedReasons);
+        AccumulateSkippedReasons(toPlex.SkippedReasons);
 
         return new PlexWatchedSyncResult(
             Direction: "Plex ⇄ Shoko",
@@ -246,7 +251,10 @@ public static partial class SyncHelper
             VotesSkipped: toShoko.VotesSkipped + toPlex.VotesSkipped,
             PerUser: mergedPerUser,
             PerUserChanges: mergedChanges,
-            ErrorsList: [.. toShoko.ErrorsList, .. toPlex.ErrorsList]
+            ErrorsList: [.. toShoko.ErrorsList, .. toPlex.ErrorsList],
+            SkippedReasons: mergedSkippedReasons,
+            ToShokoResult: toShoko,
+            ToPlexResult: toPlex
         );
     }
 
@@ -291,13 +299,18 @@ public static partial class SyncHelper
     public static PlexWatchedSyncResult IncProgressUpdated(PlexWatchedSyncResult result, Dictionary<string, PlexWatchedUserResult>? perUser, string? user = null) =>
         UpdateStat(result, perUser, user, static entry => entry with { ProgressUpdated = entry.ProgressUpdated + 1 }, static entry => entry with { ProgressUpdated = entry.ProgressUpdated + 1 });
 
-    /// <summary>Increment skip count.</summary>
+    /// <summary>Increment skip count and optionally record the skip reason breakdown.</summary>
     /// <param name="result">Current sync result.</param>
     /// <param name="perUser">Per-user counter dictionary.</param>
     /// <param name="user">Target Plex username.</param>
+    /// <param name="reason">Optional human-readable skip reason label.</param>
     /// <returns>The updated <see cref="PlexWatchedSyncResult"/>.</returns>
-    public static PlexWatchedSyncResult IncSkipped(PlexWatchedSyncResult result, Dictionary<string, PlexWatchedUserResult>? perUser, string? user = null) =>
-        UpdateStat(result, perUser, user, static entry => entry with { Skipped = entry.Skipped + 1 }, static entry => entry with { Skipped = entry.Skipped + 1 });
+    public static PlexWatchedSyncResult IncSkipped(PlexWatchedSyncResult result, Dictionary<string, PlexWatchedUserResult>? perUser, string? user = null, string? reason = null)
+    {
+        if (!string.IsNullOrWhiteSpace(reason))
+            result.SkippedReasons[reason] = result.SkippedReasons.GetValueOrDefault(reason, 0) + 1;
+        return UpdateStat(result, perUser, user, static entry => entry with { Skipped = entry.Skipped + 1 }, static entry => entry with { Skipped = entry.Skipped + 1 });
+    }
 
     /// <summary>Increment found votes.</summary>
     /// <param name="result">Current sync result.</param>

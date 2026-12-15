@@ -45,6 +45,7 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
     /// <param name="expectedFiles">Optional set of VFS destination paths already claimed for this build.</param>
     /// <param name="onLink">Optional callback to record the created link for the VFS Browser blueprint.</param>
     /// <param name="skipExistenceCheck">If true, bypasses the filesystem check and writes the link directly.</param>
+    /// <param name="onLinkCreated">Optional callback invoked with <c>true</c> for a hard link or <c>false</c> for a symbolic link when a link is created or verified.</param>
     public void LinkSeriesMetadata(
         string sourceDir,
         string destinationDir,
@@ -54,7 +55,8 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
         ref int created,
         HashSet<string>? expectedFiles = null,
         Action<string, string?>? onLink = null,
-        bool skipExistenceCheck = false
+        bool skipExistenceCheck = false,
+        Action<bool>? onLinkCreated = null
     )
     {
         if (string.IsNullOrWhiteSpace(sourceDir) || !fileSystem.DirectoryExists(sourceDir))
@@ -70,7 +72,7 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
             string destinationPath = Path.Combine(destinationDir, destinationName);
             if (expectedFiles?.Contains(destinationPath) == true)
                 continue;
-            if (VfsShared.TryCreateLink(file, destinationPath, logger, fileSystem, skipExistenceCheck: skipExistenceCheck))
+            if (VfsShared.TryCreateLink(file, destinationPath, logger, fileSystem, skipExistenceCheck: skipExistenceCheck, onLinkCreated: onLinkCreated))
             {
                 planned++;
                 created++;
@@ -92,6 +94,7 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
     /// <param name="created">Reference to the successful links created counter.</param>
     /// <param name="onLink">Optional callback to record the created link for the VFS Browser blueprint.</param>
     /// <param name="skipExistenceCheck">If true, bypasses the filesystem check and writes the link directly.</param>
+    /// <param name="onLinkCreated">Optional callback invoked with <c>true</c> for a hard link or <c>false</c> for a symbolic link when a link is created or verified.</param>
     public void LinkEpisodeMetadata(
         string sourceFile,
         string sourceDir,
@@ -104,7 +107,8 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
         List<string> errors,
         ref int created,
         Action<string, string?>? onLink = null,
-        bool skipExistenceCheck = false
+        bool skipExistenceCheck = false,
+        Action<bool>? onLinkCreated = null
     )
     {
         if (string.IsNullOrWhiteSpace(sourceDir) || !fileSystem.DirectoryExists(sourceDir))
@@ -130,7 +134,7 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
                     continue;
 
                 string destinationName = destinationBase + suffix;
-                if (VfsShared.TryCreateLink(sidecarFile, Path.Combine(destinationDir, destinationName), logger, fileSystem, skipExistenceCheck: skipExistenceCheck))
+                if (VfsShared.TryCreateLink(sidecarFile, Path.Combine(destinationDir, destinationName), logger, fileSystem, skipExistenceCheck: skipExistenceCheck, onLinkCreated: onLinkCreated))
                 {
                     planned++;
                     created++;
@@ -142,7 +146,7 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
                     errors.Add($"Metadata sidecar link failed: {sidecarFile}");
                 }
             }
-            LinkAttachmentFolder(sourceDir, originalBase, destinationDir, destinationBase, dirCache, ref planned, ref skipped, errors, ref created, onLink, skipExistenceCheck);
+            LinkAttachmentFolder(sourceDir, originalBase, destinationDir, destinationBase, dirCache, ref planned, ref skipped, errors, ref created, onLink, skipExistenceCheck, onLinkCreated);
             return;
         }
 
@@ -178,13 +182,13 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
                 continue;
 
             string destinationName = name;
-            bool linked = VfsShared.TryCreateLink(source, Path.Combine(destinationDir, destinationName), logger, fileSystem, skipExistenceCheck: skipExistenceCheck);
+            bool linked = VfsShared.TryCreateLink(source, Path.Combine(destinationDir, destinationName), logger, fileSystem, skipExistenceCheck: skipExistenceCheck, onLinkCreated: onLinkCreated);
 
             if (!linked && priority >= 0)
             {
                 destinationName = destinationBase + Path.GetFileName(source)[originalBase.Length..];
                 logger.LogWarning("VFS: Subtitle conversion failed -> {Name}; keeping original suffix -> {OriginalName}", name, destinationName);
-                linked = !linkedNames.Contains(destinationName) && VfsShared.TryCreateLink(source, Path.Combine(destinationDir, destinationName), logger, fileSystem);
+                linked = !linkedNames.Contains(destinationName) && VfsShared.TryCreateLink(source, Path.Combine(destinationDir, destinationName), logger, fileSystem, onLinkCreated: onLinkCreated);
             }
 
             if (linked)
@@ -201,7 +205,7 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
             }
         }
 
-        LinkAttachmentFolder(sourceDir, originalBase, destinationDir, destinationBase, dirCache, ref planned, ref skipped, errors, ref created, onLink, skipExistenceCheck);
+        LinkAttachmentFolder(sourceDir, originalBase, destinationDir, destinationBase, dirCache, ref planned, ref skipped, errors, ref created, onLink, skipExistenceCheck, onLinkCreated);
     }
 
     /// <summary>Links episode-level attachment directories into the VFS.</summary>
@@ -216,6 +220,7 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
     /// <param name="created">Reference to the successful links created counter.</param>
     /// <param name="onLink">Optional callback to record the created link for the VFS Browser blueprint.</param>
     /// <param name="skipExistenceCheck">If true, bypasses the filesystem check and writes the link directly.</param>
+    /// <param name="onLinkCreated">Optional callback invoked with <c>true</c> for a hard link or <c>false</c> for a symbolic link when a link is created or verified.</param>
     private void LinkAttachmentFolder(
         string sourceDir,
         string originalBase,
@@ -227,7 +232,8 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
         List<string> errors,
         ref int created,
         Action<string, string?>? onLink = null,
-        bool skipExistenceCheck = false
+        bool skipExistenceCheck = false,
+        Action<bool>? onLinkCreated = null
     )
     {
         var subDirs = dirCache.GetOrAdd(sourceDir, dir => new Lazy<string[]>(() => fileSystem.GetDirectoryPaths(dir))).Value;
@@ -253,7 +259,7 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
             if (!Settings.Advanced.DisableVfsGeneration && !string.IsNullOrEmpty(subDir))
                 fileSystem.CreateDirectory(subDir);
 
-            if (VfsShared.TryCreateLink(file, destinationFile, logger, fileSystem, skipExistenceCheck: skipExistenceCheck))
+            if (VfsShared.TryCreateLink(file, destinationFile, logger, fileSystem, skipExistenceCheck: skipExistenceCheck, onLinkCreated: onLinkCreated))
             {
                 planned++;
                 created++;
@@ -275,6 +281,7 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
     /// <param name="session">Active build session context containing cached recognized video paths.</param>
     /// <param name="onLink">Optional callback to record the created link for the VFS Browser blueprint.</param>
     /// <param name="skipExistenceCheck">If true, bypasses the filesystem check and writes the link directly.</param>
+    /// <param name="onLinkCreated">Optional callback invoked with <c>true</c> for a hard link or <c>false</c> for a symbolic link when a link is created or verified.</param>
     public void LinkLocalExtras(
         MapHelper.SeriesFileData fileData,
         HashSet<string> vfsSeriesPaths,
@@ -282,7 +289,8 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
         int episodePad,
         VfsBuildSession session,
         Action<string, string, string, string?>? onLink = null,
-        bool skipExistenceCheck = false
+        bool skipExistenceCheck = false,
+        Action<bool>? onLinkCreated = null
     )
     {
         var sourceDirs = fileData
@@ -318,7 +326,7 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
                         string destinationDir = string.IsNullOrEmpty(seasonFolder) ? Path.Combine(vfsSeriesPath, plexDirName) : Path.Combine(vfsSeriesPath, seasonFolder, plexDirName);
                         if (!Settings.Advanced.DisableVfsGeneration)
                             fileSystem.CreateDirectory(destinationDir);
-                        if (VfsShared.TryCreateLink(file, Path.Combine(destinationDir, Path.GetFileName(file)), logger, fileSystem, skipExistenceCheck: skipExistenceCheck))
+                        if (VfsShared.TryCreateLink(file, Path.Combine(destinationDir, Path.GetFileName(file)), logger, fileSystem, skipExistenceCheck: skipExistenceCheck, onLinkCreated: onLinkCreated))
                             onLink?.Invoke(Path.GetDirectoryName(Path.GetDirectoryName(vfsSeriesPath))!, seasonFolder, Path.Combine(plexDirName, Path.GetFileName(file)), file);
                     }
                 }
@@ -353,7 +361,7 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
                         string vfsSeasonDir = Path.Combine(vfsSeriesPath, seasonFolder);
                         if (!Settings.Advanced.DisableVfsGeneration)
                             fileSystem.CreateDirectory(vfsSeasonDir);
-                        if (VfsShared.TryCreateLink(file, Path.Combine(vfsSeasonDir, destinationName), logger, fileSystem, skipExistenceCheck: skipExistenceCheck))
+                        if (VfsShared.TryCreateLink(file, Path.Combine(vfsSeasonDir, destinationName), logger, fileSystem, skipExistenceCheck: skipExistenceCheck, onLinkCreated: onLinkCreated))
                             onLink?.Invoke(Path.GetDirectoryName(Path.GetDirectoryName(vfsSeriesPath))!, seasonFolder, destinationName, file);
                     }
                 }

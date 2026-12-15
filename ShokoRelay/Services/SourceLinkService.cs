@@ -8,7 +8,21 @@ namespace ShokoRelay.Services;
 /// <param name="Count">Number of links created or purged.</param>
 /// <param name="IsPurge">True if the operation was a purge rather than a map.</param>
 /// <param name="Details">List of specific paths that were mapped.</param>
-public record SourceLinkResult(int Count, bool IsPurge, List<string> Details);
+/// <param name="VideosLinked">Count of primary video links created.</param>
+/// <param name="SidecarsLinked">Count of sidecar file links created.</param>
+/// <param name="AttachmentsLinked">Count of attachment folder files linked.</param>
+/// <param name="MissingSourcesSkipped">Count of entries skipped due to missing source files.</param>
+/// <param name="PathEscapesRejected">Count of entries rejected because the destination path escaped the import root.</param>
+public record SourceLinkResult(
+    int Count,
+    bool IsPurge,
+    List<string> Details,
+    int VideosLinked = 0,
+    int SidecarsLinked = 0,
+    int AttachmentsLinked = 0,
+    int MissingSourcesSkipped = 0,
+    int PathEscapesRejected = 0
+);
 
 #endregion
 
@@ -29,7 +43,7 @@ public class SourceLinkService(IVideoService videoService, IFileSystem fileSyste
     {
         var managedFolders = videoService.GetAllManagedFolders() ?? [];
         var roots = VfsShared.GetManagedFolderPaths(videoService, requireExists: true, fileSystem: fileSystem);
-        int count = 0;
+        var (count, videosLinked, sidecarsLinked, attachmentsLinked, missingSourcesSkipped, pathEscapesRejected) = (0, 0, 0, 0, 0, 0);
         var details = new List<string>();
 
         if (purgeLinks)
@@ -98,12 +112,14 @@ public class SourceLinkService(IVideoService videoService, IFileSystem fileSyste
 
                     if (!VfsShared.IsPathUnderDirectory(fullDestination, fullRoot))
                     {
+                        pathEscapesRejected++;
                         logger.LogWarning("SourceLinkService: Destination path escapes import root -> {Path}", fullDestination);
                         continue;
                     }
 
                     if (!fileSystem.FileExists(fullSource))
                     {
+                        missingSourcesSkipped++;
                         logger.LogWarning("SourceLinkService: Source file not found -> {Path}", fullSource);
                         continue;
                     }
@@ -142,7 +158,8 @@ public class SourceLinkService(IVideoService videoService, IFileSystem fileSyste
                                 fileSystem.DeleteFile(targetPath);
                             fileSystem.CreateDirectory(targetPath);
                             foreach (var subFile in fileSystem.GetFilePaths(entry.Path))
-                                VfsShared.TryCreateLink(subFile, Path.Combine(targetPath, Path.GetFileName(subFile)), logger, fileSystem, checkVfsDisabled: false);
+                                if (VfsShared.TryCreateLink(subFile, Path.Combine(targetPath, Path.GetFileName(subFile)), logger, fileSystem, checkVfsDisabled: false))
+                                    attachmentsLinked++;
                         }
                         else if (VfsShared.TryCreateLink(entry.Path, targetPath, logger, fileSystem, checkVfsDisabled: false))
                         {
@@ -150,7 +167,12 @@ public class SourceLinkService(IVideoService videoService, IFileSystem fileSyste
                                 dirsToScan.Add(destinationDir);
 
                             if (name.Equals(Path.GetFileName(fullSource), VfsShared.PathComparison))
+                            {
                                 mainLinked = true;
+                                videosLinked++;
+                            }
+                            else
+                                sidecarsLinked++;
                         }
                     }
 
@@ -186,7 +208,7 @@ public class SourceLinkService(IVideoService videoService, IFileSystem fileSyste
         }
 
         logger.LogInformation("SourceLinkService: Finished mapping operation -> {Count} links created.", count);
-        return new SourceLinkResult(count, false, details);
+        return new SourceLinkResult(count, false, details, videosLinked, sidecarsLinked, attachmentsLinked, missingSourcesSkipped, pathEscapesRejected);
     }
 
     #endregion
