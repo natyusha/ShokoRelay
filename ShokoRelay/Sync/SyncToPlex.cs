@@ -344,7 +344,7 @@ public class SyncToPlex(
                                     )
                                 );
                             else if (!string.IsNullOrEmpty(plexItem.RatingKey))
-                                candidateSkippedReasons[plexItem.RatingKey] = "Already Watched";
+                                candidateSkippedReasons[plexItem.RatingKey] = SyncHelper.IsWatched(userData) ? "Already Watched" : "Rating Unchanged";
                         }
                     }
                     finally

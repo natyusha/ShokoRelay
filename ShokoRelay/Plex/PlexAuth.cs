@@ -547,6 +547,33 @@ public class PlexAuth(HttpClient httpClient, ConfigProvider configProvider, ILog
         );
     }
 
+    /// <summary>Returns <paramref name="cachedName"/> when available, or queries Plex.tv to resolve and persist the account's display name.</summary>
+    /// <param name="token">Plex authentication token for the account.</param>
+    /// <param name="cachedName">Currently cached account username or title.</param>
+    /// <param name="accountId">Linked account identifier (<c>"primary"</c> by default).</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The resolved account name, or <c>null</c> if unavailable.</returns>
+    public async Task<string?> GetOrRefreshAccountNameAsync(string token, string? cachedName, string accountId = "primary", CancellationToken cancellationToken = default)
+    {
+        string? trimmed = cachedName?.Trim();
+        if (!string.IsNullOrWhiteSpace(trimmed))
+            return trimmed;
+
+        try
+        {
+            if (await GetAccountInfoAsync(token, cancellationToken).ConfigureAwait(false) is { } accountInfo)
+            {
+                string? resolved = (accountInfo.Title ?? accountInfo.Username)?.Trim();
+                if (!string.IsNullOrWhiteSpace(resolved))
+                    configProvider.UpdatePlexTokenInfo(adminName: resolved, accountId: accountId);
+                return resolved;
+            }
+        }
+        catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken)) { }
+
+        return null;
+    }
+
     #endregion
 
     #region Token Management

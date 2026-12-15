@@ -1,10 +1,6 @@
-using System.Text.Json;
 using Asp.Versioning;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Shoko.Abstractions.User.Enums;
 using Shoko.Abstractions.User.Services;
-using Shoko.Abstractions.User.Update;
 using ShokoRelay.Jobs;
 using ShokoRelay.Sync;
 
@@ -52,7 +48,7 @@ public sealed record PlexDiscoveryResult(
 [RelayAdminAuthorize]
 [Route(ShokoRelayConstants.BasePath)]
 [ApiVersion(ShokoRelayConstants.ApiVersion)]
-public class PlexController(
+public partial class PlexController(
     ConfigProvider configProvider,
     IMetadataService metadataService,
     PlexClient plexClient,
@@ -64,13 +60,6 @@ public class PlexController(
     ILogger<PlexController> logger
 ) : ShokoRelayBaseController(configProvider, metadataService, plexClient, logger)
 {
-    #region Setup
-
-    /// <summary>Cached serializer options for Plex webhooks to prevent duplicate reflection metadata construction.</summary>
-    private static readonly JsonSerializerOptions s_webhookJsonOptions = new() { PropertyNameCaseInsensitive = false };
-
-    #endregion
-
     #region Authentication
 
     /// <summary>Initiates the PIN‑based Plex authentication flow.</summary>
@@ -235,14 +224,7 @@ public class PlexController(
 
             foreach (var account in accounts)
             {
-                string? adminName = account.AdminUsername?.Trim();
-                if (string.IsNullOrWhiteSpace(adminName) && await plexAuth.GetAccountInfoAsync(account.Token, cancellationToken).ConfigureAwait(false) is { } info)
-                {
-                    adminName = (info.Title ?? info.Username)?.Trim();
-                    if (!string.IsNullOrWhiteSpace(adminName))
-                        ConfigProvider.UpdatePlexTokenInfo(adminName: adminName, accountId: account.Id);
-                }
-
+                string? adminName = await plexAuth.GetOrRefreshAccountNameAsync(account.Token, account.AdminUsername, account.Id, cancellationToken).ConfigureAwait(false);
                 string ownerIdentifier = account.IsPrimary ? "admin" : (adminName ?? $"account-{account.Id}");
                 if (seenNames.Add(ownerIdentifier))
                     results.Add(CreateUserEntry(ownerIdentifier, string.IsNullOrWhiteSpace(adminName) ? "Admin" : adminName, "Admin"));
@@ -314,8 +296,8 @@ public class PlexController(
             return BadRequest(new RelayResponse<object>(Status: "error", Message: "Plex is not configured."));
 
         int triggeredCount = 0;
-        foreach (var id in ids)
-            if (MetadataService.GetShokoSeriesByID(id) is { } series)
+        foreach (var seriesId in ids)
+            if (MetadataService.GetShokoSeriesByID(seriesId) is { } series)
                 foreach (var path in VfsShared.ResolveSeriesVfsPaths(series, MetadataService))
                     if (await PlexClient.RefreshSectionPathAsync(path).ConfigureAwait(false))
                         triggeredCount++;
@@ -464,133 +446,16 @@ public class PlexController(
             filterSeries = [.. resolvedSeries.OfType<IShokoSeries>()];
         }
 
-        var (processed, updated, skipped, errors) = (0, 0, 0, 0);
-        var items = new List<object>();
-        var errorsList = new List<string>();
-        string logPrefix = dryRun ? "[DRYRUN] " : string.Empty;
-        string actionVerb = locked ? "Locking" : "Unlocking";
-
         await SyncHelper.SyncLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            foreach (var target in targets)
-            {
-                using var overrideScope = ConfigProvider.BeginAgentOverrideScope(target.Agent);
-                List<PlexMetadataItem> collections;
-                try
-                {
-                    collections = await PlexClient.GetSectionCollectionsAsync(target, cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
-                {
-                    string errorDetail = PlexClient.FormatNetworkError(exception);
-                    errors++;
-                    errorsList.Add($"[{target.Title}] {errorDetail}");
-                    Logger.LogWarning("PlexCollections: Failed to query collections in '{Title}' on {ServerName} -> {Error}", target.Title, target.ServerName, errorDetail);
-                    continue;
-                }
-
-                if (filterSeries.Count > 0)
-                {
-                    var allowedTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    bool isMovieTarget = target.LibraryType == PlexLibraryType.Movie;
-                    foreach (var series in filterSeries)
-                    {
-                        if (plexMetadata.GetCollectionName(series, isMovie: isMovieTarget) is { Length: > 0 } collectionName)
-                            allowedTitles.Add(collectionName);
-                        if (series.TopLevelGroup is { } group)
-                        {
-                            if (TextHelper.ResolveCollectionTitle(group) is { Length: > 0 } resolvedTitle)
-                                allowedTitles.Add(resolvedTitle);
-                            if (group.PreferredTitle?.Value is { Length: > 0 } preferredTitle)
-                                allowedTitles.Add(preferredTitle);
-                        }
-                    }
-
-                    collections = [.. collections.Where(collection => !string.IsNullOrWhiteSpace(collection.Title) && allowedTitles.Contains(collection.Title))];
-                }
-
-                var collectionEntries = collections
-                    .Select(collection => (Parsed: int.TryParse(collection.RatingKey, out int ratingKey), RatingKey: ratingKey, Item: collection))
-                    .Where(entry => entry.Parsed && entry.RatingKey > 0)
-                    .ToList();
-
-                if (collectionEntries.Count == 0)
-                    continue;
-
-                var lockedFieldsByCollection = await plexCollections.GetLockedFieldsMapAsync(collectionEntries.Select(entry => entry.RatingKey), target, cancellationToken).ConfigureAwait(false);
-
-                foreach (var (_, ratingKey, collectionItem) in collectionEntries)
-                {
-                    processed++;
-                    string collectionTitle = collectionItem.Title ?? "Unknown";
-
-                    if (!lockedFieldsByCollection.TryGetValue(ratingKey, out var currentLockedFields))
-                    {
-                        errors++;
-                        errorsList.Add($"[{target.Title}] Failed to read lock state for '{collectionTitle}' (RatingKey: {ratingKey})");
-                        continue;
-                    }
-
-                    var fieldsToChange = selectedFields.Where(field => locked ? !currentLockedFields.Contains(field) : currentLockedFields.Contains(field)).ToList();
-                    if (fieldsToChange.Count == 0)
-                    {
-                        skipped++;
-                        continue;
-                    }
-
-                    if (dryRun || await plexCollections.SetCollectionFieldLocksAsync(ratingKey, fieldsToChange, locked, target, cancellationToken).ConfigureAwait(false))
-                    {
-                        updated++;
-                        items.Add(
-                            new
-                            {
-                                library = target.Title,
-                                server = target.ServerName,
-                                collection = collectionTitle,
-                                ratingKey,
-                                fields = fieldsToChange,
-                            }
-                        );
-                        Logger.LogInformation(
-                            "PlexCollections: {Prefix}{Action} [{Fields}] on collection '{Title}' (RatingKey: {RatingKey}) in '{Library}'",
-                            logPrefix,
-                            actionVerb,
-                            string.Join(", ", fieldsToChange),
-                            collectionTitle,
-                            ratingKey,
-                            target.Title
-                        );
-                    }
-                    else
-                    {
-                        errors++;
-                        errorsList.Add($"[{target.Title}] Failed to {(locked ? "lock" : "unlock")} fields for '{collectionTitle}' (RatingKey: {ratingKey})");
-                    }
-                }
-            }
+            var result = await plexCollections.SetCollectionLocksAsync(locked, selectedFields, targets, filterSeries, ConfigProvider, plexMetadata, dryRun, cancellationToken).ConfigureAwait(false);
+            return Ok(new RelayResponse<CollectionLocksResult>(Data: result));
         }
         finally
         {
             SyncHelper.SyncLock.Release();
         }
-
-        return Ok(
-            new RelayResponse<object>(
-                Data: new
-                {
-                    locked,
-                    dryRun,
-                    fields = selectedFields,
-                    processed,
-                    updated,
-                    skipped,
-                    errors,
-                    items,
-                    errorsList,
-                }
-            )
-        );
     }
 
     /// <summary>Updates ratings in Plex based on Shoko metadata.</summary>
@@ -641,187 +506,6 @@ public class PlexController(
         !PlexClient.IsEnabled
             ? Task.FromResult<IActionResult>(BadRequest(new RelayResponse<object>(Status: "error", Message: "Plex configuration missing.")))
             : ExecuteQueuedJobAsync<PlexAutomationJob>(ShokoRelayConstants.TaskPlexAutomationRun, queue);
-
-    #endregion
-
-    #region Webhook
-
-    /// <summary>Handles scrobble, rating, and progress events from Plex webhooks.</summary>
-    /// <returns>Webhook result status.</returns>
-    [AllowAnonymous]
-    [HttpPost("plex/webhook")]
-    public async Task<IActionResult> PluginPlexWebhook()
-    {
-        if (!Settings.Automation.AutoScrobble)
-            return Ok(new { status = "ignored", reason = "auto_scrobble_disabled" });
-
-        // Extract and parses the raw JSON payload from the Plex webhook request stream
-        string? payloadJson;
-        if (Request.HasFormContentType && Request.Form.TryGetValue("payload", out var payloadForm))
-            payloadJson = payloadForm.ToString();
-        else
-        {
-            using var reader = new StreamReader(Request.Body, leaveOpen: true);
-            payloadJson = await reader.ReadToEndAsync().ConfigureAwait(false);
-        }
-
-        if (string.IsNullOrWhiteSpace(payloadJson))
-            return BadRequest(new { status = "error", message = "invalid payload" });
-
-        PlexWebhookPayload? webhookEvent = null;
-        try
-        {
-            // Case sensitive to prevent a type conflict between "guid" (string) and "Guid" (array)
-            webhookEvent = JsonSerializer.Deserialize<PlexWebhookPayload>(payloadJson, s_webhookJsonOptions);
-        }
-        catch (Exception exception)
-        {
-            Logger.LogWarning(exception, "Plex: Failed to deserialize webhook payload. Raw JSON: {Json}", payloadJson);
-        }
-
-        if (webhookEvent?.Metadata == null)
-            return BadRequest(new { status = "error", message = "invalid payload" });
-
-        bool isScrobble = string.Equals(webhookEvent.Event, "media.scrobble", StringComparison.OrdinalIgnoreCase);
-        bool isRate = string.Equals(webhookEvent.Event, "media.rate", StringComparison.OrdinalIgnoreCase);
-        bool isProgress = string.Equals(webhookEvent.Event, "media.stop", StringComparison.OrdinalIgnoreCase) || string.Equals(webhookEvent.Event, "media.pause", StringComparison.OrdinalIgnoreCase);
-
-        if (!(isScrobble || (isProgress && Settings.Automation.ShokoSyncWatchedIncludeProgress) || (isRate && Settings.Automation.ShokoSyncWatchedIncludeRatings)))
-            return Ok(new { status = "ignored", reason = "unsupported_event_type" });
-
-        // Validate the incoming webhook request source against known servers and authorized users
-        bool allowed = false;
-        string reason = "";
-        string? mappedShokoUser = null;
-
-        var owningAccount = ConfigProvider.FindAccountByServerUuid(webhookEvent.Server?.Uuid);
-        if (owningAccount == null)
-            reason = "unrecognized_server_uuid";
-        else
-        {
-            var plexUser = webhookEvent.Account?.Title?.Trim();
-            if (string.IsNullOrWhiteSpace(plexUser))
-                reason = "empty_account_title";
-            else
-            {
-                var userType = Settings.Automation.ShokoSyncWatchedUserType;
-                string? adminName = string.IsNullOrWhiteSpace(owningAccount.AdminUsername) ? null : owningAccount.AdminUsername;
-                if (string.IsNullOrEmpty(adminName) && (webhookEvent.Owner == true || ConfigProvider.GetUserMappingEntries().Count > 0))
-                {
-                    try
-                    {
-                        if (await plexAuth.GetAccountInfoAsync(owningAccount.Token, HttpContext.RequestAborted).ConfigureAwait(false) is { } accountInfo)
-                        {
-                            adminName = accountInfo.Title ?? accountInfo.Username;
-                            if (!string.IsNullOrWhiteSpace(adminName))
-                                ConfigProvider.UpdatePlexTokenInfo(adminName: adminName, accountId: owningAccount.Id);
-                        }
-                    }
-                    catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, HttpContext.RequestAborted)) { }
-                }
-
-                string? accountIdText = webhookEvent.Account?.Id is > 0 ? webhookEvent.Account.Id.Value.ToString() : null;
-                mappedShokoUser = ConfigProvider.ResolveMappedShokoUsername(plexUser, adminName, webhookEvent.Owner == true, owningAccount.IsPrimary)
-                    ?? (accountIdText != null ? ConfigProvider.ResolveMappedShokoUsername(accountIdText, adminName, webhookEvent.Owner == true, owningAccount.IsPrimary) : null);
-                bool isMapped = mappedShokoUser != null;
-
-                if (userType == SyncUserType.None)
-                    reason = "sync_users_set_to_none";
-                else if (webhookEvent.Owner == true && (string.IsNullOrEmpty(adminName) || string.Equals(plexUser, adminName, StringComparison.OrdinalIgnoreCase)))
-                {
-                    bool adminAllowed = userType is SyncUserType.All or SyncUserType.Admin || (userType == SyncUserType.Mapped && isMapped);
-                    allowed = adminAllowed;
-                    reason = !adminAllowed ? "admin_excluded_by_config" : (string.IsNullOrEmpty(adminName) ? "allowed_owner_identity_assumed" : "allowed_admin");
-                }
-                else if (userType is SyncUserType.All or SyncUserType.Mapped && isMapped)
-                    allowed = true;
-                else
-                    reason = $"user_not_authorized ({plexUser})";
-            }
-        }
-
-        if (!allowed)
-        {
-            Logger.LogInformation("Plex: Webhook ignored -> {Reason} | User: {User} | Event: {Event}", reason, webhookEvent.Account?.Title, webhookEvent.Event);
-            return Ok(new { status = "ignored", reason });
-        }
-
-        int? shokoEpisodeId = PlexHelper.ExtractShokoEpisodeIdFromGuid(webhookEvent.Metadata.Guid);
-        if (!shokoEpisodeId.HasValue)
-            return Ok(new { status = "ignored", reason = "no_shoko_guid" });
-
-        var shokoEpisode = MetadataService.GetShokoEpisodeByID(shokoEpisodeId.Value);
-        if (shokoEpisode == null)
-            return Ok(new { status = "ignored", reason = "episode_not_found" });
-
-        var user = !string.IsNullOrWhiteSpace(mappedShokoUser) ? userService.GetUserByUsername(mappedShokoUser) : userService.GetUsers().OrderBy(shokoUser => shokoUser.LocalID).FirstOrDefault();
-        if (user == null)
-        {
-            if (!string.IsNullOrWhiteSpace(mappedShokoUser))
-            {
-                Logger.LogWarning("Plex: Webhook ignored -> mapped Shoko user '{ShokoUser}' not found for Plex user '{PlexUser}'", mappedShokoUser, webhookEvent.Account?.Title);
-                return Ok(new { status = "ignored", reason = "mapped_shoko_user_not_found" });
-            }
-            return Ok(new { status = "ignored", reason = "no_shoko_user" });
-        }
-
-        bool isMovie = string.Equals(webhookEvent.Metadata.Type, "movie", StringComparison.OrdinalIgnoreCase);
-        string typeLabel = isMovie ? "movie" : "episode";
-        string itemTitle = isMovie ? (webhookEvent.Metadata.Title ?? shokoEpisode.Series?.GetDisplayTitle() ?? "Unknown") : $"S{webhookEvent.Metadata.ParentIndex ?? 0:D2}E{webhookEvent.Metadata.Index ?? 0:D2}";
-        string seriesName = webhookEvent.Metadata.GrandparentTitle ?? shokoEpisode.Series?.GetDisplayTitle() ?? "Unknown Series";
-
-        if (isRate)
-        {
-            if (webhookEvent.Metadata.UserRating is > 0)
-            {
-                double clampedRating = Math.Clamp(webhookEvent.Metadata.UserRating.Value, 1.0, 10.0);
-                await userDataService.RateEpisode(shokoEpisode, user, clampedRating).ConfigureAwait(false);
-                Logger.LogInformation("Plex: Rating applied -> user='{User}', series='{Series}', {Type}='{Item}', rating={Rating}", webhookEvent.Account?.Title, seriesName, typeLabel, itemTitle, clampedRating);
-                return Ok(new { status = "ok", rated = true });
-            }
-
-            await userDataService.UnrateEpisode(shokoEpisode, user).ConfigureAwait(false);
-            Logger.LogInformation("Plex: Rating removed -> user='{User}', series='{Series}', {Type}='{Item}'", webhookEvent.Account?.Title, seriesName, typeLabel, itemTitle);
-            return Ok(new { status = "ok", rated = false });
-        }
-
-        DateTime? watchedAt = webhookEvent.Metadata.LastViewedAt > 0 ? DateTimeOffset.FromUnixTimeSeconds(webhookEvent.Metadata.LastViewedAt.Value).UtcDateTime : null;
-
-        if (isProgress)
-        {
-            if (SyncHelper.IsWatched(userDataService.GetEpisodeUserData(shokoEpisode, user)))
-                return Ok(new { status = "ignored", reason = "already_watched" });
-
-            if (webhookEvent.Metadata.ViewOffset.HasValue && webhookEvent.Metadata.ViewOffset.Value > 0)
-            {
-                var update = new VideoUserDataUpdate { ProgressPosition = TimeSpan.FromMilliseconds(webhookEvent.Metadata.ViewOffset.Value), LastUpdatedAt = DateTime.UtcNow };
-                foreach (var video in shokoEpisode.Videos ?? [])
-                    await userDataService.SaveVideoUserData(video, user, update, VideoUserDataSaveReason.PlaybackProgress).ConfigureAwait(false);
-
-                Logger.LogInformation(
-                    "Plex: Progress updated -> user='{User}', series='{Series}', {Type}='{Item}', offset={Offset}",
-                    webhookEvent.Account?.Title,
-                    seriesName,
-                    typeLabel,
-                    itemTitle,
-                    TimeSpan.FromMilliseconds(webhookEvent.Metadata.ViewOffset.Value)
-                );
-                return Ok(new { status = "ok", progress_updated = true });
-            }
-            return Ok(new { status = "ignored", reason = "no_view_offset" });
-        }
-
-        if (isScrobble && Settings.Automation.ShokoSyncWatchedIgnoreRewatches && SyncHelper.IsWatched(userDataService.GetEpisodeUserData(shokoEpisode, user)))
-        {
-            Logger.LogInformation("Plex: Scrobble ignored (already watched) -> user='{User}', series='{Series}', {Type}='{Item}'", webhookEvent.Account?.Title, seriesName, typeLabel, itemTitle);
-            return Ok(new { status = "ignored", reason = "already_watched" });
-        }
-
-        var saved = await userDataService.SetEpisodeWatchedStatus(shokoEpisode, user, true, watchedAt, videoReason: VideoUserDataSaveReason.PlaybackEnd).ConfigureAwait(false);
-        if (saved != null)
-            Logger.LogInformation("Plex: Scrobble applied -> user='{User}', series='{Series}', {Type}='{Item}'", webhookEvent.Account?.Title, seriesName, typeLabel, itemTitle);
-        return Ok(new { status = "ok", marked = saved != null });
-    }
 
     #endregion
 }

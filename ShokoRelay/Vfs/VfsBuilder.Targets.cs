@@ -97,7 +97,9 @@ public partial class VfsBuilder
                 {
                     string rootPath = Path.Combine(vfsBase, state.RootFolderName);
                     string path = string.IsNullOrEmpty(season) ? Path.Combine(rootPath, state.FolderId.ToString(), fileName) : Path.Combine(rootPath, state.FolderId.ToString(), season, fileName);
+                    state.Created++;
                     state.ExtraLinks++;
+                    state.Planned++;
                     state.PerRootLinks[rootPath] = state.PerRootLinks.GetValueOrDefault(rootPath, 0) + 1;
                     state.ExpectedFiles.Add(path);
                     state.OnLink?.Invoke(rootPath, season, fileName, source);

@@ -423,7 +423,11 @@ public class SyncToShoko(
 
                         if (!wouldMark && !wouldUpdateProgress && !rated)
                         {
-                            string skipReason = alreadyWatched ? "Already Watched" : (!(episode.Videos?.Count > 0) ? "No Files in Shoko" : "Already Processed");
+                            string skipReason =
+                                alreadyWatched ? "Already Watched"
+                                : episode.Videos?.Count is not > 0 ? "No Files in Shoko"
+                                : !isWatchedInPlex && hasProgressInPlex ? "Progress Unchanged"
+                                : "Already Processed";
                             result = SyncHelper.IncSkipped(result, result.PerUser, userName, skipReason);
                         }
 

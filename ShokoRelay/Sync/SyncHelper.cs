@@ -229,6 +229,21 @@ public static partial class SyncHelper
         AccumulateUsers(toPlex.PerUser);
 
         var mergedChanges = new Dictionary<string, List<PlexWatchedChange>>(StringComparer.OrdinalIgnoreCase);
+        void AccumulateChanges(Dictionary<string, List<PlexWatchedChange>> source, string directionLabel)
+        {
+            foreach (var (user, changes) in source)
+            {
+                if (changes.Count == 0)
+                    continue;
+                if (!mergedChanges.TryGetValue(user, out var targetList))
+                    mergedChanges[user] = targetList = [];
+                foreach (var change in changes)
+                    targetList.Add(change with { Direction = directionLabel });
+            }
+        }
+        AccumulateChanges(toShoko.PerUserChanges, "Plex 🡺 Shoko");
+        AccumulateChanges(toPlex.PerUserChanges, "Plex 🡸 Shoko");
+
         var mergedSkippedReasons = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         void AccumulateSkippedReasons(Dictionary<string, int> source)
         {

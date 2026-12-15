@@ -362,6 +362,11 @@ public static partial class TextHelper
         );
     }
 
+    /// <summary>Resolves a collection display title for a Shoko group with fallbacks to its preferred and default titles.</summary>
+    /// <param name="group">The Shoko group metadata.</param>
+    /// <returns>The resolved group title, or <c>null</c> if none is available.</returns>
+    public static string? ResolveCollectionTitleFallback(IShokoGroup? group) => group == null ? null : ResolveCollectionTitle(group) ?? group.PreferredTitle?.Value ?? group.DefaultTitle?.Value;
+
     /// <summary>Formats a title using Shoko WebUI sorting rules (stripping leading articles and punctuation, folding Latin accents, and prefixing non-A-Z starts with <c>#</c>).</summary>
     /// <param name="title">The display title to convert into a sortable string.</param>
     /// <returns>The formatted sort title string.</returns>

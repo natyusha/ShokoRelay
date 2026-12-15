@@ -36,6 +36,36 @@ public sealed record CollectionDeletionDetail(string TargetTitle, bool IsMovie, 
 /// <param name="LockedFieldsSkipped">Number of managed fields skipped because they are locked in Plex.</param>
 public readonly record struct CollectionMetadataUpdateResult(bool Success, bool Updated, int LockedFieldsSkipped);
 
+/// <summary>Details of a single collection lock update operation.</summary>
+/// <param name="Library">Plex library section title.</param>
+/// <param name="Server">Plex server display name.</param>
+/// <param name="Collection">Collection display title.</param>
+/// <param name="RatingKey">Plex collection rating key.</param>
+/// <param name="Fields">List of metadata field names updated.</param>
+public sealed record CollectionLockItemDetail(string Library, string Server, string Collection, int RatingKey, List<string> Fields);
+
+/// <summary>Result returned by <see cref="PlexCollections.SetCollectionLocksAsync"/>.</summary>
+/// <param name="Locked">Whether the operation locked or unlocked fields.</param>
+/// <param name="DryRun">Whether the operation was executed as a dry run.</param>
+/// <param name="Fields">Normalized field names targeted by the operation.</param>
+/// <param name="Processed">Total collections inspected.</param>
+/// <param name="Updated">Total collections updated (or previewed in dry-run mode).</param>
+/// <param name="Skipped">Total collections skipped because target fields already matched.</param>
+/// <param name="Errors">Total errors encountered.</param>
+/// <param name="Items">Detailed list of updated collection entries.</param>
+/// <param name="ErrorsList">List of error messages.</param>
+public sealed record CollectionLocksResult(
+    bool Locked,
+    bool DryRun,
+    IReadOnlyList<string> Fields,
+    int Processed,
+    int Updated,
+    int Skipped,
+    int Errors,
+    List<CollectionLockItemDetail> Items,
+    List<string> ErrorsList
+);
+
 #endregion
 
 /// <summary>Provides utilities for working with Plex collections.</summary>
@@ -237,30 +267,48 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
 
     #region Cleanup Operations
 
-    /// <summary>Scans Plex libraries and deletes empty collections.</summary>
+    /// <summary>Scans all configured Plex libraries and deletes empty collections.</summary>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A list of deleted collection details.</returns>
-    public async Task<List<CollectionDeletionDetail>> DeleteEmptyCollectionsAsync(CancellationToken cancellationToken = default)
+    public Task<List<CollectionDeletionDetail>> DeleteEmptyCollectionsAsync(CancellationToken cancellationToken = default) =>
+        DeleteEmptyCollectionsForTargetsAsync(plexClient.GetConfiguredTargets(), dryRun: false, preloadedCollections: null, cancellationToken);
+
+    /// <summary>Evaluates and optionally deletes empty non-smart, non-excluded collections across the supplied Plex library targets.</summary>
+    /// <param name="targets">Target Plex libraries to scan.</param>
+    /// <param name="dryRun">When <c>true</c>, previews deletions without sending <c>DELETE</c> requests to Plex.</param>
+    /// <param name="preloadedCollections">Optional pre-fetched collections keyed by <c>(ServerId, SectionId)</c> to avoid duplicate queries.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A list of deleted (or dry-run previewed) collection details.</returns>
+    public async Task<List<CollectionDeletionDetail>> DeleteEmptyCollectionsForTargetsAsync(
+        IReadOnlyList<PlexLibraryTarget> targets,
+        bool dryRun = false,
+        IReadOnlyDictionary<(string ServerId, int SectionId), List<PlexMetadataItem>>? preloadedCollections = null,
+        CancellationToken cancellationToken = default
+    )
     {
         var deleted = new List<CollectionDeletionDetail>();
-        if (!IsEnabled)
+        if (!IsEnabled || targets.Count == 0)
             return deleted;
 
         var excludedKeywords = PlexHelper.GetExcludedCollectionKeywords();
+        string logPrefix = dryRun ? "[DRYRUN] " : string.Empty;
 
-        foreach (var target in plexClient.GetConfiguredTargets())
+        foreach (var target in targets)
         {
             bool isMovie = target.LibraryType == PlexLibraryType.Movie;
             List<PlexMetadataItem> collections;
-            try
-            {
-                collections = await plexClient.GetSectionCollectionsAsync(target, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
-            {
-                logger.LogWarning("PlexCollections: Skipping empty collection cleanup in section {SectionId} -> {Message}", target.SectionId, PlexClient.FormatNetworkError(exception));
-                continue;
-            }
+            if (preloadedCollections != null && preloadedCollections.TryGetValue((target.ServerId, target.SectionId), out var cached))
+                collections = cached;
+            else
+                try
+                {
+                    collections = await plexClient.GetSectionCollectionsAsync(target, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+                {
+                    logger.LogWarning("PlexCollections: Skipping empty collection cleanup in section {SectionId} -> {Message}", target.SectionId, PlexClient.FormatNetworkError(exception));
+                    continue;
+                }
 
             var nonEmptyTitles = collections
                 .Where(collection => collection.ChildCount > 0 && !string.IsNullOrEmpty(collection.Title))
@@ -269,14 +317,11 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
 
             foreach (var collectionItem in collections)
             {
-                // Exclude smart collections from automatic empty collection deletion
-                if (PlexHelper.IsPlexTrue(collectionItem.Smart))
+                // Exclude smart and excluded collections from automatic empty collection deletion
+                if (PlexHelper.IsPlexTrue(collectionItem.Smart) || PlexHelper.IsCollectionExcluded(collectionItem.Title, excludedKeywords))
                     continue;
 
-                if (PlexHelper.IsCollectionExcluded(collectionItem.Title, excludedKeywords))
-                    continue;
-
-                if (int.TryParse(collectionItem.RatingKey, out int id) && collectionItem.ChildCount == 0)
+                if (int.TryParse(collectionItem.RatingKey, out int collectionId) && collectionItem.ChildCount == 0)
                 {
                     // Never delete an empty duplicate collection when a populated collection with the same title exists, as Plex deletes matching tags across the section
                     if (!string.IsNullOrEmpty(collectionItem.Title) && nonEmptyTitles.Contains(collectionItem.Title))
@@ -284,16 +329,26 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
                         logger.LogWarning(
                             "PlexCollections: Skipping empty duplicate collection '{Title}' (RatingKey: {RatingKey}) in section {SectionId} because a populated collection with the same title exists",
                             collectionItem.Title,
-                            id,
+                            collectionId,
                             target.SectionId
                         );
                         continue;
                     }
 
-                    if (await plexClient.SendActionAsync(HttpMethod.Delete, $"/library/collections/{id}", target, $"Delete collection {id}", cancellationToken).ConfigureAwait(false))
+                    if (
+                        dryRun
+                        || await plexClient.SendActionAsync(HttpMethod.Delete, $"/library/collections/{collectionId}", target, $"Delete collection {collectionId}", cancellationToken).ConfigureAwait(false)
+                    )
                     {
-                        logger.LogInformation("PlexCollections: Deleted empty collection '{Title}' (RatingKey: {RatingKey}) in section {SectionId}", collectionItem.Title ?? "Unknown", id, target.SectionId);
-                        deleted.Add(new CollectionDeletionDetail(target.Title, isMovie, collectionItem.Title ?? "Unknown", id, target.SectionId, target.ServerId));
+                        logger.LogInformation(
+                            "PlexCollections: {Prefix}{Verb} empty collection '{Title}' (RatingKey: {RatingKey}) in section {SectionId}",
+                            logPrefix,
+                            dryRun ? "Would delete" : "Deleted",
+                            collectionItem.Title ?? "Unknown",
+                            collectionId,
+                            target.SectionId
+                        );
+                        deleted.Add(new CollectionDeletionDetail(target.Title, isMovie, collectionItem.Title ?? "Unknown", collectionId, target.SectionId, target.ServerId));
                     }
                 }
             }
@@ -454,6 +509,122 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
             $"{(locked ? "Lock" : "Unlock")} metadata fields ({string.Join(", ", fields)}) for {collectionId}",
             cancellationToken
         );
+    }
+
+    /// <summary>Sets or clears Plex lock flags on the selected metadata fields across matching collections.</summary>
+    /// <param name="locked"><c>true</c> to lock fields; <c>false</c> to unlock them.</param>
+    /// <param name="selectedFields">Normalized collection metadata field names to update.</param>
+    /// <param name="targets">Target Plex libraries to inspect.</param>
+    /// <param name="filterSeries">Optional Shoko series filter restricting updates to matching collections.</param>
+    /// <param name="configProvider">Configuration provider used for per-target agent override scopes.</param>
+    /// <param name="plexMetadata">Plex metadata mapper used to resolve series collection titles.</param>
+    /// <param name="dryRun">When <c>true</c>, previews lock changes without modifying Plex.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A <see cref="CollectionLocksResult"/> summarizing processed, updated, and skipped collections.</returns>
+    public async Task<CollectionLocksResult> SetCollectionLocksAsync(
+        bool locked,
+        IReadOnlyList<string> selectedFields,
+        IReadOnlyList<PlexLibraryTarget> targets,
+        IReadOnlyList<IShokoSeries> filterSeries,
+        ConfigProvider configProvider,
+        PlexMetadata plexMetadata,
+        bool dryRun = false,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var (processed, updated, skipped, errors) = (0, 0, 0, 0);
+        var items = new List<CollectionLockItemDetail>();
+        var errorsList = new List<string>();
+        string logPrefix = dryRun ? "[DRYRUN] " : string.Empty;
+        string actionVerb = locked ? "Locking" : "Unlocking";
+
+        foreach (var target in targets)
+        {
+            using var overrideScope = configProvider.BeginAgentOverrideScope(target.Agent);
+            List<PlexMetadataItem> collections;
+            try
+            {
+                collections = await plexClient.GetSectionCollectionsAsync(target, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+            {
+                string errorDetail = PlexClient.FormatNetworkError(exception);
+                errors++;
+                errorsList.Add($"[{target.Title}] {errorDetail}");
+                logger.LogWarning("PlexCollections: Failed to query collections in '{Title}' on {ServerName} -> {Error}", target.Title, target.ServerName, errorDetail);
+                continue;
+            }
+
+            if (filterSeries.Count > 0)
+            {
+                var allowedTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                bool isMovieTarget = target.LibraryType == PlexLibraryType.Movie;
+                foreach (var series in filterSeries)
+                {
+                    if (plexMetadata.GetCollectionName(series, isMovie: isMovieTarget) is { Length: > 0 } collectionName)
+                        allowedTitles.Add(collectionName);
+                    if (series.TopLevelGroup is { } group)
+                    {
+                        if (TextHelper.ResolveCollectionTitleFallback(group) is { Length: > 0 } resolvedTitle)
+                            allowedTitles.Add(resolvedTitle);
+                    }
+                }
+
+                collections = [.. collections.Where(collection => !string.IsNullOrWhiteSpace(collection.Title) && allowedTitles.Contains(collection.Title))];
+            }
+
+            var collectionEntries = collections
+                .Select(collection => (Parsed: int.TryParse(collection.RatingKey, out int ratingKey), RatingKey: ratingKey, Item: collection))
+                .Where(entry => entry.Parsed && entry.RatingKey > 0)
+                .ToList();
+
+            if (collectionEntries.Count == 0)
+                continue;
+
+            var lockedFieldsByCollection = await GetLockedFieldsMapAsync(collectionEntries.Select(entry => entry.RatingKey), target, cancellationToken).ConfigureAwait(false);
+
+            foreach (var (_, ratingKey, collectionItem) in collectionEntries)
+            {
+                processed++;
+                string collectionTitle = collectionItem.Title ?? "Unknown";
+
+                if (!lockedFieldsByCollection.TryGetValue(ratingKey, out var currentLockedFields))
+                {
+                    errors++;
+                    errorsList.Add($"[{target.Title}] Failed to read lock state for '{collectionTitle}' (RatingKey: {ratingKey})");
+                    continue;
+                }
+
+                var fieldsToChange = selectedFields.Where(field => locked ? !currentLockedFields.Contains(field) : currentLockedFields.Contains(field)).ToList();
+                if (fieldsToChange.Count == 0)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                if (dryRun || await SetCollectionFieldLocksAsync(ratingKey, fieldsToChange, locked, target, cancellationToken).ConfigureAwait(false))
+                {
+                    updated++;
+                    items.Add(new CollectionLockItemDetail(target.Title, target.ServerName, collectionTitle, ratingKey, fieldsToChange));
+                    logger.LogInformation(
+                        "PlexCollections: {Prefix}{Action} [{Fields}] on collection '{Title}' (RatingKey: {RatingKey}) in '{Library}'",
+                        logPrefix,
+                        actionVerb,
+                        string.Join(", ", fieldsToChange),
+                        collectionTitle,
+                        ratingKey,
+                        target.Title
+                    );
+                }
+                else
+                {
+                    errors++;
+                    errorsList.Add($"[{target.Title}] Failed to {(locked ? "lock" : "unlock")} fields for '{collectionTitle}' (RatingKey: {ratingKey})");
+                }
+            }
+        }
+
+        return new CollectionLocksResult(locked, dryRun, selectedFields, processed, updated, skipped, errors, items, errorsList);
     }
 
     #endregion
