@@ -8,6 +8,7 @@ namespace ShokoRelay.Services;
 
 /// <summary>Result returned by <see cref="CollectionService.BuildCollectionsAsync"/>.</summary>
 /// <param name="Processed">Number of series processed.</param>
+/// <param name="TotalCollections">Total number of collections evaluated across target libraries.</param>
 /// <param name="Created">Number of collections successfully assigned.</param>
 /// <param name="Uploaded">Number of posters uploaded.</param>
 /// <param name="AlreadyUploaded">Number of collection images already set and skipped from re-uploading.</param>
@@ -22,6 +23,7 @@ namespace ShokoRelay.Services;
 /// <param name="DryRun">Whether the run was executed as a dry run without modifying Plex.</param>
 public sealed record BuildCollectionsResult(
     int Processed,
+    int TotalCollections,
     int Created,
     int Uploaded,
     int AlreadyUploaded,
@@ -93,7 +95,7 @@ public class CollectionService(
         progress?.Report(0);
         try
         {
-            var (created, uploaded, alreadyUploaded, errors, uniqueSeries) = (0, 0, 0, 0, new HashSet<int>());
+            var (totalCollections, created, uploaded, alreadyUploaded, errors, uniqueSeries) = (0, 0, 0, 0, 0, new HashSet<int>());
             var (createdList, uploadedDetails, errorsList, dryRunDeletedList) = (
                 new List<CollectionAssignmentDetail>(),
                 new List<CollectionUploadDetail>(),
@@ -104,7 +106,7 @@ public class CollectionService(
             var targets = plexClient.GetConfiguredTargets();
 
             if (targets.Count == 0 || allowedIds is { Count: 0 })
-                return new BuildCollectionsResult(0, 0, 0, 0, 0, 0, 0, createdList, uploadedDetails, [], errorsList, stopwatch.Elapsed, dryRun);
+                return new BuildCollectionsResult(0, 0, 0, 0, 0, 0, 0, 0, createdList, uploadedDetails, [], errorsList, stopwatch.Elapsed, dryRun);
 
             var excludedKeywords = PlexHelper.GetExcludedCollectionKeywords();
             List<string> globalRoots = VfsShared.GetManagedFolderPaths(videoService);
@@ -300,18 +302,22 @@ public class CollectionService(
                             if (collectionId > 0 || dryRun)
                             {
                                 string postedKey = collectionId > 0 ? collectionId.ToString() : collectionName;
-                                if (posted.Add($"{postedKey}\0metadata") && !dryRun && collectionId > 0)
+                                if (posted.Add($"{postedKey}\0metadata"))
                                 {
-                                    var group = metadataService.GetShokoGroupByID(series!.TopLevelGroupID);
-                                    var primarySeries = TextHelper.ResolvePrimarySeries(group) ?? series!;
-                                    var titleSort = TextHelper.ResolveCollectionSortTitle(group, primarySeries, collectionName);
-                                    var tmdbSeries = primarySeries.GetLinkedSeries(MetadataSource.TMDB).FirstOrDefault();
-                                    var tmdbMovie = primarySeries.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault();
-                                    var summary = group != null ? TextHelper.ResolveCollectionDescription(group, primarySeries) : TextHelper.GetSanitizedDescription(primarySeries, tmdbMovie, tmdbSeries);
-                                    IReadOnlySet<string>? lockedFields = newlyCreatedCollectionIds.Contains(collectionId)
-                                        ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                                        : lockedFieldsByCollection?.GetValueOrDefault(collectionId);
-                                    await plexCollections.UpdateCollectionMetadataAsync(collectionId, collectionName, titleSort, summary, target, cancellationToken, lockedFields).ConfigureAwait(false);
+                                    totalCollections++;
+                                    if (!dryRun && collectionId > 0)
+                                    {
+                                        var group = metadataService.GetShokoGroupByID(series!.TopLevelGroupID);
+                                        var primarySeries = TextHelper.ResolvePrimarySeries(group) ?? series!;
+                                        var titleSort = TextHelper.ResolveCollectionSortTitle(group, primarySeries, collectionName);
+                                        var tmdbSeries = primarySeries.GetLinkedSeries(MetadataSource.TMDB).FirstOrDefault();
+                                        var tmdbMovie = primarySeries.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault();
+                                        var summary = group != null ? TextHelper.ResolveCollectionDescription(group, primarySeries) : TextHelper.GetSanitizedDescription(primarySeries, tmdbMovie, tmdbSeries);
+                                        IReadOnlySet<string>? lockedFields = newlyCreatedCollectionIds.Contains(collectionId)
+                                            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                                            : lockedFieldsByCollection?.GetValueOrDefault(collectionId);
+                                        await plexCollections.UpdateCollectionMetadataAsync(collectionId, collectionName, titleSort, summary, target, cancellationToken, lockedFields).ConfigureAwait(false);
+                                    }
                                 }
 
                                 foreach (var (prefix, suffix, suffixes, label, defaultFallback) in PlexConstants.CollectionImageConfigs)
@@ -467,6 +473,7 @@ public class CollectionService(
             logger.LogInformation("CollectionService: {Prefix}Task finished -> {Count} collections assigned in {Elapsed}ms", logPrefix, created, stopwatch.ElapsedMilliseconds);
             return new BuildCollectionsResult(
                 uniqueSeries.Count,
+                totalCollections,
                 created,
                 uploaded,
                 alreadyUploaded,

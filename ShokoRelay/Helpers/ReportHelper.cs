@@ -150,6 +150,7 @@ public static partial class ReportHelper
             ["Mode"] = result.DryRun ? "Dry Run" : "Live",
             ["Elapsed Time"] = $"{result.TotalElapsed.TotalSeconds:F2}s",
             ["Series Processed"] = result.Processed,
+            ["Total Collections"] = result.TotalCollections,
             ["Collections Assigned"] = result.Created,
             ["Images Uploaded"] = result.Uploaded,
             ["Images Already Uploaded"] = result.AlreadyUploaded,
