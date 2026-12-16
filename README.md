@@ -85,29 +85,47 @@ Enable the following options in Shoko to ensure that Plex has at least one sourc
 
 - **Settings > AniDB > Download Options**
   - [x] Creator Images
-- **Settings > Metadata > TMDB**
-  - **Providers**
-    - [x] Series
-    - [x] Seasons
-    - [x] Episodes
-    - [x] Movies
-    - [x] Creators
-    - [x] Studios
-    - [x] Networks
-  - Auto-Linker: TMDB
-  - [x] Auto Link
-  - [x] Auto Link Restricted
-  - **TMDB Settings**
-    - [x] Auto Download Alternate Ordering
-  - [x] Use Own Image Options
-  - [x] Download Backdrops
-  - [x] Download Posters
-  - [x] Download Logos
-  - [x] Download Staff Images
-  - [x] Download Networks (available in `settings-server.json`)
-- **Settings > Collection > Relation Options**
-  - [x] Auto Group Series
-  - [x] Determine Main Series Using Relation Weighing
+- **Settings > Metadata**
+  - **Source Defaults** (can also be set user "Use Own Image Options" per source)
+    - [x] Download Backdrops
+    - [x] Download Posters
+    - [x] Download Logos
+    - [x] Download Staff Images
+    - [x] Download Studio Images
+  - **TMDB**
+    - **Providers**
+      - [x] Series
+      - [x] Seasons
+      - [x] Episodes
+      - [x] Movies
+      - [x] Creators
+      - [x] Studios
+      - [x] Networks
+    - Auto-Linker: TMDB
+    - [x] Auto Link
+    - [x] Auto Link Restricted
+    - **TMDB Settings**
+      - [x] Auto Download Alternate Ordering
+      - [x] Download Cast and Crew
+      - [x] Download Networks
+  - **AniList** (If Installed)
+    - **Providers**
+      - [x] Series
+      - [x] Seasons
+      - [x] Episodes
+      - [x] Creators
+      - [x] Studios
+    - Auto-Linker: AniList
+    - [x] Auto Link
+    - [x] Auto Link Restricted
+    - **AniList Settings**
+      - [x] Download Cast and Crew
+- **Settings > Collection**
+  - **Language Options**
+    - It is recommended to use AniDB as the top priority for all language options with other providers as a fallback
+  - **Relation Options**
+    - [x] Auto Group Series
+    - [x] Determine Main Series Using Relation Weighing
 
 </details>
 
