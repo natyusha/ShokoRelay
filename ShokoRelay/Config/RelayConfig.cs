@@ -521,7 +521,7 @@ public class AdvancedConfig
     public SidecarWatchMode SidecarWatchMode { get; set; } = SidecarWatchMode.Automatic;
 
     /// <summary>Directory mappings between Shoko and the working device.</summary>
-    [Display(Name = "Path Mappings", Description = "Per line mappings for working base paths to Shoko base paths")]
+    [Display(Name = "Path Mappings", Description = "Mappings for working base paths to Shoko base paths")]
     public Dictionary<string, string> PathMappings { get; set; } = [];
 
     /// <summary>Folders to ignore when generating the VFS.</summary>

@@ -209,6 +209,7 @@
 #plex-secondary-auth {
   margin: 8px 0;
 }
+#task-reports-details .details-content .divider,
 #provider-links-modal .modal-body .divider {
   margin: 12px 0 6px 0;
 }

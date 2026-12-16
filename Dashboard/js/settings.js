@@ -218,7 +218,12 @@
       mp3Controls.querySelectorAll("button, input").forEach((control) => {
         control.disabled = !ffmpegAvailable;
       });
-      setTooltip(mp3Controls, ffmpegAvailable ? "" : "Ensure FFmpeg/FFprobe are available in 'Utilities/FFmpeg', 'FFmpeg Path', or the system PATH");
+      setTooltip(
+        mp3Controls,
+        ffmpegAvailable
+          ? ""
+          : "Ensure FFmpeg and FFprobe are available in any of the following locations:\n\u2007- Shoko's 'Utilities/FFmpeg' folder\n\u2007- The configured 'FFmpeg Path'\n\u2007- The system PATH",
+      );
     }
     if (ffmpegRecheck) ffmpegRecheck.hidden = ffmpegAvailable;
 
@@ -226,7 +231,7 @@
     if (vfsBuildBtn && window._sr.vfsInitialized !== undefined) {
       const needsInit = !window._sr.vfsInitialized;
       vfsBuildBtn.classList.toggle("needs-init", needsInit);
-      setTooltip(vfsBuildBtn, needsInit ? "No VFS Root Directory Found ❯ Click Generate to Initialize" : "");
+      setTooltip(vfsBuildBtn, needsInit ? "No VFS Roots Found ❯ Click Generate to Initialize" : "");
     }
   };
 
@@ -349,7 +354,7 @@
     addButton.type = "button";
     addButton.className = "img-btn path-mapping-add";
     addButton.title = "Add Mapping Row";
-    addButton.innerHTML = '<svg class="icon-svg" aria-hidden="true"><use href="img/icons.svg#plus-circle-multiple-outline"></use></svg><span>Add Mapping</span>';
+    addButton.innerHTML = '<svg class="icon-svg" aria-hidden="true"><use href="img/icons.svg#plus-circle-multiple-outline"></use></svg><span>Add</span>';
     wrap.insertBefore(addButton, wrap.firstChild);
 
     const rowsContainer = document.createElement("div");

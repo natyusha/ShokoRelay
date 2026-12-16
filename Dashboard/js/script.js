@@ -649,7 +649,7 @@
     const show = (target) => {
       clearTimeout(hideTimer);
       const text = target.dataset.tooltipText || target.getAttribute("data-tooltip") || target.getAttribute("title");
-      if (target.disabled || !text) return;
+      if (target.disabled || !text || target === document.activeElement || target.matches("input:focus, textarea:focus, select:focus") || target.querySelector(":focus")) return;
       if (target.dataset.tooltipOverflowOnly === "true" && target.scrollWidth <= target.clientWidth) return;
       const isTruncated = target.dataset.tooltipTruncate === "true";
       const viewportWidth = document.documentElement.clientWidth;
@@ -725,6 +725,8 @@
           });
           target.addEventListener("mouseleave", hide);
           target.addEventListener("mousedown", hide);
+          target.addEventListener("focusin", hide);
+          target.addEventListener("input", hide);
         }
       }
     };
