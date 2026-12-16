@@ -79,19 +79,23 @@ public class ShokoController(
     [HttpGet("vfs/audit")]
     public Task<IActionResult> AuditVfs([FromQuery] bool queue = false) => ExecuteQueuedJobAsync<VfsAuditJob>(ShokoRelayConstants.TaskVfsAudit, queue);
 
-    /// <summary>Updates the local VFS overrides CSV file.</summary>
+    /// <summary>Updates the local VFS overrides CSV file after validating syntax and checking AniDB ID existence.</summary>
     /// <param name="content">Raw CSV text.</param>
-    /// <returns>Success or error response.</returns>
+    /// <returns>Success response with optional warnings, or 400 Bad Request if invalid syntax is detected.</returns>
     [HttpPost("vfs/overrides")]
     public IActionResult SaveVfsOverrides([FromBody] string content)
     {
         try
         {
+            var (errors, warnings) = OverrideHelper.ValidateOverrides(content, MetadataService);
+            if (errors.Count > 0)
+                return BadRequest(new RelayResponse<object>(Status: "error", Message: string.Join(Environment.NewLine, errors), Data: new { errors, warnings }));
+
             Logger.LogInformation("Shoko: Updating VFS overrides file...");
             VfsShared.WriteTextAtomic(Path.Combine(ConfigDirectory, ShokoRelayConstants.FileVfsOverrides), content ?? string.Empty);
             OverrideHelper.Reload();
             plexMetadata.ClearCache();
-            return Ok(new RelayResponse<object>());
+            return Ok(new RelayResponse<object>(Data: new { warnings }));
         }
         catch (Exception exception)
         {

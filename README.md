@@ -330,6 +330,7 @@ The plugin will look for '.webm' theme files in a folder called `!AnimeThemes` w
 There is also support for generating `Theme.mp3` files as local metadata. This will add them to the VFS automatically and can be run for either a single series or as a batch operation. This process requires Shoko Relay to have access to [FFmpeg/FFprobe](https://ffmpeg.org/download.html). Place system appropriate binaries in one of the following locations: Shoko Server's `Utilities` folder in a subfolder named `FFmpeg` (case sensitive), or the system PATH. This is required due to AnimeThemes not providing the '.mp3' files that Plex requires for this feature (they use '.ogg').
 
 - This is available under the "AnimeThemes: MP3" section of the dashboard
+  - If `ffmpeg` or `ffprobe` is not detected, the section is greyed out with a re-check button in its header so you can verify again after installing them
 - Input the path (relative to Shoko or a mapping) to a folder containing an anime series and then click **Generate**
 - The **Audit Theme.mp3 Files** button will check for the availability of an opening for any theme file that isn't tagged as "Opening 1"
   - This is for cases where the ED was downloaded before the OP existed on AnimeThemes
@@ -536,7 +537,7 @@ If you aren't happy with the default episode/season structure for a series, you 
 
 ### Combining Series & Custom Episode Mappings
 
-This allows shows which are separated on AniDB but part of the same TMDB listing to be combined into a single entry in Plex. To achieve this, click the **VFS Overrides Editor** button in the "Shoko: VFS" section of the dashboard. It will open a modal which will create (or edit an existing) `anidb_vfs_overrides.csv` file in the plugin's config directory. Each line should contain a comma separated list of AniDB IDs you wish to merge. For this to work automatically, all of the AniDB IDs on the line must share the exact same TMDB link. The first ID is the _primary series_ and the others will be merged into it (for both VFS builds and metadata lookups).
+This allows shows which are separated on AniDB but part of the same TMDB listing to be combined into a single entry in Plex. To achieve this, click the **VFS Overrides Editor** button in the "Shoko: VFS" section of the dashboard. It will open a modal which will create (or edit an existing) `anidb_vfs_overrides.csv` file in the plugin's config directory. Saving validates line syntax to catch dead characters/typos and warns if any referenced AniDB IDs are not currently present in Shoko. Each line should contain a comma separated list of AniDB IDs you wish to merge. For this to work automatically, all of the AniDB IDs on the line must share the exact same TMDB link. The first ID is the _primary series_ and the others will be merged into it (for both VFS builds and metadata lookups).
 
 If a secondary series does _not_ share a TMDB link (or if you want to manually map episodes of a single series), you can assign specific season and episode coordinates by appending episode information to the ID. The formatting is available in the details block below:
 
@@ -637,7 +638,7 @@ Most manual actions performed via the dashboard (as well as some direct API requ
 - When a task completes, a toast notification appears on the dashboard with a **[view report]** link.
 - These files are overwritten each time the corresponding task is run.
 - To save a specific report, you must download or copy the text before running that task again.
-- Links to the currently generated reports are available at the bottom of the dashboard in the "Task Reports" section
+- Links to the currently generated reports (with last-modified timestamps, error badges, and a **Diagnostic Summary** permalink at the bottom) are available in the "Task Reports" section of the dashboard.
 - Long-running dashboard tasks execute through Shoko's Job Queue (`ShokoRelay_VFS`, `ShokoRelay_Plex`, and `AnimeThemes` queues)
   - These can be monitored or cancelled directly from Shoko's WebUI Dashboard under "Queue Processor"
 

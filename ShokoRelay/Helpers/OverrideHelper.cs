@@ -118,6 +118,154 @@ public static class OverrideHelper
         s_tmdbGroups.Clear();
     }
 
+    /// <summary>Validates raw <c>anidb_vfs_overrides.csv</c> content for dead syntax/characters and missing AniDB series in Shoko.</summary>
+    /// <param name="content">The raw CSV text to validate.</param>
+    /// <param name="metadataService">Metadata service used to verify AniDB ID existence in Shoko.</param>
+    /// <returns>A tuple of blocking syntax errors and non-blocking AniDB existence or duplicate warnings.</returns>
+    public static (List<string> Errors, List<string> Warnings) ValidateOverrides(string? content, IMetadataService metadataService)
+    {
+        var errors = new List<string>();
+        var warnings = new List<string>();
+        if (string.IsNullOrWhiteSpace(content))
+            return (errors, warnings);
+
+        var seenAniDbIds = new Dictionary<int, int>();
+        using var reader = new StringReader(content);
+        string? rawLine;
+        int lineNumber = 0;
+
+        while ((rawLine = reader.ReadLine()) != null)
+        {
+            lineNumber++;
+            string trimmed = rawLine.Trim();
+            if (trimmed.Length == 0 || trimmed[0] == '#')
+                continue;
+
+            if (trimmed.Contains('#'))
+            {
+                errors.Add($"Line {lineNumber}: Inline '#' comments are not supported; move comments to their own '#' line.");
+                continue;
+            }
+
+            var rawParts = trimmed.Split(',');
+            if (rawParts.Any(static part => string.IsNullOrWhiteSpace(part)))
+            {
+                errors.Add($"Line {lineNumber}: Empty comma-separated entry found (remove extra or trailing commas).");
+                continue;
+            }
+
+            var lineIds = new List<int>();
+            bool hasCoordinates = false;
+            bool lineHasError = false;
+
+            foreach (var rawPart in rawParts)
+            {
+                string part = rawPart.Trim();
+                if (part.Contains(';'))
+                {
+                    var semiParts = part.Split(';');
+                    if (semiParts.Length > 2)
+                    {
+                        errors.Add($"Line {lineNumber}: Token '{part}' contains multiple ';' separators.");
+                        lineHasError = true;
+                        continue;
+                    }
+
+                    string idText = semiParts[0].Trim();
+                    string coordText = semiParts[1].Trim();
+                    if (!int.TryParse(idText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int anidbId) || anidbId <= 0)
+                    {
+                        errors.Add($"Line {lineNumber}: Invalid AniDB ID '{idText}' in '{part}'.");
+                        lineHasError = true;
+                        continue;
+                    }
+
+                    if (string.IsNullOrEmpty(coordText))
+                    {
+                        errors.Add($"Line {lineNumber}: Missing coordinate rules after ';' in '{part}'.");
+                        lineHasError = true;
+                        continue;
+                    }
+
+                    foreach (var rawRule in coordText.Split('|'))
+                    {
+                        string ruleText = rawRule.Trim();
+                        if (string.IsNullOrEmpty(ruleText))
+                        {
+                            errors.Add($"Line {lineNumber}: Empty '|' rule in '{part}' (remove extra or trailing '|').");
+                            lineHasError = true;
+                            continue;
+                        }
+
+                        var match = TextHelper.CustomCoordRegex().Match(ruleText);
+                        if (!match.Success)
+                        {
+                            errors.Add($"Line {lineNumber}: Invalid coordinate rule '{ruleText}' in '{part}'.");
+                            lineHasError = true;
+                            continue;
+                        }
+
+                        if (
+                            match.Groups[2].Success
+                            && match.Groups[3].Success
+                            && match.Groups[3].Value != "*"
+                            && int.TryParse(match.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int startEpisode)
+                            && int.TryParse(match.Groups[3].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int endEpisode)
+                            && endEpisode < startEpisode
+                        )
+                        {
+                            errors.Add($"Line {lineNumber}: Invalid episode range '{ruleText}' (end episode precedes start episode).");
+                            lineHasError = true;
+                            continue;
+                        }
+
+                        hasCoordinates = true;
+                    }
+
+                    lineIds.Add(anidbId);
+                }
+                else
+                {
+                    if (!int.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out int anidbId) || anidbId <= 0)
+                    {
+                        errors.Add($"Line {lineNumber}: Invalid token '{part}' (expected positive AniDB ID, comma-separated IDs, or ';S##E##' rule).");
+                        lineHasError = true;
+                        continue;
+                    }
+
+                    lineIds.Add(anidbId);
+                }
+            }
+
+            if (lineHasError)
+                continue;
+
+            if (lineIds.Count == 1 && !hasCoordinates)
+            {
+                errors.Add($"Line {lineNumber}: Single AniDB ID '{lineIds[0]}' without merged IDs or ';S##E##' coordinate rules has no effect.");
+                continue;
+            }
+
+            for (int partIndex = 0; partIndex < lineIds.Count; partIndex++)
+            {
+                int anidbId = lineIds[partIndex];
+                if (seenAniDbIds.TryGetValue(anidbId, out int firstLine))
+                    warnings.Add($"Line {lineNumber}: AniDB ID {anidbId} already appears on line {firstLine}; only the first occurrence will apply.");
+                else
+                    seenAniDbIds[anidbId] = lineNumber;
+
+                if (metadataService.GetShokoSeriesByAnidbID(anidbId) == null)
+                    warnings.Add(
+                        partIndex == 0
+                            ? $"Line {lineNumber}: Primary AniDB ID {anidbId} was not found in Shoko (line will have no effect until imported)."
+                            : $"Line {lineNumber}: AniDB ID {anidbId} was not found in Shoko."
+                    );
+            }
+        }
+
+        return (errors, warnings);
+    }
+
     /// <summary>Parses an AniDB ID and optional custom coordinate rules from an override token.</summary>
     /// <param name="part">The raw CSV token to parse.</param>
     /// <returns>A tuple containing the AniDB ID and any parsed coordinate rules.</returns>

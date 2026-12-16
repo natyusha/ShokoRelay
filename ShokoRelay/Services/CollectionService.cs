@@ -55,6 +55,7 @@ public sealed record CollectionLibrarySummary(
 /// <param name="LockedFieldsSkipped">Number of locked collection metadata fields skipped to preserve user edits.</param>
 /// <param name="UploadedByType">Uploaded artwork counts keyed by artwork type label.</param>
 /// <param name="AlreadyUploadedByType">Skipped cached artwork counts keyed by artwork type label.</param>
+/// <param name="CollectionsWithLockedFields">Number of collections containing at least one locked metadata field skipped during updates.</param>
 public sealed record BuildCollectionsResult(
     int Processed,
     int TotalCollections,
@@ -75,7 +76,8 @@ public sealed record BuildCollectionsResult(
     int MetadataUpdated = 0,
     int LockedFieldsSkipped = 0,
     Dictionary<string, int>? UploadedByType = null,
-    Dictionary<string, int>? AlreadyUploadedByType = null
+    Dictionary<string, int>? AlreadyUploadedByType = null,
+    int CollectionsWithLockedFields = 0
 )
 {
     /// <summary>Per-library execution summaries.</summary>
@@ -145,7 +147,18 @@ public partial class CollectionService(
         progress?.Report(0);
         try
         {
-            var (totalCollections, collectionsCreated, created, metadataUpdated, lockedFieldsSkipped, uploaded, alreadyUploaded, errors, uniqueSeries) = (0, 0, 0, 0, 0, 0, 0, 0, new HashSet<int>());
+            var (totalCollections, collectionsCreated, created, metadataUpdated, lockedFieldsSkipped, collectionsWithLockedFields, uploaded, alreadyUploaded, errors, uniqueSeries) = (
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                new HashSet<int>()
+            );
             var (createdList, uploadedDetails, errorsList, perLibrary) = (new List<CollectionAssignmentDetail>(), new List<CollectionUploadDetail>(), new List<string>(), new List<CollectionLibrarySummary>());
             var uploadedByType = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             var alreadyUploadedByType = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -390,7 +403,11 @@ public partial class CollectionService(
                                             .ConfigureAwait(false);
                                         if (metadataOutcome.Updated)
                                             metadataUpdated++;
-                                        lockedFieldsSkipped += metadataOutcome.LockedFieldsSkipped;
+                                        if (metadataOutcome.LockedFieldsSkipped > 0)
+                                        {
+                                            lockedFieldsSkipped += metadataOutcome.LockedFieldsSkipped;
+                                            collectionsWithLockedFields++;
+                                        }
                                     }
                                 }
 
@@ -529,7 +546,8 @@ public partial class CollectionService(
                 metadataUpdated,
                 lockedFieldsSkipped,
                 uploadedByType,
-                alreadyUploadedByType
+                alreadyUploadedByType,
+                collectionsWithLockedFields
             );
         }
         finally

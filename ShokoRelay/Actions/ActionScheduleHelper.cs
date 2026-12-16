@@ -118,6 +118,33 @@ public static class ActionScheduleHelper
     /// <returns><c>true</c> if both trigger sets are identical; otherwise, <c>false</c>.</returns>
     private static bool TriggersMatch(IReadOnlyList<ActionTrigger> actual, List<ActionTrigger> expected) => actual.Count == expected.Count && actual.ToHashSet().SetEquals(expected);
 
+    /// <summary>Formats human-readable schedule status lines for the diagnostic summary report.</summary>
+    /// <param name="settings">The current relay configuration.</param>
+    /// <param name="scheduledActionService">The native scheduled action service.</param>
+    /// <returns>A list of formatted schedule status lines.</returns>
+    public static List<string> GetScheduleDiagnosticLines(RelayConfig settings, IScheduledActionService scheduledActionService)
+    {
+        int offset = Math.Clamp(settings.Automation.UtcOffsetHours, -12, 14);
+
+        string FormatLine<TAction>(string label, int freqHours)
+            where TAction : class, IScheduledAction
+        {
+            var actionInfo = scheduledActionService.GetScheduledAction<TAction>();
+            var expected = BuildExpectedTriggers(freqHours, offset);
+            bool overridden = actionInfo != null && IsTrumped(actionInfo.Triggers, expected);
+            int triggerCount = actionInfo?.Triggers.Count ?? 0;
+            string nextRun = actionInfo?.NextRunAt is { } nextRunAt ? $"{nextRunAt:yyyy-MM-dd HH:mm:ss} UTC" : "None";
+            return $"  {label, -16} | Interval={freqHours}h | Overridden={overridden} | Triggers={triggerCount} | NextRun={nextRun}";
+        }
+
+        return
+        [
+            FormatLine<PlexAutomationAction>("Plex Automation", settings.Automation.PlexAutomationFrequencyHours),
+            FormatLine<PlexWatchedSyncAction>("Watch Sync", settings.Automation.ShokoSyncWatchedFrequencyHours),
+            FormatLine<ShokoImportAction>("Auto Import", settings.Automation.ShokoImportFrequencyHours),
+        ];
+    }
+
     #endregion
 
     #region Action Helpers

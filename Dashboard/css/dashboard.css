@@ -89,12 +89,37 @@
 /* #region MARK: Task Reports
 */
 .report-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
   margin: 0.75rem 0;
 }
-#reports-list .report-link {
-  padding-right: 6px;
+#reports-list .report-link,
+.report-diag-footer .report-link {
+  padding-right: 4px;
   font-weight: 500;
   font-size: 1.1em;
+}
+.report-time {
+  color: color-mix(in srgb, currentColor 60%, transparent);
+}
+.report-error-badge {
+  margin-left: auto;
+  border: 1px solid color-mix(in srgb, var(--danger-color) 65%, transparent);
+  border-radius: 0.25em;
+  background: color-mix(in srgb, var(--danger-color) 18%, transparent);
+  padding: 2px 7px;
+  color: color-mix(in srgb, var(--danger-color), white 30%);
+  font-weight: 500;
+  font-size: 0.8em;
+  white-space: nowrap;
+}
+.report-diag-footer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-top: 2px;
 }
 .placeholder {
   padding: 0.5rem 0;
@@ -610,6 +635,90 @@ label.shoko-checkbox:hover input:disabled + .shoko-checkbox-icon .checked {
   cursor: not-allowed;
   border-color: var(--warning-color);
   pointer-events: none;
+}
+#at-mp3-section.ffmpeg-missing #at-mp3-controls {
+  opacity: 0.6;
+}
+#at-mp3-section.ffmpeg-missing #at-mp3-controls button,
+#at-mp3-section.ffmpeg-missing #at-mp3-controls input {
+  cursor: not-allowed;
+  pointer-events: none;
+}
+@keyframes initPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 6px 2px var(--glow);
+  }
+  50% {
+    box-shadow:
+      0 0 12px 3px rgb(from var(--highlight-color) r g b / 0.55),
+      0 0 0 1px var(--highlight-color);
+  }
+}
+button.needs-init:not(.loading):not(:disabled) {
+  animation: initPulse 2.6s ease-in-out infinite;
+  border-color: var(--highlight-color);
+}
+/* #endregion */
+
+/* #region MARK: Path Mappings
+*/
+.path-mapping-add {
+  align-items: center;
+  float: right;
+  gap: 6px;
+  transition: color 0.3s ease-in-out;
+  fill: currentColor;
+  margin: 6px 0 2px;
+  height: 21px;
+  color: var(--highlight-color);
+  font-weight: 500;
+  font-size: 0.9em;
+  white-space: nowrap;
+}
+.path-mapping-add:hover {
+  color: var(--hover-color);
+}
+.path-mapping-add .icon-svg,
+.path-mapping-remove .icon-svg {
+  transition: fill 0.3s ease-in-out;
+  margin: 0;
+  width: 1.35em;
+  height: 1.35em;
+}
+.path-mapping-rows {
+  display: flex;
+  flex-direction: column;
+  clear: both;
+  gap: 6px;
+  margin: 2px 0 6px;
+}
+.path-mapping-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.path-mapping-row input {
+  flex: 1;
+  margin: 0;
+  min-width: 0;
+}
+.path-mapping-arrow {
+  flex-shrink: 0;
+  color: var(--highlight-color);
+  font-size: 0.9em;
+  user-select: none;
+}
+.path-mapping-remove {
+  flex-shrink: 0;
+  justify-content: center;
+  align-items: center;
+  fill: var(--danger-color);
+  margin: 0;
+  padding: 2px;
+}
+.path-mapping-remove:hover {
+  fill: color-mix(in srgb, var(--danger-color), white 25%);
 }
 /* #endregion */
 

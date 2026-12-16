@@ -10,12 +10,15 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.StaticFiles;
+using Shoko.Abstractions.Core.Services;
 using Shoko.Abstractions.Plugin;
 using Shoko.Abstractions.ScheduledActions.Services;
 using Shoko.Abstractions.User.Services;
+using Shoko.Abstractions.Video.Services;
 using Shoko.Abstractions.Web.Services;
 using Shoko.QueueProcessor.Abstractions;
 using ShokoRelay.Actions;
+using ShokoRelay.Services;
 using IoFile = System.IO.File;
 
 namespace ShokoRelay.Controllers;
@@ -31,6 +34,11 @@ namespace ShokoRelay.Controllers;
 /// <param name="throttleService">Shoko throttle service.</param>
 /// <param name="queueScheduler">Shoko queue scheduler.</param>
 /// <param name="vfsWatcher">VFS filesystem and sidecar watcher.</param>
+/// <param name="videoService">Shoko video service.</param>
+/// <param name="fileSystem">Shoko file system service.</param>
+/// <param name="ffmpegService">FFmpeg binary service.</param>
+/// <param name="pluginManager">Shoko plugin manager.</param>
+/// <param name="systemService">Shoko system lifecycle service.</param>
 /// <param name="logger">Logger instance.</param>
 [ApiController]
 [RelayAdminAuthorize]
@@ -47,6 +55,11 @@ public class DashboardController(
     IAuthenticationThrottleService throttleService,
     IQueueScheduler queueScheduler,
     VfsWatcher vfsWatcher,
+    IVideoService videoService,
+    IFileSystem fileSystem,
+    FfmpegService ffmpegService,
+    IPluginManager pluginManager,
+    ISystemService systemService,
     ILogger<DashboardController> logger
 ) : ShokoRelayBaseController(configProvider, metadataService, plexClient, logger)
 {
@@ -252,6 +265,7 @@ public class DashboardController(
             )
             .ToList();
         var currentSettings = ConfigProvider.GetSettings();
+        var ffmpegStatus = ffmpegService.GetAvailabilityStatus(forceRefresh: true);
         var path = Path.Combine(ConfigProvider.ConfigDirectory, ShokoRelayConstants.FileVfsOverrides);
         return Ok(
             new
@@ -262,6 +276,8 @@ public class DashboardController(
                 userMappings = ConfigProvider.GetUserMappingUiData(userService),
                 links = ConfigProvider.BuildProviderLinks(),
                 scheduleStatus = ActionScheduleHelper.GetScheduleStatus(currentSettings, scheduledActionService),
+                ffmpeg = new { available = ffmpegStatus.Available, directory = ffmpegStatus.Directory },
+                vfsInitialized = IsVfsInitialized(),
             }
         );
     }
@@ -283,6 +299,7 @@ public class DashboardController(
             vfsWatcher.ReconfigureSidecars();
             if (config.Advanced.RequireAuth == RequireAuthMode.Disabled)
                 RelayAuthSession.SignOut(HttpContext);
+            var ffmpegStatus = ffmpegService.GetAvailabilityStatus(forceRefresh: true);
             return Ok(
                 new
                 {
@@ -290,6 +307,8 @@ public class DashboardController(
                     scheduleStatus = ActionScheduleHelper.GetScheduleStatus(config, scheduledActionService),
                     links = ConfigProvider.BuildProviderLinks(),
                     userMappings = ConfigProvider.GetUserMappingUiData(userService),
+                    ffmpeg = new { available = ffmpegStatus.Available, directory = ffmpegStatus.Directory },
+                    vfsInitialized = IsVfsInitialized(),
                 }
             );
         }
@@ -297,6 +316,15 @@ public class DashboardController(
         {
             return BadRequest(new { status = "error", message = exception.Message });
         }
+    }
+
+    /// <summary>Re-scans configured and system paths to verify whether FFmpeg and FFprobe binaries are available.</summary>
+    /// <returns>The current FFmpeg availability status.</returns>
+    [HttpGet("config/ffmpeg-check")]
+    public IActionResult CheckFfmpeg()
+    {
+        var status = ffmpegService.GetAvailabilityStatus(forceRefresh: true);
+        return Ok(new { available = status.Available, directory = status.Directory });
     }
 
     /// <summary>Parses a pasted <c>/options/</c> provider link and applies matching provider settings to global configuration.</summary>
@@ -508,7 +536,7 @@ public class DashboardController(
 
     #region Reports
 
-    /// <summary>Returns a JSON list of all currently generated task reports that exist on disk.</summary>
+    /// <summary>Returns a JSON list of all currently generated task reports that exist on disk along with timestamps and error counts.</summary>
     /// <returns>A list of report file metadata objects.</returns>
     [HttpGet("reports/list")]
     public IActionResult GetReportsList() =>
@@ -517,12 +545,42 @@ public class DashboardController(
             : Ok(
                 Directory
                     .EnumerateFiles(ConfigProvider.ReportsDirectory, "*.report")
-                    .Select(Path.GetFileName)
-                    .OfType<string>()
-                    .OrderBy(static file => file)
-                    .Select(static file => new { name = file, friendlyName = TagHelper.TitleCase(Path.GetFileNameWithoutExtension(file).Replace("-", " ", StringComparison.Ordinal)) })
+                    .OrderBy(Path.GetFileName)
+                    .Select(static filePath =>
+                    {
+                        string fileName = Path.GetFileName(filePath);
+                        var (lastModifiedUtc, errorCount) = Report.ReadReportSummary(filePath);
+                        return new
+                        {
+                            name = fileName,
+                            friendlyName = TagHelper.TitleCase(Path.GetFileNameWithoutExtension(fileName).Replace("-", " ", StringComparison.Ordinal)),
+                            lastModifiedUtc,
+                            errorCount,
+                        };
+                    })
                     .ToList()
             );
+
+    /// <summary>Generates a secret-free diagnostic summary report covering system paths, VFS folders, FFmpeg, Plex discovery, and recent report status.</summary>
+    /// <returns>Plain-text diagnostic summary.</returns>
+    [HttpGet("diagnostics")]
+    public IActionResult GetDiagnostics()
+    {
+        SetNoCacheHeaders();
+        var settings = ConfigProvider.GetSettings();
+        var reportText = Report.BuildDiagnosticsReport(
+            settings,
+            ConfigProvider,
+            videoService,
+            fileSystem,
+            ffmpegService.GetAvailabilityStatus(forceRefresh: true),
+            PlexClient,
+            scheduledActionService,
+            pluginManager,
+            systemService
+        );
+        return Content(reportText, "text/plain; charset=utf-8");
+    }
 
     /// <summary>Serves report files from the plugin's reports directory without allowing browser caching or directory traversal.</summary>
     /// <param name="fileName">The report filename.</param>
@@ -668,6 +726,12 @@ public class DashboardController(
         }
         return props;
     }
+
+    /// <summary>Checks whether at least one standard VFS root directory exists on disk (or VFS generation is disabled).</summary>
+    /// <returns><c>true</c> if any VFS root exists or VFS generation is disabled; otherwise, <c>false</c>.</returns>
+    private bool IsVfsInitialized() =>
+        Settings.Advanced.DisableVfsGeneration
+        || VfsShared.GetVfsBasePaths(videoService, onlyVfsEnabled: true).Any(basePath => fileSystem.DirectoryExists(Path.Combine(basePath, VfsShared.ResolveRootFolderName())));
 
     /// <summary>Finds the last semicolon in a CSS prefix while ignoring block comments and quoted string literals.</summary>
     /// <param name="cssPrefix">The CSS text preceding the first opening brace.</param>

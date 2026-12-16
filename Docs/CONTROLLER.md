@@ -33,6 +33,7 @@ GET    /config                                                   -> GetConfig
 POST   /config                                                   -> SaveConfig
 POST   /config/import-link                                       -> ImportProviderLink
 POST   /config/user-mappings                                     -> SaveUserMappings
+GET    /config/ffmpeg-check                                      -> CheckFfmpeg
 GET    /config/schema                                            -> GetConfigSchema
 
 GET    /theme.css                                                -> GetDynamicThemeCss
@@ -42,6 +43,8 @@ GET    /tasks/completed                                          -> GetCompleted
 
 GET    /reports/list                                             -> GetReportsList
 GET    /reports/{fileName}                                       -> GetReport
+
+GET    /diagnostics                                              -> GetDiagnostics
 ```
 
 - `Login` authenticates a Shoko administrator via username and password (`IUserService.AuthenticateUser`) and issues a signed `HttpOnly` session cookie.
@@ -64,6 +67,7 @@ GET    /reports/{fileName}                                       -> GetReport
 - `ImportProviderLink` parses a pasted `/options/{overrides}` provider URL, applies matching provider overrides, and persists settings.
   - This returns the imported count alongside refreshed `links`, `scheduleStatus`, and `userMappings`.
 - `SaveUserMappings` normalizes and persists watch-sync user mappings from either structured per-Shoko-user rows or a raw pipe-delimited string, returning updated `userMappings` and `scheduleStatus`.
+- `CheckFfmpeg` re-scans configured and system paths to verify whether both `ffmpeg` and `ffprobe` binaries are available.
 - `GetConfigSchema` returns a JSON schema representation of `RelayConfig` properties.
   - Properties within the `AdvancedConfig` class are automatically flagged with `Advanced: true`.
   - Properties flagged with `[LanguageSetting]` are automatically flagged with `Language: true`.
@@ -72,9 +76,10 @@ GET    /reports/{fileName}                                       -> GetReport
   - For custom WebUI themes, it appends a translation block that bridges Shoko's native CSS variables onto the plugin's custom layout variables.
 - `GetActiveTasks` returns a list of unique task identifiers currently running on the server.
 - `GetCompletedTasks` returns a dictionary of results for tasks that finished while the dashboard was disconnected or before a refresh.
-- `GetReportsList` returns a JSON list of all currently generated task reports that exist on disk.
+- `GetReportsList` returns a JSON list of all currently generated task reports that exist on disk along with their UTC last-modified timestamps and extracted error counts.
 - `GetReport` serves report files from the plugin's reports cache directory without browser caching.
   - Access is restricted strictly to files ending with `.report` inside the `reports/` cache directory to prevent directory traversal.
+- `GetDiagnostics` generates and serves a secret-free plain-text diagnostic summary covering environment versions, managed folders, VFS state, FFmpeg status, discovered Plex libraries, and latest report statuses.
 
 ##### Notes:
 
@@ -189,7 +194,7 @@ GET    /metadata/{ratingKey}/extras                              -> GetMetadataE
 
 ## Plex
 
-Endpoints are managed by `PlexController`
+Endpoints are managed by `PlexController` and `PlexWebhookController`
 
 ---
 
@@ -306,7 +311,7 @@ GET    /vfs/tree?refresh={true|false}                            -> GetVfsTree
   - `filter`: (optional) comma-separated Shoko or AniDB (prefixed with an 'a') series IDs.
   - `queue`: (default false) when `run=true` and `queue=true`, enqueues the build in Shoko's queue and returns immediately.
 - `AuditVfs` scans physical VFS directories against the database to find and remove orphaned folders and broken symlinks.
-- `SaveVfsOverrides` accepts raw text for `anidb_vfs_overrides.csv`.
+- `SaveVfsOverrides` accepts raw text for `anidb_vfs_overrides.csv`, rejecting syntax errors or dead characters on non-comment lines with `400 Bad Request` and returning warnings for AniDB IDs not yet in Shoko.
 - `GetVfsTree` returns a hierarchical representation of the VFS structure by reading `vfs_blueprint.cache` in the plugin's `CachePath`, utilizing in-memory caching keyed to file modification time.
   - `refresh`: (default false) set to true to re-resolve series display titles from current provider settings and update the blueprint cache.
 
@@ -512,7 +517,7 @@ POST   /animethemes/webm/download                                -> DownloadAnim
 - `GetAnimeThemesFavourites` returns a list of `videoId` favourites from `favs_animethemes.csv` in the plugin's configuration directory.
 - `UpdateAnimeThemesFavourite` toggles a `videoId` in the favourites list using a raw integer body.
 - `DownloadAnimeThemesWebm` fetches WebM files from the AnimeThemes API and organizes them by Year/Season inside the configured `!AnimeThemes` folder.
-  - Supports downloading by `name` (capped at 10 downloaded themes), `year`/`season`, or `recent` (`1`–`100` most recently added videos on AnimeThemes sorted by `CREATED_AT_DESC`).
+  - Supports downloading by `name` (capped at 10 downloaded themes), `year`/`season` (including `season=current`), or `recent` (`1`–`100` most recently added videos on AnimeThemes sorted by `CREATED_AT_DESC`).
   - `recent` cannot be combined with `name`, `year`, or `season`.
   - At least one filter (`name`, `year`, `season`, or `recent`) is required to prevent accidentally downloading the entire database.
   - If a `season` is provided without a `year`, it automatically defaults to the current year.

@@ -175,7 +175,6 @@ public class PlexMetadataItem
         ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Gets the calculated path to the metadata bundle inside Plex's Metadata directory.</summary>
-    /// <summary>Gets the calculated path to the metadata bundle inside Plex's Metadata directory.</summary>
     /// <returns>The relative metadata directory path, or null if the GUID is missing.</returns>
     public string? GetMetadataDirectory()
     {

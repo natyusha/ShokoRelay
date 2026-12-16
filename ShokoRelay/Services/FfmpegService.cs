@@ -4,6 +4,17 @@ using System.Text;
 
 namespace ShokoRelay.Services;
 
+#region Data Models
+
+/// <summary>Snapshot of FFmpeg and FFprobe binary availability on the host system.</summary>
+/// <param name="Available">Whether both <c>ffmpeg</c> and <c>ffprobe</c> executables were located.</param>
+/// <param name="Directory">Directory containing the located binaries, or <c>null</c> if unavailable.</param>
+/// <param name="FfmpegPath">Resolved path to the <c>ffmpeg</c> executable, if found.</param>
+/// <param name="FfprobePath">Resolved path to the <c>ffprobe</c> executable, if found.</param>
+public sealed record FfmpegStatus(bool Available, string? Directory, string? FfmpegPath, string? FfprobePath);
+
+#endregion
+
 /// <summary>Wrapper around FFmpeg/FFprobe CLI tools used by the AnimeThemes subsystem.</summary>
 /// <param name="applicationPath">The parent directory of the Shoko Server executable.</param>
 /// <param name="dataPath">The Shoko Server data directory.</param>
@@ -17,6 +28,12 @@ public sealed class FfmpegService(string applicationPath, string dataPath, ILogg
 
     /// <summary>Tracks whether FFmpeg paths have been successfully configured.</summary>
     private bool _ffmpegConfigured;
+
+    /// <summary>Tracks whether both FFmpeg and FFprobe executables were located during the last check.</summary>
+    private bool _ffmpegAvailable;
+
+    /// <summary>The directory where FFmpeg/FFprobe binaries were last located.</summary>
+    private string? _ffmpegDirectory;
 
     /// <summary>The last evaluated <see cref="AdvancedConfig.FFmpegPath"/> value used to detect runtime setting changes.</summary>
     private string? _lastConfiguredFfmpegPath;
@@ -39,6 +56,20 @@ public sealed class FfmpegService(string applicationPath, string dataPath, ILogg
     #endregion
 
     #region Public API
+
+    /// <summary>Checks whether both FFmpeg and FFprobe binaries are available on disk or in the system PATH.</summary>
+    /// <param name="forceRefresh">When <c>true</c>, forces a fresh binary scan regardless of cached state.</param>
+    /// <returns>An <see cref="FfmpegStatus"/> describing binary availability and resolved paths.</returns>
+    public FfmpegStatus GetAvailabilityStatus(bool forceRefresh = false)
+    {
+        lock (_ffmpegLock)
+        {
+            if (forceRefresh)
+                _ffmpegConfigured = false;
+            EnsureFfmpegConfigured();
+            return new FfmpegStatus(_ffmpegAvailable, _ffmpegDirectory, _ffmpegAvailable ? _ffmpegPath : null, _ffmpegAvailable ? _ffprobePath : null);
+        }
+    }
 
     /// <summary>Probe a media file's duration using ffprobe and return the result as a TimeSpan.</summary>
     /// <param name="inputPath">Path to the media file.</param>
@@ -87,7 +118,7 @@ public sealed class FfmpegService(string applicationPath, string dataPath, ILogg
 
     #region Configuration Logic
 
-    /// <summary>Ensures that the paths to the FFmpeg and FFprobe binaries are resolved and verified. Searches the Shoko utilities folders, configured paths, the plugin directory, and the system PATH.</summary>
+    /// <summary>Ensures that the paths to the FFmpeg and FFprobe binaries are resolved and verified. Searches the Shoko utilities folders, configured paths, and the system PATH.</summary>
     private void EnsureFfmpegConfigured()
     {
         lock (_ffmpegLock)
@@ -97,16 +128,18 @@ public sealed class FfmpegService(string applicationPath, string dataPath, ILogg
             string configured = Settings.Advanced.FFmpegPath ?? string.Empty;
             bool pathSettingChanged = !string.Equals(_lastConfiguredFfmpegPath, configured, StringComparison.Ordinal);
 
-            // Verify if the current paths are still valid physically on disk. If the paths are just the filenames (e.g., "ffmpeg"), assume they are on the system PATH and skip the File.Exists check.
-            bool ffmpegValid = _ffmpegPath == ffmpegName || File.Exists(_ffmpegPath);
-            bool ffprobeValid = _ffprobePath == ffprobeName || File.Exists(_ffprobePath);
+            bool ffmpegValid = _ffmpegAvailable && File.Exists(_ffmpegPath);
+            bool ffprobeValid = _ffmpegAvailable && File.Exists(_ffprobePath);
 
-            if (_ffmpegConfigured && !pathSettingChanged && ffmpegValid && ffprobeValid)
+            if (_ffmpegConfigured && !pathSettingChanged && (!_ffmpegAvailable || (ffmpegValid && ffprobeValid)))
                 return;
+
+            bool previousAvailable = _ffmpegAvailable;
+            string? previousDirectory = _ffmpegDirectory;
+            bool hadCheckedBefore = _lastConfiguredFfmpegPath != null;
 
             _ffmpegConfigured = false;
             _lastConfiguredFfmpegPath = configured;
-            logger.LogInformation("FfmpegService: Binaries moved, missing, or reconfigured -> Re-scanning...");
 
             // Reset paths to defaults before performing discovery
             _ffmpegPath = ffmpegName;
@@ -139,13 +172,23 @@ public sealed class FfmpegService(string applicationPath, string dataPath, ILogg
                 }
             }
 
-            // Dynamically inspect Shoko Utilities folders to find binaries placed after server start
+            // Dynamically inspect Shoko Utilities folders and system PATH to find binaries placed after server start
             if (!string.IsNullOrWhiteSpace(_applicationPath) && Path.Combine(_applicationPath, "Utilities", "FFmpeg") is { } appUtilitiesDirectory && Directory.Exists(appUtilitiesDirectory))
                 candidates.Add(appUtilitiesDirectory);
             if (!string.IsNullOrWhiteSpace(_dataPath) && Path.Combine(_dataPath, "Utilities", "FFmpeg") is { } dataUtilitiesDirectory && Directory.Exists(dataUtilitiesDirectory))
                 candidates.Add(dataUtilitiesDirectory);
 
-            foreach (string directory in candidates)
+            if (Environment.GetEnvironmentVariable("PATH") is { Length: > 0 } systemPath)
+                foreach (var entry in systemPath.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    try
+                    {
+                        string cleaned = entry.Trim('"');
+                        if (!string.IsNullOrWhiteSpace(cleaned) && Directory.Exists(cleaned))
+                            candidates.Add(cleaned);
+                    }
+                    catch { }
+
+            foreach (string directory in candidates.Distinct(VfsShared.PathComparer))
             {
                 if (!ffmpegFound)
                     (ffmpegFound, locatedDirectory) = TryFindBinary(directory, ffmpegName, ref _ffmpegPath, locatedDirectory);
@@ -155,16 +198,16 @@ public sealed class FfmpegService(string applicationPath, string dataPath, ILogg
                     break;
             }
 
-            if (ffmpegFound || ffprobeFound)
-            {
-                _workingDirectory = DetermineWorkingDirectory(locatedDirectory ?? _dataPath);
-                logger.LogInformation("FfmpegService: FFmpeg binaries configured at {Location}", locatedDirectory ?? "multiple locations");
-            }
-            else
-            {
-                _workingDirectory = DetermineWorkingDirectory(_dataPath);
-                logger.LogWarning("FfmpegService: FFmpeg binaries not found in Utilities folders -> falling back to system PATH");
-            }
+            _ffmpegAvailable = ffmpegFound && ffprobeFound;
+            _ffmpegDirectory = locatedDirectory;
+            _workingDirectory = DetermineWorkingDirectory(locatedDirectory ?? _dataPath);
+
+            bool stateChanged = !hadCheckedBefore || pathSettingChanged || previousAvailable != _ffmpegAvailable || !string.Equals(previousDirectory, _ffmpegDirectory, VfsShared.PathComparison);
+            if (stateChanged)
+                if (_ffmpegAvailable)
+                    logger.LogInformation("FfmpegService: FFmpeg binaries configured at {Location}", locatedDirectory ?? "multiple locations");
+                else
+                    logger.LogWarning("FfmpegService: FFmpeg/FFprobe binaries not found in Utilities folders, FFmpeg Path, or system PATH");
 
             _ffmpegConfigured = true;
         }

@@ -537,22 +537,22 @@
     summarizeResult,
     actions: {},
     /**
-     * Synchronizes links, user mappings, and schedule override status from a server /config response payload.
-     * @param {Object|null|undefined} data - Response payload containing optional links, userMappings, and scheduleStatus fields.
+     * Synchronizes links, user mappings, schedule override status, FFmpeg availability, and VFS state from a server /config response payload.
+     * @param {Object|null|undefined} data - Response payload containing optional links, userMappings, scheduleStatus, ffmpeg, and vfsInitialized fields.
      * @returns {void}
      */
     applyConfigSyncState: (data) => {
       if (!data) return;
       if (data.links) window._sr.providerLinks = data.links;
+      if (data.ffmpeg) window._sr.ffmpegStatus = data.ffmpeg;
+      if (data.vfsInitialized !== undefined) window._sr.vfsInitialized = !!data.vfsInitialized;
       if (data.userMappings) {
         window._sr.userMappingsData = data.userMappings;
         if (window.relaySettings?.Automation) window.relaySettings.Automation.UserMappings = data.userMappings.raw || "";
         window._sr.renderSyncUserMappings?.();
       }
-      if (data.scheduleStatus) {
-        window._sr.scheduleStatus = data.scheduleStatus;
-        window._sr.updateControlStates?.();
-      }
+      if (data.scheduleStatus) window._sr.scheduleStatus = data.scheduleStatus;
+      if (data.scheduleStatus || data.ffmpeg || data.vfsInitialized !== undefined) window._sr.updateControlStates?.();
     },
     /**
      * Merges a freshly fetched configuration payload into the shared in-memory configuration instance.

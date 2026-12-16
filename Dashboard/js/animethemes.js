@@ -347,11 +347,7 @@
     };
 
     if (seasonButton) {
-      seasonButton.onclick = () => {
-        const currentYear = new Date().getFullYear();
-        const currentSeason = ["Winter", "Spring", "Summer", "Fall"][Math.floor(new Date().getMonth() / 3)];
-        startDownload(new URLSearchParams({ year: String(currentYear), season: currentSeason }));
-      };
+      seasonButton.onclick = () => startDownload(new URLSearchParams({ season: "current" }));
     }
 
     if (nameButton) {

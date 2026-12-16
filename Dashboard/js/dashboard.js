@@ -64,7 +64,7 @@
   }
 
   /**
-   * Fetches the list of generated task reports from the server and renders them as clickable links.
+   * Fetches the list of generated task reports from the server and renders them with timestamps and error badges.
    * @returns {Promise<void>}
    */
   async function loadReports() {
@@ -87,10 +87,29 @@
           link.textContent = file.friendlyName;
           link.className = "report-link";
 
-          const small = document.createElement("small");
-          small.textContent = ` (${file.name})`;
+          const nameMeta = document.createElement("small");
+          nameMeta.textContent = `(${file.name})`;
 
-          listItem.append(link, small);
+          listItem.append(link, nameMeta);
+
+          if (file.lastModifiedUtc) {
+            const modifiedDate = new Date(file.lastModifiedUtc);
+            if (!Number.isNaN(modifiedDate.getTime())) {
+              const timeMeta = document.createElement("small");
+              timeMeta.className = "report-time";
+              timeMeta.textContent = `\u2022 ${modifiedDate.toLocaleString()}`;
+              listItem.appendChild(timeMeta);
+            }
+          }
+
+          if (file.errorCount > 0) {
+            const errorBadge = document.createElement("span");
+            errorBadge.className = "report-error-badge";
+            errorBadge.textContent = `${file.errorCount} Error${file.errorCount === 1 ? "" : "s"}`;
+            errorBadge.title = `${file.errorCount} error(s) recorded in the latest report`;
+            listItem.appendChild(errorBadge);
+          }
+
           reportsList.appendChild(listItem);
         });
       } else {
@@ -149,6 +168,8 @@
           hasNewReports = true;
           if (taskName === window._sr.tasks.plexAuthRefresh) window._sr.refreshPlexState?.();
           if (taskName === window._sr.tasks.atMp3Build && status === "ok") window._sr.playBatchMp3Result?.(result);
+          if ([window._sr.tasks.vfsBuild, window._sr.tasks.vfsAudit].includes(taskName))
+            fetchJson(window._sr.configUrl, {}, false).then((cfgResponse) => cfgResponse.isOk && window._sr.applyConfigSyncState?.(cfgResponse.data));
         }
         if (hasNewReports) loadReports();
       }

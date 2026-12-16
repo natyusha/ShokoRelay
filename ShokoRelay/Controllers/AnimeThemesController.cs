@@ -513,7 +513,19 @@ public class AnimeThemesController(
         }
         else
         {
-            if (!string.IsNullOrWhiteSpace(query.Season) && !query.Year.HasValue)
+            if (string.Equals(query.Season?.Trim(), "current", StringComparison.OrdinalIgnoreCase))
+            {
+                var now = DateTime.Now;
+                string currentSeason = now.Month switch
+                {
+                    <= 3 => "Winter",
+                    <= 6 => "Spring",
+                    <= 9 => "Summer",
+                    _ => "Fall",
+                };
+                query = query with { Year = query.Year ?? now.Year, Season = currentSeason };
+            }
+            else if (!string.IsNullOrWhiteSpace(query.Season) && !query.Year.HasValue)
                 query = query with { Year = DateTime.Now.Year };
 
             if (string.IsNullOrWhiteSpace(query.Name) && !query.Year.HasValue && string.IsNullOrWhiteSpace(query.Season))

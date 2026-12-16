@@ -208,6 +208,26 @@
       overridesBtn.disabled = isDisabled;
       setControlHint(overridesBtn, isDisabled, "Requires TMDB Episode Numbering or Auto-Merge");
     }
+
+    const ffmpegAvailable = window._sr.ffmpegStatus?.available !== false;
+    const mp3Section = element("at-mp3-section");
+    const mp3Controls = element("at-mp3-controls");
+    const ffmpegRecheck = element("at-ffmpeg-recheck");
+    if (mp3Section && mp3Controls) {
+      mp3Section.classList.toggle("ffmpeg-missing", !ffmpegAvailable);
+      mp3Controls.querySelectorAll("button, input").forEach((control) => {
+        control.disabled = !ffmpegAvailable;
+      });
+      setTooltip(mp3Controls, ffmpegAvailable ? "" : "Ensure FFmpeg & FFprobe are available in 'Utilities/FFmpeg', 'FFmpeg Path', or system PATH");
+    }
+    if (ffmpegRecheck) ffmpegRecheck.hidden = ffmpegAvailable;
+
+    const vfsBuildBtn = element(window._sr.tasks.vfsBuild);
+    if (vfsBuildBtn && window._sr.vfsInitialized !== undefined) {
+      const needsInit = !window._sr.vfsInitialized;
+      vfsBuildBtn.classList.toggle("needs-init", needsInit);
+      setTooltip(vfsBuildBtn, needsInit ? "No VFS root directory found — click Generate to initialize VFS" : "");
+    }
   };
 
   /**
@@ -312,43 +332,113 @@
   }
 
   /**
-   * Generates a dual-textarea UI for mapping dictionaries and binds it to the configuration state.
+   * Generates a paired-row mapping editor for dictionary settings and binds it to the configuration state.
    * @param {HTMLElement} wrap - The container element to append to.
    * @param {Object} prop - The property schema object.
    * @param {Object} config - The active configuration object.
    * @param {Object} value - The current dictionary value.
-   * @param {string} leftHeader - The label for the left textarea.
-   * @param {string} rightHeader - The label for the right textarea.
+   * @param {string} leftPlaceholder - Placeholder label for the left input column.
+   * @param {string} rightPlaceholder - Placeholder label for the right input column.
    * @param {boolean} keyOnLeft - If true, dictionary keys are placed on the left; otherwise, they are on the right.
    * @returns {void}
    */
-  function createDualTextareaMapping(wrap, prop, config, value, leftHeader, rightHeader, keyOnLeft) {
+  function createPairedMappingEditor(wrap, prop, config, value, leftPlaceholder, rightPlaceholder, keyOnLeft) {
     createFieldLabel(wrap, prop);
 
-    const mappingContainer = document.createElement("div");
-    mappingContainer.innerHTML = `<div class="full">
-      <div><small>${esc(leftHeader)}</small><textarea class="mapping-left"></textarea></div>
-      <div><small>${esc(rightHeader)}</small><textarea class="mapping-right"></textarea></div></div>`;
-    wrap.appendChild(mappingContainer);
+    const addButton = document.createElement("button");
+    addButton.type = "button";
+    addButton.className = "img-btn path-mapping-add";
+    addButton.title = "Add Mapping Row";
+    addButton.innerHTML = '<svg class="icon-svg" aria-hidden="true"><use href="img/icons.svg#plus-circle-multiple-outline"></use></svg><span>Add Mapping</span>';
+    wrap.insertBefore(addButton, wrap.firstChild);
 
-    const leftArea = mappingContainer.querySelector(".mapping-left");
-    const rightArea = mappingContainer.querySelector(".mapping-right");
-    const mappingDict = value || {};
-    const keys = Object.keys(mappingDict); // Preserve user priority/order
+    const rowsContainer = document.createElement("div");
+    rowsContainer.className = "path-mapping-rows";
+    wrap.appendChild(rowsContainer);
 
-    leftArea.value = keys.map((key) => (keyOnLeft ? key : mappingDict[key])).join("\n");
-    rightArea.value = keys.map((key) => (keyOnLeft ? mappingDict[key] : key)).join("\n");
-
-    leftArea.onchange = rightArea.onchange = async () => {
+    /**
+     * Collects all complete mapping pairs from the DOM and persists them to the server.
+     * @returns {Promise<void>}
+     */
+    const persistRows = async () => {
       const mappingValue = {};
-      const leftLines = leftArea.value.split("\n");
-      const rightLines = rightArea.value.split("\n");
-      leftLines.forEach((leftValue, index) => {
-        if (leftValue.trim() && rightLines[index]?.trim()) mappingValue[keyOnLeft ? leftValue.trim() : rightLines[index].trim()] = keyOnLeft ? rightLines[index].trim() : leftValue.trim();
+      let hasDuplicate = false;
+
+      rowsContainer.querySelectorAll(".path-mapping-row").forEach((rowElement) => {
+        const leftValue = rowElement.querySelector(".path-mapping-left")?.value.trim() || "";
+        const rightValue = rowElement.querySelector(".path-mapping-right")?.value.trim() || "";
+        if (!leftValue || !rightValue) return;
+
+        const key = keyOnLeft ? leftValue : rightValue;
+        const mappedValue = keyOnLeft ? rightValue : leftValue;
+        const existingKey = Object.keys(mappingValue).find((existing) => existing.toLowerCase() === key.toLowerCase());
+        if (existingKey) hasDuplicate = true;
+        else mappingValue[key] = mappedValue;
       });
+
+      if (hasDuplicate) showToast(`Duplicate ${keyOnLeft ? "Original Tag" : "Shoko Path"} ignored.`, "warning", 3500, "path-mapping-dup");
       setValueByPath(config, prop.Path, mappingValue);
       await saveSettings(config);
     };
+
+    /**
+     * Appends a single editable key/value mapping row to the container.
+     * @param {string} [leftText=""] - Initial text for the left input field.
+     * @param {string} [rightText=""] - Initial text for the right input field.
+     * @returns {HTMLDivElement} The constructed mapping row element.
+     */
+    const addRow = (leftText = "", rightText = "") => {
+      const row = document.createElement("div");
+      row.className = "path-mapping-row";
+
+      const leftInput = document.createElement("input");
+      leftInput.type = "text";
+      leftInput.className = "path-mapping-left";
+      leftInput.placeholder = leftPlaceholder;
+      leftInput.value = leftText;
+      leftInput.onchange = persistRows;
+
+      const arrow = document.createElement("span");
+      arrow.className = "path-mapping-arrow";
+      arrow.setAttribute("aria-hidden", "true");
+      arrow.textContent = "\u2794";
+
+      const rightInput = document.createElement("input");
+      rightInput.type = "text";
+      rightInput.className = "path-mapping-right";
+      rightInput.placeholder = rightPlaceholder;
+      rightInput.value = rightText;
+      rightInput.onchange = persistRows;
+
+      const removeButton = document.createElement("button");
+      removeButton.type = "button";
+      removeButton.className = "img-btn path-mapping-remove";
+      removeButton.title = "Remove Mapping";
+      removeButton.setAttribute("aria-label", "Remove Mapping");
+      removeButton.innerHTML = '<svg class="icon-svg" aria-hidden="true"><use href="img/icons.svg#minus-circle-outline"></use></svg>';
+      removeButton.onclick = async () => {
+        if (rowsContainer.querySelectorAll(".path-mapping-row").length > 1) {
+          row.remove();
+        } else {
+          leftInput.value = "";
+          rightInput.value = "";
+        }
+        await persistRows();
+      };
+
+      row.append(leftInput, arrow, rightInput, removeButton);
+      rowsContainer.appendChild(row);
+      return row;
+    };
+
+    addButton.onclick = () => {
+      const row = addRow();
+      row.querySelector(".path-mapping-left")?.focus();
+    };
+
+    const entries = Object.entries(value || {});
+    if (entries.length === 0) addRow();
+    else entries.forEach(([key, mappedValue]) => addRow(keyOnLeft ? key : mappedValue, keyOnLeft ? mappedValue : key));
   }
   // #endregion
 
@@ -368,6 +458,8 @@
     window._sr.providerLinks = rawConfig.links || {};
     window._sr.userMappingsData = rawConfig.userMappings || { raw: "", rows: [], assignedPlexUsers: [] };
     window._sr.scheduleStatus = rawConfig.scheduleStatus || {};
+    window._sr.ffmpegStatus = rawConfig.ffmpeg || { available: true };
+    window._sr.vfsInitialized = rawConfig.vfsInitialized !== false;
     const overridesBtn = element("vfs-overrides");
 
     element("config-form").innerHTML = "";
@@ -439,9 +531,9 @@
       } else if (prop.Type === "flags") {
         createFlagsMultiselect(wrap, prop, config, value);
       } else if (prop.Path.endsWith("PathMappings")) {
-        createDualTextareaMapping(wrap, prop, config, value, "Working Base Paths", "Shoko Base Paths", false);
+        createPairedMappingEditor(wrap, prop, config, value, "Working Path (e.g. /anime)", "Shoko Path (e.g. D:\\Anime)", false);
       } else if (prop.Path.endsWith("SubtitleLanguageMappings")) {
-        createDualTextareaMapping(wrap, prop, config, value, "Original Tags", "Mapped Tags", true);
+        createPairedMappingEditor(wrap, prop, config, value, "Original Tag", "Mapped Tag", true);
       } else {
         createFieldLabel(wrap, prop);
         input = document.createElement(prop.Type === "enum" ? "select" : prop.Type === "json" || prop.Path.endsWith("TagOverrides") || prop.Path.endsWith("Exclusions") ? "textarea" : "input");
@@ -549,6 +641,24 @@
   // #endregion
 
   // #region Initialization
+  const ffmpegRecheckBtn = element("at-ffmpeg-recheck");
+  if (ffmpegRecheckBtn) {
+    ffmpegRecheckBtn.onclick = async () => {
+      ffmpegRecheckBtn.disabled = true;
+      try {
+        const response = await fetchJson(`${base}/config/ffmpeg-check`);
+        if (response.isOk && response.data) {
+          window._sr.ffmpegStatus = response.data;
+          window._sr.updateControlStates?.();
+          if (response.data.available) window._sr.showToast("FFmpeg & FFprobe detected", "success", window._sr.TOAST_MS, "ffmpeg-check");
+          else window._sr.showToast("FFmpeg & FFprobe still not found", "warning", window._sr.TOAST_MS, "ffmpeg-check");
+        }
+      } finally {
+        ffmpegRecheckBtn.disabled = false;
+      }
+    };
+  }
+
   document.addEventListener("click", () => document.querySelectorAll(".multiselect.open").forEach((openElement) => openElement.classList.remove("open")));
 
   // Help & Provider Links Modal Logic

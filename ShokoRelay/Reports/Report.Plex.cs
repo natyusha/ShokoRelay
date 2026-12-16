@@ -119,7 +119,7 @@ public static partial class Report
             ["Total Collections"] = $"{result.TotalCollections} (Created: {result.CollectionsCreated}, Existing: {existingCollections})",
             ["Collections Assigned"] = result.Created,
             ["Metadata Updated"] = result.MetadataUpdated,
-            ["Locked Fields Skipped"] = result.LockedFieldsSkipped,
+            ["Locked Fields Skipped"] = result.LockedFieldsSkipped > 0 ? $"{result.LockedFieldsSkipped} ({result.CollectionsWithLockedFields} collections)" : 0,
             ["Images Uploaded"] = result.Uploaded > 0 ? $"{result.Uploaded} ({FormatArtworkBreakdown(result.UploadedByType)})" : 0,
             ["Images Already Uploaded"] = result.AlreadyUploaded > 0 ? $"{result.AlreadyUploaded} ({FormatArtworkBreakdown(result.AlreadyUploadedByType)})" : 0,
             ["Empty Collections Deleted"] = result.DeletedEmptyCollections,
@@ -127,6 +127,20 @@ public static partial class Report
         };
 
         var items = new List<string>();
+        if (!result.DryRun && result.TotalCollections > 0 && result.CollectionsWithLockedFields > 0)
+        {
+            double lockedPercent = (double)result.CollectionsWithLockedFields / result.TotalCollections * 100.0;
+            if (lockedPercent >= 25.0)
+                AddListSection(
+                    items,
+                    "Warnings:",
+                    [
+                        $"  {result.CollectionsWithLockedFields}/{result.TotalCollections} ({lockedPercent:F1}%) collections have locked metadata fields in Plex that were skipped.",
+                        "  If these were locked by an earlier version of Shoko Relay, unlock them via Swagger (Shoko Relay V1 -> Plex -> POST /api/plugin/ShokoRelay/plex/collections/locks).",
+                    ]
+                );
+        }
+
         AppendPerLibrarySummary(
             items,
             result.PerLibrary,

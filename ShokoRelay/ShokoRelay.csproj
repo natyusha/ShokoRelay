@@ -6,7 +6,7 @@
 
   <ItemGroup>
     <PackageReference Include="Asp.Versioning.Mvc.ApiExplorer" Version="10.2.1" ExcludeAssets="runtime" />
-    <PackageReference Include="Shoko.Abstractions" Version="6.0.2-alpha.7" ExcludeAssets="runtime" />
+    <PackageReference Include="Shoko.Abstractions" Version="6.0.2-alpha.8" ExcludeAssets="runtime" />
     <PackageReference Include="Shoko.QueueProcessor" Version="6.0.1" ExcludeAssets="runtime;native" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>

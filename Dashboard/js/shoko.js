@@ -41,10 +41,16 @@
       element("overrides-cancel").onclick = close;
       element("overrides-save").onclick = async () => {
         const response = await fetchJson(base + "/vfs/overrides", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(overridesText.value) });
-        if (response.isOk) {
-          showToast("VFS Overrides Saved", "success");
-          close();
+        if (!response.isOk) {
+          const errorMessage = response.data?.message || response.data?.Message || "Failed to save VFS overrides.";
+          showToast(`VFS Overrides Invalid:<br />${window._sr.esc(errorMessage).replace(/\r?\n/g, "<br />")}`, "error", 0, "vfs-overrides");
+          return;
         }
+
+        const warnings = window._sr.getData(response)?.warnings || [];
+        if (warnings.length > 0) showToast(`VFS Overrides Saved with Warnings:<br />${warnings.map(window._sr.esc).join("<br />")}`, "warning", 0, "vfs-overrides");
+        else showToast("VFS Overrides Saved", "success", window._sr.TOAST_MS, "vfs-overrides");
+        close();
       };
     };
   }
