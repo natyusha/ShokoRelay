@@ -218,7 +218,7 @@
       mp3Controls.querySelectorAll("button, input").forEach((control) => {
         control.disabled = !ffmpegAvailable;
       });
-      setTooltip(mp3Controls, ffmpegAvailable ? "" : "Ensure FFmpeg & FFprobe are available in 'Utilities/FFmpeg', 'FFmpeg Path', or system PATH");
+      setTooltip(mp3Controls, ffmpegAvailable ? "" : "Ensure FFmpeg/FFprobe are available in 'Utilities/FFmpeg', 'FFmpeg Path', or the system PATH");
     }
     if (ffmpegRecheck) ffmpegRecheck.hidden = ffmpegAvailable;
 
@@ -226,7 +226,7 @@
     if (vfsBuildBtn && window._sr.vfsInitialized !== undefined) {
       const needsInit = !window._sr.vfsInitialized;
       vfsBuildBtn.classList.toggle("needs-init", needsInit);
-      setTooltip(vfsBuildBtn, needsInit ? "No VFS root directory found — click Generate to initialize VFS" : "");
+      setTooltip(vfsBuildBtn, needsInit ? "No VFS Root Directory Found ❯ Click Generate to Initialize" : "");
     }
   };
 

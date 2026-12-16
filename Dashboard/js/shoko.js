@@ -123,7 +123,7 @@
         chip.type = "button";
         chip.className = `plex-user-chip plex-auth${assignedSet.has(plexUser.name.toLowerCase()) ? " assigned" : ""}`;
         chip.textContent = plexUser.displayName || plexUser.name;
-        chip.title = `${plexUser.role} — Click to add to active Shoko user`;
+        chip.title = `${plexUser.role} ❯ Click to add to active Shoko user`;
         chip.onclick = () => assignDetectedPlexUser(plexUser.name);
         container.appendChild(chip);
       });
