@@ -276,7 +276,6 @@ public static partial class Report
         if (settings.Advanced.PathMappings.Count > 0)
             AddListSection(items, "Path Mappings:", settings.Advanced.PathMappings.Select(pair => $"  {pair.Value} <-> {pair.Key}"));
 
-        var scheduleStatus = ActionScheduleHelper.GetScheduleStatus(settings, scheduledActionService);
         AddListSection(items, "Schedule Status:", ActionScheduleHelper.GetScheduleDiagnosticLines(settings, scheduledActionService));
 
         if (Directory.Exists(configProvider.ReportsDirectory))

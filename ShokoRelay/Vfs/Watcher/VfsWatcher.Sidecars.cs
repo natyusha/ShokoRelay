@@ -442,7 +442,11 @@ public partial class VfsWatcher
         var matched = new HashSet<int>();
         foreach (var videoFile in videoService.GetAllVideoFiles() ?? [])
         {
-            if (string.IsNullOrWhiteSpace(videoFile.Path) || !sidecarName.StartsWith(Path.GetFileNameWithoutExtension(videoFile.Path), VfsShared.PathComparison))
+            if (string.IsNullOrWhiteSpace(videoFile.Path))
+                continue;
+
+            string videoBase = Path.GetFileNameWithoutExtension(videoFile.Path);
+            if (string.IsNullOrEmpty(videoBase) || !sidecarName.StartsWith(videoBase, VfsShared.PathComparison) || (sidecarName.Length > videoBase.Length && char.IsLetterOrDigit(sidecarName[videoBase.Length])))
                 continue;
 
             foreach (var series in videoFile.Video?.Series ?? [])

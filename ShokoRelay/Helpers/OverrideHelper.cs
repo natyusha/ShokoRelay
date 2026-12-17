@@ -205,16 +205,32 @@ public static class OverrideHelper
                             continue;
                         }
 
+                        int startEpisode = 0;
+                        if (match.Groups[2].Success && (!int.TryParse(match.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out startEpisode) || startEpisode <= 0))
+                        {
+                            errors.Add($"Line {lineNumber}: Invalid start episode in '{ruleText}'.");
+                            lineHasError = true;
+                            continue;
+                        }
+
                         if (
-                            match.Groups[2].Success
-                            && match.Groups[3].Success
+                            match.Groups[3].Success
                             && match.Groups[3].Value != "*"
-                            && int.TryParse(match.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int startEpisode)
-                            && int.TryParse(match.Groups[3].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int endEpisode)
-                            && endEpisode < startEpisode
+                            && (!int.TryParse(match.Groups[3].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int endEpisode) || endEpisode < startEpisode)
                         )
                         {
-                            errors.Add($"Line {lineNumber}: Invalid episode range '{ruleText}' (end episode precedes start episode).");
+                            errors.Add($"Line {lineNumber}: Invalid episode range '{ruleText}'.");
+                            lineHasError = true;
+                            continue;
+                        }
+
+                        if (
+                            !int.TryParse(match.Groups[4].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int targetSeason)
+                            || targetSeason < 0
+                            || (match.Groups[5].Success && (!int.TryParse(match.Groups[5].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int targetEpisode) || targetEpisode <= 0))
+                        )
+                        {
+                            errors.Add($"Line {lineNumber}: Season or episode number out of range in '{ruleText}'.");
                             lineHasError = true;
                             continue;
                         }

@@ -135,6 +135,7 @@
       const activeTasks = getData(response) || [];
       const isAutoRunning = activeTasks.includes(window._sr.tasks.plexAutomationRun);
       const isPlexLinked = !!window._sr.isPlexLinked;
+      const isFfmpegMissing = window._sr.ffmpegStatus?.available === false;
 
       MANAGED_TASK_IDS.forEach((taskId) => {
         const button = element(taskId);
@@ -146,6 +147,7 @@
         } else {
           setButtonLoading(button, activeTasks.includes(taskId) || button.classList.contains("clicking"));
           if (button.classList.contains("plex-auth") && !isPlexLinked) button.disabled = true;
+          if (isFfmpegMissing && [window._sr.tasks.atMp3Build, window._sr.tasks.atMp3Audit].includes(taskId)) button.disabled = true;
         }
       });
 

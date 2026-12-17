@@ -18,6 +18,9 @@ public partial class ConfigProvider : IDisposable
     /// <summary>Service for accessing the current HTTP context, used for URL discovery.</summary>
     private readonly IHttpContextAccessor? _httpContextAccessor;
 
+    /// <summary>Absolute path to Shoko Server's WebUI themes directory.</summary>
+    private readonly string _themesPath;
+
     /// <summary>Shared JSON serializer options for reading and writing configuration files in declaration order.</summary>
     private static readonly JsonSerializerOptions s_options = new()
     {
@@ -147,6 +150,7 @@ public partial class ConfigProvider : IDisposable
 
         ConfigDirectory = pluginPaths?.ConfigurationsPath ?? Path.Combine(applicationPaths.ConfigurationsPath, ShokoRelayConstants.PluginId);
         CacheDirectory = pluginPaths?.CachePath ?? Path.Combine(applicationPaths.CachePath, ShokoRelayConstants.PluginId);
+        _themesPath = applicationPaths.ThemesPath;
         Directory.CreateDirectory(ConfigDirectory);
         Directory.CreateDirectory(CacheDirectory);
         Directory.CreateDirectory(ReportsDirectory);
