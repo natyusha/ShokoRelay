@@ -295,11 +295,18 @@ public class DashboardController(
             Logger.LogInformation("Dashboard: Saving updated provider settings...");
             var previousSettings = ConfigProvider.GetSettings();
             ConfigProvider.SaveSettings(config);
-            ActionScheduleHelper.SyncTriggers(config, scheduledActionService, previousSettings);
-            vfsWatcher.ReconfigureSidecars();
+            if (HasScheduleSettingsChanged(previousSettings, config))
+                ActionScheduleHelper.SyncTriggers(config, scheduledActionService, previousSettings);
+            if (HasSidecarSettingsChanged(previousSettings, config))
+                VfsShared.RunDetached(() =>
+                {
+                    vfsWatcher.ReconfigureSidecars();
+                    return Task.CompletedTask;
+                });
             if (config.Advanced.RequireAuth == RequireAuthMode.Disabled)
                 RelayAuthSession.SignOut(HttpContext);
-            var ffmpegStatus = ffmpegService.GetAvailabilityStatus(forceRefresh: true);
+            bool refreshFfmpeg = !string.Equals(previousSettings.Advanced.FFmpegPath, config.Advanced.FFmpegPath, StringComparison.Ordinal);
+            var ffmpegStatus = ffmpegService.GetAvailabilityStatus(forceRefresh: refreshFfmpeg);
             return Ok(
                 new
                 {
@@ -771,6 +778,31 @@ public class DashboardController(
 
         return atRuleEnd;
     }
+
+    /// <summary>Determines whether any Relay-managed scheduled interval or UTC offset changed between configuration snapshots.</summary>
+    /// <param name="previous">The configuration snapshot prior to saving.</param>
+    /// <param name="current">The newly saved configuration snapshot.</param>
+    /// <returns><c>true</c> if scheduled triggers need synchronization; otherwise, <c>false</c>.</returns>
+    private static bool HasScheduleSettingsChanged(RelayConfig previous, RelayConfig current) =>
+        previous.Automation.UtcOffsetHours != current.Automation.UtcOffsetHours
+        || previous.Automation.ShokoImportFrequencyHours != current.Automation.ShokoImportFrequencyHours
+        || previous.Automation.ShokoSyncWatchedFrequencyHours != current.Automation.ShokoSyncWatchedFrequencyHours
+        || previous.Automation.PlexAutomationFrequencyHours != current.Automation.PlexAutomationFrequencyHours;
+
+    /// <summary>Determines whether any sidecar watcher, VFS root, or exclusion setting changed between configuration snapshots.</summary>
+    /// <param name="previous">The configuration snapshot prior to saving.</param>
+    /// <param name="current">The newly saved configuration snapshot.</param>
+    /// <returns><c>true</c> if sidecar watchers or polling loops must be reconfigured; otherwise, <c>false</c>.</returns>
+    private static bool HasSidecarSettingsChanged(RelayConfig previous, RelayConfig current) =>
+        previous.Advanced.SidecarWatchMode != current.Advanced.SidecarWatchMode
+        || previous.Advanced.PlexLocalExtras != current.Advanced.PlexLocalExtras
+        || previous.Advanced.VfsGenerationMode != current.Advanced.VfsGenerationMode
+        || !string.Equals(previous.Advanced.FolderExclusions, current.Advanced.FolderExclusions, StringComparison.Ordinal)
+        || !string.Equals(previous.Advanced.ManagedFolderExclusions, current.Advanced.ManagedFolderExclusions, StringComparison.Ordinal)
+        || !string.Equals(previous.Advanced.CollectionImagesRootPath, current.Advanced.CollectionImagesRootPath, StringComparison.Ordinal)
+        || !string.Equals(previous.Advanced.AnimeThemesRootPath, current.Advanced.AnimeThemesRootPath, StringComparison.Ordinal)
+        || !string.Equals(previous.Advanced.VfsRootPath, current.Advanced.VfsRootPath, StringComparison.Ordinal)
+        || !string.Equals(previous.Advanced.MovieVfsRootPath, current.Advanced.MovieVfsRootPath, StringComparison.Ordinal);
 
     #endregion
 }

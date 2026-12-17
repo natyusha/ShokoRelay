@@ -21,6 +21,18 @@
   /** @type {Object|null} Shared in-memory configuration object synchronized across all dashboard panels. */
   let sharedConfig = null;
 
+  /** @type {boolean} Tracks whether the page is currently unloading so aborted fetches do not log spurious errors. */
+  let isPageUnloading = false;
+  window.addEventListener("beforeunload", () => {
+    isPageUnloading = true;
+  });
+  window.addEventListener("pagehide", () => {
+    isPageUnloading = true;
+  });
+  window.addEventListener("pageshow", () => {
+    isPageUnloading = false;
+  });
+
   /**
    * Shorthand helper for document.getElementById.
    * @param {string} id - The ID of the element to retrieve.
@@ -278,6 +290,7 @@
         return { isOk: response.ok, status: response.status, data: text };
       }
     } catch (error) {
+      if (isPageUnloading || error?.name === "AbortError") return { isOk: false, status: 0, data: null };
       console.error("fetchJson error for", url, error);
       return { isOk: false, status: 0, data: { error: String(error), message: error?.message ?? String(error), url } };
     }
@@ -489,13 +502,15 @@
       const cleanConfig = JSON.parse(JSON.stringify(config));
       delete cleanConfig.PlexLibrary;
       delete cleanConfig.PlexAuth;
+      const body = JSON.stringify(cleanConfig);
       const response = await fetchJson(configUrl, {
         method: "POST",
+        keepalive: new Blob([body]).size < 60000,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(cleanConfig),
+        body,
       });
-      if (!response.isOk) toastOperation(response, "Settings Save");
-      else window._sr.applyConfigSyncState?.(response.data);
+      if (!response.isOk && !isPageUnloading) toastOperation(response, "Settings Save");
+      else if (response.isOk) window._sr.applyConfigSyncState?.(response.data);
       return response;
     });
     pendingSettingsSave = run.catch(() => {});

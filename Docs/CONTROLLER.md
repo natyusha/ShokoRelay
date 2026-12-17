@@ -60,9 +60,11 @@ GET    /diagnostics                                              -> GetDiagnosti
 - `GetAssetFile` Serves static assets (JS, CSS, fonts, images) from the `dashboard` folder using MIME type mapping and path traversal boundary checks.
 - `GetConfig` returns the current configuration payload (JSON) used by the dashboard page.
   - The `ConfigProvider` handles serialization, sorting (Provider settings first in [RelayConfig.cs](https://github.com/natyusha/ShokoRelay/blob/master/ShokoRelay/Config/RelayConfig.cs) order), and sanitization. Structure is nested into `Automation`, `Playback`, and `Advanced`.
-  - This also includes `anidb_vfs_overrides.csv`, available WebUI `themes`, pre-parsed `userMappings`, computed `links`, and `scheduleStatus` in the response as separate entries from the main payload.
+  - This also includes `anidb_vfs_overrides.csv`, available WebUI `themes`, pre-parsed `userMappings`, computed `links`, `scheduleStatus`, `ffmpeg` availability, and `vfsInitialized` state.
     - `scheduleStatus` indicates whether Shoko WebUI triggers have been customized and currently trump Relay's interval settings.
-- `SaveConfig` persists automation/provider settings (tokens handled separately) and synchronizes Shoko's non-trumped scheduled action triggers, returning updated `scheduleStatus`, `links`, and `userMappings`.
+    - These entries are all in the response as separately from the main payload.
+- `SaveConfig` persists automation/provider settings (tokens handled separately) and synchronizes Shoko's non-trumped scheduled action triggers.
+  - This returns updated `scheduleStatus`, `links`, `userMappings`, `ffmpeg`, and `vfsInitialized`.
   - `/config` does not expose the Plex token. Instead the response includes `PlexLibrary.HasToken`.
 - `ImportProviderLink` parses a pasted `/options/{overrides}` provider URL, applies matching provider overrides, and persists settings.
   - This returns the imported count alongside refreshed `links`, `scheduleStatus`, and `userMappings`.
@@ -380,7 +382,6 @@ POST   /sync-watched                                             -> SyncPlexWatc
   - `libraryName`: (optional) restrict processing to a specific Plex library name (e.g. `Anime`).
     - If the library does not use Shoko Relay and it is a `Plex 🡺 Shoko` sync, a fallback mode which matches physical filenames instead of GUIDs will be used.
   - Direction and exclusion settings are read from `AutomationConfig`.
-- `StartWatchedSyncNow` triggers an immediate `Plex 🡺 Shoko` watched-state sync using configured lookback settings, writes the report, and returns the scheduled `PlexWatchedSyncAction` status.
 
 ##### Notes:
 

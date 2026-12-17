@@ -16,6 +16,9 @@ public partial class VfsWatcher
     /// <summary>Synchronizes starting, stopping, and reconfiguring sidecar watchers and polling loops.</summary>
     private readonly Lock _sidecarGate = new();
 
+    /// <summary>Synchronizes rebuilding the sidecar directory-to-series index without blocking watcher lifecycle changes.</summary>
+    private readonly Lock _dirIndexLock = new();
+
     /// <summary>Active OS filesystem watchers keyed by root directory path.</summary>
     private readonly List<FileSystemWatcher> _sidecarWatchers = [];
 
@@ -66,8 +69,15 @@ public partial class VfsWatcher
         if (Volatile.Read(ref _isRunning) == 0)
             return;
 
-        StopSidecarWatcher();
-        StartSidecarWatcher();
+        bool shouldStartPolling;
+        lock (_sidecarGate)
+        {
+            StopSidecarWatcherLocked();
+            shouldStartPolling = StartSidecarWatcherLocked();
+        }
+
+        if (shouldStartPolling)
+            EnsurePollingLoopStarted();
     }
 
     #endregion
@@ -77,64 +87,73 @@ public partial class VfsWatcher
     /// <summary>Starts filesystem watchers and/or polling tasks for local sidecar and <c>!CollectionImages</c> files.</summary>
     private void StartSidecarWatcher()
     {
-        var mode = Settings.Advanced.SidecarWatchMode;
-        if (mode == SidecarWatchMode.Disabled)
+        if (Settings.Advanced.SidecarWatchMode == SidecarWatchMode.Disabled)
             return;
 
         bool shouldStartPolling;
         lock (_sidecarGate)
-        {
-            if (Volatile.Read(ref _isRunning) == 0 || _stopCts is not { IsCancellationRequested: false })
-                return;
-
-            _watcherDegraded = false;
-            _dirIndexDirty = true;
-
-            if (mode is SidecarWatchMode.Automatic or SidecarWatchMode.Watcher)
-            {
-                var managedRoots = VfsShared.GetManagedFolderPaths(videoService, onlyVfsEnabled: true, requireExists: true, fileSystem: fileSystem);
-                var nonNestedRoots = managedRoots
-                    .Where(candidate => !managedRoots.Any(other => !string.Equals(candidate, other, VfsShared.PathComparison) && VfsShared.IsPathUnderDirectory(candidate, other)))
-                    .ToList();
-
-                foreach (var root in nonNestedRoots)
-                    TryAttachWatcher(root, includeSubdirectories: true, isCollectionDir: false);
-
-                if (
-                    VfsShared.ResolveCollectionImagesAbsolutePath() is { } absoluteCollectionDir
-                    && fileSystem.DirectoryExists(absoluteCollectionDir)
-                    && !nonNestedRoots.Any(root => VfsShared.IsPathUnderDirectory(absoluteCollectionDir, root))
-                )
-                    TryAttachWatcher(absoluteCollectionDir, includeSubdirectories: false, isCollectionDir: true);
-
-                if (_sidecarWatchers.Count > 0)
-                    logger.LogInformation("VFS: SidecarWatcher -> Watching {Count} directory root(s) (Mode: {Mode})", _sidecarWatchers.Count, mode);
-            }
-
-            shouldStartPolling = mode is SidecarWatchMode.Automatic or SidecarWatchMode.Polling || (mode == SidecarWatchMode.Watcher && _watcherDegraded);
-        }
+            shouldStartPolling = StartSidecarWatcherLocked();
 
         if (shouldStartPolling)
             EnsurePollingLoopStarted();
+    }
+
+    /// <summary>Attaches sidecar filesystem watchers under <see cref="_sidecarGate"/> and returns whether the polling loop should be started.</summary>
+    /// <returns><c>true</c> if sidecar polling should run; otherwise, <c>false</c>.</returns>
+    private bool StartSidecarWatcherLocked()
+    {
+        var mode = Settings.Advanced.SidecarWatchMode;
+        if (mode == SidecarWatchMode.Disabled || Volatile.Read(ref _isRunning) == 0 || _stopCts is not { IsCancellationRequested: false })
+            return false;
+
+        _watcherDegraded = false;
+        _dirIndexDirty = true;
+
+        if (mode is SidecarWatchMode.Automatic or SidecarWatchMode.Watcher)
+        {
+            var managedRoots = VfsShared.GetManagedFolderPaths(videoService, onlyVfsEnabled: true, requireExists: true, fileSystem: fileSystem);
+            var nonNestedRoots = managedRoots
+                .Where(candidate => !managedRoots.Any(other => !string.Equals(candidate, other, VfsShared.PathComparison) && VfsShared.IsPathUnderDirectory(candidate, other)))
+                .ToList();
+
+            foreach (var root in nonNestedRoots)
+                TryAttachWatcher(root, includeSubdirectories: true, isCollectionDir: false);
+
+            if (
+                VfsShared.ResolveCollectionImagesAbsolutePath() is { } absoluteCollectionDir
+                && fileSystem.DirectoryExists(absoluteCollectionDir)
+                && !nonNestedRoots.Any(root => VfsShared.IsPathUnderDirectory(absoluteCollectionDir, root))
+            )
+                TryAttachWatcher(absoluteCollectionDir, includeSubdirectories: false, isCollectionDir: true);
+
+            if (_sidecarWatchers.Count > 0)
+                logger.LogInformation("VFS: SidecarWatcher -> Watching {Count} directory root(s) (Mode: {Mode})", _sidecarWatchers.Count, mode);
+        }
+
+        return mode is SidecarWatchMode.Automatic or SidecarWatchMode.Polling || (mode == SidecarWatchMode.Watcher && _watcherDegraded);
     }
 
     /// <summary>Stops and disposes all active sidecar filesystem watchers, and signals polling and collection debouncers to stop.</summary>
     private void StopSidecarWatcher()
     {
         lock (_sidecarGate)
-        {
-            foreach (var watcher in _sidecarWatchers)
-                try
-                {
-                    watcher.EnableRaisingEvents = false;
-                    watcher.Dispose();
-                }
-                catch { }
-            _sidecarWatchers.Clear();
+            StopSidecarWatcherLocked();
+    }
 
-            CancelWithoutDispose(ref _sidecarPollCts);
-            CancelWithoutDispose(ref _collectionSyncCts);
-        }
+    /// <summary>Disposes active sidecar filesystem watchers and cancels polling/collection debouncers while holding <see cref="_sidecarGate"/>.</summary>
+    private void StopSidecarWatcherLocked()
+    {
+        foreach (var watcher in _sidecarWatchers)
+            try
+            {
+                watcher.EnableRaisingEvents = false;
+                watcher.Dispose();
+            }
+            catch { }
+        _sidecarWatchers.Clear();
+
+        CancelWithoutDispose(ref _sidecarPollCts);
+        CancelWithoutDispose(ref _collectionSyncCts);
     }
 
     /// <summary>Starts the background sidecar polling loop if it is not already running.</summary>
@@ -439,7 +458,7 @@ public partial class VfsWatcher
         if (!_dirIndexDirty)
             return;
 
-        lock (_sidecarGate)
+        lock (_dirIndexLock)
         {
             if (!_dirIndexDirty)
                 return;

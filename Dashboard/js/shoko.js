@@ -81,13 +81,15 @@
    */
   function saveUserMappings(payload) {
     const run = pendingMappingsSave.then(async () => {
+      const body = JSON.stringify(payload);
       const response = await fetchJson(`${base}/config/user-mappings`, {
         method: "POST",
+        keepalive: new Blob([body]).size < 60000,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body,
       });
       if (!response.isOk) {
-        toastOperation(response, "User Mappings");
+        if (response.status !== 0) toastOperation(response, "User Mappings");
         return;
       }
       window._sr.applyConfigSyncState?.(response.data);

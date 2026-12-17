@@ -516,9 +516,17 @@
          * @returns {Promise<void>}
          */
         const customSave = async (activeConfig) => {
-          await saveSettings(activeConfig);
-          const link = document.querySelector('link[href*="theme.css"]');
-          if (link) link.href = `../theme.css?t=${new Date().getTime()}`;
+          const response = await saveSettings(activeConfig);
+          if (!response?.isOk) return;
+          const existingLinks = [...document.querySelectorAll('link[href*="theme.css"]')];
+          const anchor = existingLinks[existingLinks.length - 1];
+          if (!anchor) return;
+          const nextLink = document.createElement("link");
+          nextLink.rel = "stylesheet";
+          nextLink.href = `../theme.css?t=${Date.now()}`;
+          nextLink.onload = () => existingLinks.forEach((link) => link.remove());
+          nextLink.onerror = () => nextLink.remove();
+          anchor.after(nextLink);
         };
 
         bindConfig(input, prop.Path, config, customSave, "text");
