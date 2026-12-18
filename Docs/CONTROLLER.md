@@ -231,6 +231,8 @@ GET    /plex/collections/build                                   -> BuildPlexCol
        [?filter={csv}&assignment={true|false}&clean={true|false}&dryRun={true|false}&queue={true|false}]
 POST   /plex/collections/locks                                   -> SetPlexCollectionLocks
        [?locked={true|false}&fields={csv}&filter={csv}&libraryName={name}&dryRun={true|false}]
+DELETE /plex/collections/assets                                  -> ClearPlexCollectionAssets
+       [?filter={csv}&libraryName={name}&dryRun={true|false}]
 
 GET    /plex/ratings/apply                                       -> ApplyAudienceRatings
        [?filter={csv}&dryRun={true|false}&queue={true|false}]
@@ -255,6 +257,12 @@ GET    /plex/automation/run?queue={true|false}                   -> RunPlexAutom
   - `filter`: (optional) comma-separated Shoko or AniDB (`a`-prefixed) series IDs to target matching collections.
   - `libraryName`: (optional) restrict processing to a specific Plex library title.
   - `dryRun`: (default false) if true, previews lock state changes without modifying Plex.
+- `ClearPlexCollectionAssets` deletes all uploaded collection artwork (`posters`, `art`, `clearLogos`, `squareArt`) and `themes` from Plex's local `Uploads/` directories.
+  - It also clears their active Plex metadata references, and removes matching entries from `collections_shokorelay.cache`.
+  - Requires `Advanced.PlexMetadataPath` (Plex Data Path) to be configured and accessible on disk.
+  - `filter`: (optional) comma-separated Shoko or AniDB (`a`-prefixed) series IDs to target matching collections.
+  - `libraryName`: (optional) restrict processing to a specific Plex library title.
+  - `dryRun`: (default false) if true, previews asset and cache deletions without modifying disk, Plex, or `collections_shokorelay.cache`.
 - `ApplyAudienceRatings` updates ratings for a comma-separated list of series IDs based on the configured source (AniDB/TMDB/AniList).
   - `dryRun`: (default false) if true, previews rating changes without modifying Plex.
 - `SyncPlexImages` queries Plex for generated episode thumbnails and scans VFS/collection paths for all local images, uploading and marking them as preferred in Shoko.

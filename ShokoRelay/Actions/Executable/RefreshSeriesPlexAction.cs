@@ -1,6 +1,5 @@
 using System.ComponentModel.DataAnnotations;
 using Shoko.Abstractions.Actions;
-using ShokoRelay.Services;
 using ShokoRelay.Sync;
 
 namespace ShokoRelay.Actions.Executable;

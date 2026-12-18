@@ -5,7 +5,6 @@ using Shoko.QueueProcessor.Concurrency;
 using Shoko.QueueProcessor.Workers;
 using ShokoRelay.Actions;
 using ShokoRelay.AnimeThemes;
-using ShokoRelay.Services;
 
 namespace ShokoRelay.Jobs;
 

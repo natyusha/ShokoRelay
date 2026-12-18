@@ -7,7 +7,6 @@ using Shoko.Abstractions.ScheduledActions.Services;
 using Shoko.Abstractions.Video.Enums;
 using Shoko.Abstractions.Video.Services;
 using ShokoRelay.Actions;
-using ShokoRelay.Services;
 
 namespace ShokoRelay.Reports;
 

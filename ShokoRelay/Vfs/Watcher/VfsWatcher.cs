@@ -4,7 +4,6 @@ using Shoko.Abstractions.Metadata.Events;
 using Shoko.Abstractions.Video.Events;
 using Shoko.Abstractions.Video.Services;
 using ShokoRelay.AnimeThemes;
-using ShokoRelay.Services;
 
 namespace ShokoRelay.Vfs;
 

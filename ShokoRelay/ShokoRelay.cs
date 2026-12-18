@@ -8,7 +8,6 @@ using Shoko.Abstractions.Plugin.Models;
 using Shoko.Abstractions.ScheduledActions.Services;
 using ShokoRelay.Actions;
 using ShokoRelay.AnimeThemes;
-using ShokoRelay.Services;
 using ShokoRelay.Sync;
 
 namespace ShokoRelay;

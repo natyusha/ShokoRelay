@@ -4,7 +4,6 @@ using Shoko.Abstractions.ScheduledActions;
 using Shoko.Abstractions.ScheduledActions.Services;
 using ShokoRelay.Actions.Scheduled;
 using ShokoRelay.Controllers;
-using ShokoRelay.Services;
 using ShokoRelay.Sync;
 
 namespace ShokoRelay.Actions;

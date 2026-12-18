@@ -14,7 +14,6 @@ using Shoko.Abstractions.Video.Services;
 using Shoko.Abstractions.Web.Services;
 using Shoko.QueueProcessor.Abstractions;
 using ShokoRelay.Actions;
-using ShokoRelay.Services;
 using IoFile = System.IO.File;
 
 namespace ShokoRelay.Controllers;

@@ -1,6 +1,5 @@
 using System.Text;
 using ShokoRelay.Controllers;
-using ShokoRelay.Services;
 
 namespace ShokoRelay.Reports;
 

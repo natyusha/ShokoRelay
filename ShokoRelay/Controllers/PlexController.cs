@@ -39,7 +39,9 @@ public sealed record PlexDiscoveryResult(
 /// <param name="plexClient">Plex client.</param>
 /// <param name="plexAuth">Plex authentication service.</param>
 /// <param name="plexCollections">Plex collection service.</param>
+/// <param name="collectionService">Collection build and asset service.</param>
 /// <param name="plexMetadata">Plex metadata mapper.</param>
+/// <param name="fileSystem">Shoko file system service.</param>
 /// <param name="logger">Logger instance.</param>
 [ApiController]
 [RelayAdminAuthorize]
@@ -51,7 +53,9 @@ public class PlexController(
     PlexClient plexClient,
     PlexAuth plexAuth,
     PlexCollections plexCollections,
+    CollectionService collectionService,
     PlexMetadata plexMetadata,
+    IFileSystem fileSystem,
     ILogger<PlexController> logger
 ) : ShokoRelayBaseController(configProvider, metadataService, plexClient, logger)
 {
@@ -404,8 +408,8 @@ public class PlexController(
         CancellationToken cancellationToken = default
     )
     {
-        if (!PlexClient.IsEnabled)
-            return BadRequest(new RelayResponse<object>(Status: "error", Message: "Plex server configuration is missing or no library selected."));
+        if (ValidateCollectionTargetFilter(filter, libraryName, out var targets, out var filterSeries) is { } guard)
+            return guard;
 
         var selectedFields = new List<string>();
         if (string.IsNullOrWhiteSpace(fields))
@@ -424,23 +428,6 @@ public class PlexController(
             }
         }
 
-        var targets = PlexClient.GetConfiguredTargets();
-        if (!string.IsNullOrWhiteSpace(libraryName))
-        {
-            string trimmedLibrary = libraryName.Trim();
-            targets = [.. targets.Where(target => string.Equals(target.Title, trimmedLibrary, StringComparison.OrdinalIgnoreCase))];
-            if (targets.Count == 0)
-                return NotFound(new RelayResponse<object>(Status: "error", Message: $"Plex library '{trimmedLibrary}' was not found."));
-        }
-
-        List<IShokoSeries> filterSeries = [];
-        if (!string.IsNullOrWhiteSpace(filter))
-        {
-            if (ValidatePlexFilterRequest(filter, out var resolvedSeries, out _) is { } guard)
-                return guard;
-            filterSeries = [.. resolvedSeries.OfType<IShokoSeries>()];
-        }
-
         await SyncHelper.SyncLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -448,6 +435,39 @@ public class PlexController(
                 .SetCollectionLocksAsync(locked, selectedFields, targets, filterSeries, ConfigProvider, plexMetadata, MetadataService, dryRun, cancellationToken)
                 .ConfigureAwait(false);
             return Ok(new RelayResponse<CollectionLocksResult>(Data: result));
+        }
+        finally
+        {
+            SyncHelper.SyncLock.Release();
+        }
+    }
+
+    /// <summary>Removes all uploaded Plex collection images and themes from the configured Plex Data Path and clears matching entries from <c>collections_shokorelay.cache</c>.</summary>
+    /// <param name="filter">Optional comma-separated list of Shoko or AniDB series IDs to limit to matching collections.</param>
+    /// <param name="libraryName">Optional Plex library section title filter.</param>
+    /// <param name="dryRun">When <c>true</c>, previews deletions without removing files, modifying Plex, or saving the cache.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A summary of cleared collection images, themes, and cache entries.</returns>
+    [HttpDelete("plex/collections/assets")]
+    public async Task<IActionResult> ClearPlexCollectionAssets(
+        [FromQuery] string? filter = null,
+        [FromQuery] string? libraryName = null,
+        [FromQuery] bool dryRun = false,
+        CancellationToken cancellationToken = default
+    )
+    {
+        if (string.IsNullOrWhiteSpace(Settings.Advanced.PlexMetadataPath) || !fileSystem.DirectoryExists(Settings.Advanced.PlexMetadataPath))
+            return BadRequest(new RelayResponse<object>(Status: "error", Message: "Plex Data Path is not configured or does not exist."));
+
+        if (ValidateCollectionTargetFilter(filter, libraryName, out var targets, out var filterSeries) is { } guard)
+            return guard;
+
+        bool isUnfilteredGlobal = filterSeries.Count == 0 && string.IsNullOrWhiteSpace(libraryName);
+        await SyncHelper.SyncLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var result = await collectionService.ClearCollectionAssetsAsync(targets, filterSeries, isUnfilteredGlobal, dryRun, cancellationToken).ConfigureAwait(false);
+            return Ok(new RelayResponse<ClearCollectionAssetsResult>(Data: result));
         }
         finally
         {
@@ -503,6 +523,44 @@ public class PlexController(
         !PlexClient.IsEnabled
             ? Task.FromResult<IActionResult>(BadRequest(new RelayResponse<object>(Status: "error", Message: "Plex configuration missing.")))
             : ExecuteQueuedJobAsync<PlexAutomationJob>(ShokoRelayConstants.TaskPlexAutomationRun, queue);
+
+    #endregion
+
+    #region Internal Helpers
+
+    /// <summary>Validates Plex library target selection and optional Shoko/AniDB series filter parameters.</summary>
+    /// <param name="filter">Optional comma-separated list of Shoko or AniDB series IDs.</param>
+    /// <param name="libraryName">Optional Plex library section title filter.</param>
+    /// <param name="targets">Resolved Plex library targets (output).</param>
+    /// <param name="filterSeries">Resolved Shoko series list when <paramref name="filter"/> is supplied (output).</param>
+    /// <returns>An error <see cref="IActionResult"/> if validation failed; otherwise, <c>null</c>.</returns>
+    private IActionResult? ValidateCollectionTargetFilter(string? filter, string? libraryName, out List<PlexLibraryTarget> targets, out List<IShokoSeries> filterSeries)
+    {
+        targets = [];
+        filterSeries = [];
+        if (!PlexClient.IsEnabled)
+            return BadRequest(new RelayResponse<object>(Status: "error", Message: "Plex server configuration is missing or no library selected."));
+
+        var resolvedTargets = PlexClient.GetConfiguredTargets();
+        if (!string.IsNullOrWhiteSpace(libraryName))
+        {
+            string trimmedLibrary = libraryName.Trim();
+            targets = [.. resolvedTargets.Where(target => string.Equals(target.Title, trimmedLibrary, StringComparison.OrdinalIgnoreCase))];
+            if (targets.Count == 0)
+                return NotFound(new RelayResponse<object>(Status: "error", Message: $"Plex library '{trimmedLibrary}' was not found."));
+        }
+        else
+            targets = [.. resolvedTargets];
+
+        if (!string.IsNullOrWhiteSpace(filter))
+        {
+            if (ValidatePlexFilterRequest(filter, out var resolvedSeries, out _) is { } guard)
+                return guard;
+            filterSeries = [.. resolvedSeries.OfType<IShokoSeries>()];
+        }
+
+        return null;
+    }
 
     #endregion
 }

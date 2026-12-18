@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Mvc;
 using Shoko.Abstractions.Metadata.Image.Options;
 using Shoko.Abstractions.Video.Services;
 using ShokoRelay.Jobs;
-using ShokoRelay.Services;
 using IoFile = System.IO.File;
 
 namespace ShokoRelay.Controllers;

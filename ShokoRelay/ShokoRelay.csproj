@@ -21,6 +21,7 @@
     <Using Include="Shoko.Abstractions.Metadata.Enums" />
     <Using Include="Shoko.Abstractions.Utilities" />
     <Using Include="Shoko.Abstractions.Metadata" />
+    <Using Include="ShokoRelay.Services" />
     <Using Include="ShokoRelay.Helpers" />
     <Using Include="ShokoRelay.Reports" />
     <Using Include="ShokoRelay.Config" />

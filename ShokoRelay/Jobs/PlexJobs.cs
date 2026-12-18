@@ -4,7 +4,6 @@ using Shoko.QueueProcessor.Builder;
 using Shoko.QueueProcessor.Concurrency;
 using Shoko.QueueProcessor.Workers;
 using ShokoRelay.Controllers;
-using ShokoRelay.Services;
 using ShokoRelay.Sync;
 
 namespace ShokoRelay.Jobs;

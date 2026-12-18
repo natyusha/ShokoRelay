@@ -212,6 +212,54 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
         return false;
     }
 
+    /// <summary>Deletes a collection artwork element (<c>poster</c>, <c>art</c>, <c>clearLogo</c>, or <c>squareArt</c>) in Plex when supported by the server.</summary>
+    /// <param name="collectionId">Plex collection ID.</param>
+    /// <param name="element">Plex element name (<c>poster</c>, <c>art</c>, <c>clearLogo</c>, or <c>squareArt</c>).</param>
+    /// <param name="target">The target Plex library.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if Plex accepted the deletion; otherwise, false.</returns>
+    public async Task<bool> DeleteCollectionArtworkAsync(int collectionId, string element, PlexLibraryTarget target, CancellationToken cancellationToken = default)
+    {
+        if (!IsEnabled || collectionId <= 0 || string.IsNullOrWhiteSpace(element) || target == null)
+            return false;
+
+        try
+        {
+            using var deleteRequest = plexClient.CreateRequest(HttpMethod.Delete, $"/library/metadata/{collectionId}/{element}", target);
+            using var deleteResponse = await httpClient.SendAsync(deleteRequest, cancellationToken).ConfigureAwait(false);
+            if (deleteResponse.IsSuccessStatusCode)
+                return true;
+
+            if (deleteResponse.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
+                return false;
+
+            logger.LogDebug(
+                "PlexCollections: Delete {Element} returned {StatusCode} for collection {CollectionId} on {ServerUrl}/{SectionId}",
+                element,
+                deleteResponse.StatusCode,
+                collectionId,
+                target.ServerUrl,
+                target.SectionId
+            );
+        }
+        catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+        {
+            logger.LogWarning(
+                "PlexCollections: Delete {Element} failed for collection {CollectionId} on {ServerUrl}/{SectionId} -> {Message}",
+                element,
+                collectionId,
+                target.ServerUrl,
+                target.SectionId,
+                PlexClient.FormatNetworkError(exception)
+            );
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning(exception, "PlexCollections: Delete {Element} failed for collection {CollectionId} on {ServerUrl}/{SectionId}", element, collectionId, target.ServerUrl, target.SectionId);
+        }
+        return false;
+    }
+
     /// <summary>Clears a collection's theme song in Plex and ensures the theme field remains unlocked.</summary>
     /// <param name="collectionId">Plex collection ID.</param>
     /// <param name="target">The target Plex library.</param>
@@ -657,6 +705,36 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
         );
     }
 
+    /// <summary>Resolves all Plex collection titles (group, primary movie, and NFO overrides) matching the supplied Shoko series filter.</summary>
+    /// <param name="filterSeries">Shoko series filter entries.</param>
+    /// <param name="isMovieTarget">Whether the target library is a standalone movie library.</param>
+    /// <param name="plexMetadata">Plex metadata mapper used to resolve series collection titles.</param>
+    /// <param name="metadataService">Metadata service used for collection NFO resolution.</param>
+    /// <returns>A case-insensitive set of matching collection titles.</returns>
+    public HashSet<string> ResolveFilteredCollectionTitles(IReadOnlyList<IShokoSeries> filterSeries, bool isMovieTarget, PlexMetadata plexMetadata, IMetadataService metadataService)
+    {
+        var allowedTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var series in filterSeries)
+        {
+            string? collectionName = plexMetadata.GetCollectionName(series, isMovie: isMovieTarget);
+            if (!string.IsNullOrWhiteSpace(collectionName))
+                allowedTitles.Add(collectionName);
+            if (series.TopLevelGroup is { } group)
+            {
+                if (TextHelper.ResolveCollectionTitleFallback(group) is { Length: > 0 } resolvedTitle)
+                    allowedTitles.Add(resolvedTitle);
+
+                var primarySeries = TextHelper.ResolvePrimarySeries(group) ?? series;
+                if (
+                    PlexHelper.FindCollectionNfoPath(primarySeries, collectionName ?? string.Empty, group.LocalID, metadataService, fileSystem: fileSystem) is { } nfoPath
+                    && PlexHelper.ParseCollectionNfo(nfoPath, fileSystem, logger)?.Title is { Length: > 0 } nfoTitle
+                )
+                    allowedTitles.Add(nfoTitle);
+            }
+        }
+        return allowedTitles;
+    }
+
     /// <summary>Sets or clears Plex lock flags on the selected metadata fields across matching collections.</summary>
     /// <param name="locked"><c>true</c> to lock fields; <c>false</c> to unlock them.</param>
     /// <param name="selectedFields">Normalized collection metadata field names to update.</param>
@@ -705,27 +783,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
 
             if (filterSeries.Count > 0)
             {
-                var allowedTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                bool isMovieTarget = target.LibraryType == PlexLibraryType.Movie;
-                foreach (var series in filterSeries)
-                {
-                    string? collectionName = plexMetadata.GetCollectionName(series, isMovie: isMovieTarget);
-                    if (!string.IsNullOrWhiteSpace(collectionName))
-                        allowedTitles.Add(collectionName);
-                    if (series.TopLevelGroup is { } group)
-                    {
-                        if (TextHelper.ResolveCollectionTitleFallback(group) is { Length: > 0 } resolvedTitle)
-                            allowedTitles.Add(resolvedTitle);
-
-                        var primarySeries = TextHelper.ResolvePrimarySeries(group) ?? series;
-                        if (
-                            PlexHelper.FindCollectionNfoPath(primarySeries, collectionName ?? string.Empty, group.LocalID, metadataService, fileSystem: fileSystem) is { } nfoPath
-                            && PlexHelper.ParseCollectionNfo(nfoPath, fileSystem, logger)?.Title is { Length: > 0 } nfoTitle
-                        )
-                            allowedTitles.Add(nfoTitle);
-                    }
-                }
-
+                var allowedTitles = ResolveFilteredCollectionTitles(filterSeries, target.LibraryType == PlexLibraryType.Movie, plexMetadata, metadataService);
                 collections = [.. collections.Where(collection => !string.IsNullOrWhiteSpace(collection.Title) && allowedTitles.Contains(collection.Title))];
             }
 

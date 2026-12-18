@@ -1,6 +1,5 @@
 using Shoko.Abstractions.Actions;
 using Shoko.Abstractions.ScheduledActions;
-using ShokoRelay.Services;
 
 namespace ShokoRelay.Actions.Scheduled;
 

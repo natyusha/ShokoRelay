@@ -1,6 +1,5 @@
 using Shoko.Abstractions.FileSystem;
 using Shoko.Abstractions.Video.Services;
-using ShokoRelay.Services;
 
 namespace ShokoRelay.AnimeThemes;
 

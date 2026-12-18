@@ -8,7 +8,7 @@ namespace ShokoRelay.Services;
 /// <param name="plexClient">Plex client.</param>
 /// <param name="plexCollections">Plex collection service.</param>
 /// <param name="metadataService">Shoko metadata service.</param>
-/// <param name="mapper">Plex metadata mapper.</param>
+/// <param name="plexMetadata">Plex metadata mapper.</param>
 /// <param name="videoService">Shoko video service.</param>
 /// <param name="fileSystem">Shoko file system service.</param>
 /// <param name="configProvider">Configuration provider.</param>
@@ -17,7 +17,7 @@ public partial class CollectionService(
     PlexClient plexClient,
     PlexCollections plexCollections,
     IMetadataService metadataService,
-    PlexMetadata mapper,
+    PlexMetadata plexMetadata,
     IVideoService videoService,
     IFileSystem fileSystem,
     ConfigProvider configProvider,
@@ -245,7 +245,7 @@ public partial class CollectionService(
                     {
                         if (!groupCollectionInfoCache.TryGetValue(targetSeries.TopLevelGroupID, out var cachedInfo))
                         {
-                            string? baseGroupName = mapper.GetGroupCollectionName(targetSeries.TopLevelGroupID, applyNfoOverride: false);
+                            string? baseGroupName = plexMetadata.GetGroupCollectionName(targetSeries.TopLevelGroupID, applyNfoOverride: false);
                             var group = metadataService.GetShokoGroupByID(targetSeries.TopLevelGroupID);
                             var primarySeries = TextHelper.ResolvePrimarySeries(group) ?? targetSeries;
                             PlexHelper.CollectionNfoData? nfo = null;
@@ -274,7 +274,7 @@ public partial class CollectionService(
                     if (isMovieTarget)
                     {
                         if (!standaloneMovieNameCache.TryGetValue(targetSeries.LocalID, out var movieCollectionName))
-                            standaloneMovieNameCache[targetSeries.LocalID] = movieCollectionName = mapper.GetStandaloneMovieCollectionName(targetSeries, applyNfoOverride: false);
+                            standaloneMovieNameCache[targetSeries.LocalID] = movieCollectionName = plexMetadata.GetStandaloneMovieCollectionName(targetSeries, applyNfoOverride: false);
                         if (!string.IsNullOrEmpty(movieCollectionName))
                         {
                             string? nfoPath = PlexHelper.FindCollectionNfoPath(targetSeries, movieCollectionName, 0, metadataService, globalRoots, fileSystem, seriesRootsCache, directoryFilesCache);
