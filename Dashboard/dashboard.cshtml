@@ -716,7 +716,12 @@
           <section>
             <h3>Metadata</h3>
             <h4>Metadata Refresh Required</h4>
-            <small>Every provider setting that is listed under this section requires a metadata refresh in Plex to take effect.</small>
+            <small>Every provider setting that is listed under this section (except Collection Images / Themes) requires a metadata refresh in Plex to take effect.</small>
+            <h4>Collection Images / Themes</h4>
+            <small>
+              Applied during <b>Generate Collections</b> (and the Plex Automation) rather than a standard metadata refresh. Requires <b>Plex Authentication</b>, with local files in
+              <code>!CollectionMetadata</code> having precedence over primary series fallbacks.
+            </small>
             <h4>Use Shoko Sort Titles</h4>
             <small>
               Formats series and collection sort titles using Shoko's sorting rules (stripping leading articles/punctuation and grouping non-A–Z starts under <code>#</code>) while preserving appended alternate

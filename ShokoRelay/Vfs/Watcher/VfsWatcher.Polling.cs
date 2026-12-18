@@ -289,6 +289,15 @@ public partial class VfsWatcher
                 if (!requiresFullScan && matchedSeries.Count == 0)
                     return;
 
+                if (hasNfoChange)
+                {
+                    if (requiresFullScan)
+                        plexMetadata.ClearCache();
+                    else
+                        foreach (var series in matchedSeries)
+                            plexMetadata.InvalidateCache(series.LocalID);
+                }
+
                 await SyncHelper.SyncLock.WaitAsync(token).ConfigureAwait(false);
                 try
                 {

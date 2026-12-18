@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Shoko.Abstractions.Metadata.Containers;
+using Shoko.Abstractions.Video.Services;
 using static ShokoRelay.Plex.PlexMapping;
 
 namespace ShokoRelay.Plex;
@@ -8,7 +9,9 @@ namespace ShokoRelay.Plex;
 /// <summary>Converts Shoko series/episode/season/movie metadata into Plex-compatible property dictionaries.</summary>
 /// <param name="metadataService">Shoko metadata service.</param>
 /// <param name="configProvider">Configuration provider.</param>
-public partial class PlexMetadata(IMetadataService metadataService, ConfigProvider configProvider)
+/// <param name="videoService">Shoko video service.</param>
+/// <param name="fileSystem">Shoko file system service.</param>
+public partial class PlexMetadata(IMetadataService metadataService, ConfigProvider configProvider, IVideoService videoService, IFileSystem fileSystem)
 {
     #region Series Context
 
@@ -213,8 +216,9 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
 
     /// <summary>Resolves the collection name for a Shoko top-level group when more than one primary series with active videos is present.</summary>
     /// <param name="topLevelGroupId">The Shoko top-level group ID.</param>
+    /// <param name="applyNfoOverride">When <c>true</c>, replaces the Shoko group title with any matching collection <c>.nfo</c> <c>&lt;title&gt;</c> override.</param>
     /// <returns>The resolved group collection title, or <c>null</c> when the group has at most one active primary series.</returns>
-    public string? GetGroupCollectionName(int topLevelGroupId)
+    public string? GetGroupCollectionName(int topLevelGroupId, bool applyNfoOverride = true)
     {
         if (topLevelGroupId <= 0 || metadataService.GetShokoGroupByID(topLevelGroupId) is not { } group)
             return null;
@@ -226,7 +230,19 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
         var primaryIds = new HashSet<int>();
         foreach (var member in groupSeries)
             if (member.Videos.Any(video => !video.IsIgnored) && primaryIds.Add(OverrideHelper.GetPrimary(member.LocalID, metadataService)) && primaryIds.Count > 1)
-                return TextHelper.ResolveCollectionTitle(group) is { Length: > 0 } title ? title : null;
+            {
+                if (TextHelper.ResolveCollectionTitle(group) is not { Length: > 0 } title)
+                    return null;
+
+                if (applyNfoOverride && TextHelper.ResolvePrimarySeries(group) is { } primarySeries)
+                {
+                    string? nfoPath = PlexHelper.FindCollectionNfoPath(primarySeries, title, topLevelGroupId, metadataService, VfsShared.GetManagedFolderPaths(videoService), fileSystem);
+                    if (PlexHelper.ParseCollectionNfo(nfoPath, fileSystem)?.Title is { Length: > 0 } nfoTitle)
+                        return nfoTitle;
+                }
+
+                return title;
+            }
 
         return null;
     }
@@ -234,17 +250,31 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
     /// <summary>Resolves the fallback collection name for a standalone multi-part movie series in a Movie library.</summary>
     /// <param name="movieSeries">The movie series metadata.</param>
     /// <param name="context">Optional pre-resolved series context.</param>
+    /// <param name="applyNfoOverride">When <c>true</c>, replaces the series display title with any matching collection <c>.nfo</c> <c>&lt;title&gt;</c> override.</param>
     /// <returns>The display title if the movie has multiple main episodes; otherwise, <c>null</c>.</returns>
-    public string? GetStandaloneMovieCollectionName(IShokoSeries movieSeries, SeriesContext? context = null) =>
-        MapHelper.IsMovie(movieSeries)
-        && (context?.FileData ?? MapHelper.GetSeriesFileData(movieSeries, metadataService))
-            .Mappings.Where(static mapping => mapping.PrimaryEpisode.Type == EpisodeType.Episode)
-            .Select(static mapping => mapping.PrimaryEpisode.ID)
-            .Distinct()
-            .Skip(1)
-            .Any()
-            ? (context?.Titles.DisplayTitle ?? movieSeries.GetDisplayTitle())
-            : null;
+    public string? GetStandaloneMovieCollectionName(IShokoSeries movieSeries, SeriesContext? context = null, bool applyNfoOverride = true)
+    {
+        if (
+            !MapHelper.IsMovie(movieSeries)
+            || !(context?.FileData ?? MapHelper.GetSeriesFileData(movieSeries, metadataService))
+                .Mappings.Where(static mapping => mapping.PrimaryEpisode.Type == EpisodeType.Episode)
+                .Select(static mapping => mapping.PrimaryEpisode.ID)
+                .Distinct()
+                .Skip(1)
+                .Any()
+        )
+            return null;
+
+        string? title = context?.Titles.DisplayTitle ?? movieSeries.GetDisplayTitle();
+        if (applyNfoOverride && !string.IsNullOrWhiteSpace(title))
+        {
+            string? nfoPath = PlexHelper.FindCollectionNfoPath(movieSeries, title, 0, metadataService, VfsShared.GetManagedFolderPaths(videoService), fileSystem);
+            if (PlexHelper.ParseCollectionNfo(nfoPath, fileSystem)?.Title is { Length: > 0 } nfoTitle)
+                return nfoTitle;
+        }
+
+        return title;
+    }
 
     #endregion
 

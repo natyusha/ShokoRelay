@@ -177,11 +177,23 @@ public partial class CollectionService
                 continue;
             }
 
+            List<int> themeLookupIds = [];
+            foreach (var collection in collections)
+                if (int.TryParse(collection.RatingKey, out int collectionId) && string.IsNullOrEmpty(collection.Theme))
+                    themeLookupIds.Add(collectionId);
+            Dictionary<int, PlexMetadataItem>? fullCollections =
+                themeLookupIds.Count > 0 ? await plexCollections.GetCollectionMetadataMapAsync(themeLookupIds, target, cancellationToken).ConfigureAwait(false) : null;
+
             foreach (var collection in collections)
             {
                 var metaDir = collection.GetMetadataDirectory();
                 if (string.IsNullOrEmpty(metaDir))
                     continue;
+
+                string? resolvedTheme =
+                    !string.IsNullOrEmpty(collection.Theme) ? collection.Theme
+                    : int.TryParse(collection.RatingKey, out int collectionId) && fullCollections != null && fullCollections.TryGetValue(collectionId, out var fullItem) ? fullItem.Theme
+                    : null;
 
                 foreach (var folder in subFolders)
                 {
@@ -192,7 +204,7 @@ public partial class CollectionService
                     try
                     {
                         var files = fileSystem.GetFileEntries(imagesPath, cancellationToken: cancellationToken).OrderBy(entry => entry.FileStat?.LastWriteTime ?? DateTime.MinValue).ToList();
-                        var filesToDelete = folder == "themes" && string.IsNullOrEmpty(collection.Theme) ? files : (files.Count > 1 ? files.SkipLast(1) : []);
+                        var filesToDelete = folder == "themes" && string.IsNullOrEmpty(resolvedTheme) ? files : (files.Count > 1 ? files.SkipLast(1) : []);
                         foreach (var file in filesToDelete)
                             try
                             {
@@ -391,7 +403,7 @@ public partial class CollectionService
     /// <param name="themePath">Resolved local theme MP3 path, or <c>null</c> if none exists.</param>
     /// <param name="fallbackThemeUrl">Optional Plex theme music URL fallback when <paramref name="themePath"/> is absent.</param>
     /// <param name="themeCacheKey">Cache key storing the last uploaded theme path or URL.</param>
-    /// <param name="preloadedLockedFields">Optional pre-fetched locked field names for this collection.</param>
+    /// <param name="preloadedFullMetadata">Optional pre-fetched full metadata item for this collection.</param>
     /// <param name="isNewCollection">Whether the collection was just created during this run.</param>
     /// <param name="cache">Mutable upload cache dictionary.</param>
     /// <param name="uploadedDetails">Target list for recording uploaded theme details.</param>
@@ -412,7 +424,7 @@ public partial class CollectionService
         string? themePath,
         string? fallbackThemeUrl,
         string themeCacheKey,
-        IReadOnlySet<string>? preloadedLockedFields,
+        PlexMetadataItem? preloadedFullMetadata,
         bool isNewCollection,
         Dictionary<string, string> cache,
         List<CollectionUploadDetail> uploadedDetails,
@@ -425,15 +437,20 @@ public partial class CollectionService
         int lockedFieldsSkipped = 0;
         bool hadLockedField = false;
         bool cacheModified = false;
-        bool plexHasTheme = !string.IsNullOrEmpty(plexCollection?.Theme);
         bool hasMetadataUpdate = updateTitle != null || updateSortTitle != null || updateSummary != null || updateContentRating != null;
         bool needsThemeCheck = !string.IsNullOrEmpty(themePath) || !string.IsNullOrEmpty(fallbackThemeUrl) || cache.ContainsKey(themeCacheKey);
 
-        IReadOnlySet<string>? lockedFields = null;
-        if (!dryRun && collectionId > 0 && (hasMetadataUpdate || needsThemeCheck))
-            lockedFields = isNewCollection
-                ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                : preloadedLockedFields ?? await plexCollections.GetCollectionLockedFieldsAsync(collectionId, target, cancellationToken).ConfigureAwait(false);
+        PlexMetadataItem? fullMetadata = preloadedFullMetadata;
+        if (!dryRun && !isNewCollection && fullMetadata == null && collectionId > 0 && (hasMetadataUpdate || needsThemeCheck))
+            fullMetadata = await plexCollections.GetCollectionMetadataAsync(collectionId, target, cancellationToken).ConfigureAwait(false);
+
+        PlexMetadataItem? effectiveCollection = fullMetadata ?? plexCollection;
+        bool plexHasTheme = !string.IsNullOrEmpty(effectiveCollection?.Theme);
+        if (updateContentRating == null && !string.IsNullOrEmpty(effectiveCollection?.ContentRating))
+            updateContentRating = string.Empty;
+
+        IReadOnlySet<string>? lockedFields =
+            !dryRun && collectionId > 0 && (hasMetadataUpdate || needsThemeCheck) ? (isNewCollection ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : fullMetadata?.GetLockedFieldNames()) : null;
 
         if (!dryRun && collectionId > 0 && hasMetadataUpdate)
         {

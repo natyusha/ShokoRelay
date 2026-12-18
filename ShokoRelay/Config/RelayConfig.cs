@@ -263,20 +263,20 @@ public class RelayConfig
     [DefaultValue(true)]
     public bool CompanyListings { get; set; } = true;
 
-    /// <summary>Whether to set the group poster as the Plex collection poster.</summary>
-    [Display(Name = "Collection Images", Description = "Enable to apply the primary series images in a Shoko group to Plex collections")]
-    [DefaultValue(true)]
-    public bool CollectionImages { get; set; } = true;
-
-    /// <summary>Whether to apply the primary series' Theme.mp3 or Plex theme music URL as the Plex collection theme fallback.</summary>
-    [Display(Name = "Collection Themes", Description = "Enable to apply the primary series theme song in a Shoko group to Plex collections")]
-    [DefaultValue(false)]
-    public bool CollectionThemes { get; set; } = false;
-
     /// <summary>Whether to grab theme music from Plex servers.</summary>
     [Display(Name = "Plex Theme Music", Description = "Enable to grab theme music files from Plex using TheTVDB IDs")]
     [DefaultValue(true)]
     public bool PlexThemeMusic { get; set; } = true;
+
+    /// <summary>Whether to apply the primary series' Theme.mp3 or Plex theme music URL as the Plex collection theme fallback.</summary>
+    [Display(Name = "Collection Theme Music", Description = "Enable to apply the primary series theme song in a Shoko group to Plex collections")]
+    [DefaultValue(true)]
+    public bool CollectionThemes { get; set; } = true;
+
+    /// <summary>Whether to set the group poster as the Plex collection poster.</summary>
+    [Display(Name = "Collection Images", Description = "Enable to apply the primary series images in a Shoko group to Plex collections")]
+    [DefaultValue(true)]
+    public bool CollectionImages { get; set; } = true;
 
     /// <summary>Whether to prefer TMDB titles for grouped episodes.</summary>
     [Display(Name = "TMDB Episode Group Names", Description = "Enable to prefer TMDB titles for grouped episodes, which often fixes duped titles")]
