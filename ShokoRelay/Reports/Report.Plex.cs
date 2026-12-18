@@ -128,6 +128,11 @@ public static partial class Report
             stats["Themes Uploaded"] = result.ThemesUploaded;
             stats["Themes Already Uploaded"] = result.ThemesAlreadyUploaded;
         }
+        if ((Settings.CollectionThemes && Settings.PlexThemeMusic) || result.ThemeUrlsAttempted > 0 || result.ThemeUrlsAlreadyApplied > 0)
+        {
+            stats["Plex Theme URLs Attempted"] = result.ThemeUrlsAttempted;
+            stats["Plex Theme URLs Cached"] = result.ThemeUrlsAlreadyApplied;
+        }
         stats["Empty Collections Deleted"] = result.DeletedEmptyCollections;
         stats["Errors"] = result.Errors;
 
@@ -156,6 +161,7 @@ public static partial class Report
                 $"Series={library.Processed}, Collections={library.TotalCollections}, Assigned={library.Created}, "
                 + $"Uploaded={library.Uploaded}, AlreadyUploaded={library.AlreadyUploaded}"
                 + (library.ThemesUploaded > 0 || library.ThemesAlreadyUploaded > 0 ? $", Themes={library.ThemesUploaded}/{library.ThemesUploaded + library.ThemesAlreadyUploaded}" : "")
+                + (library.ThemeUrlsAttempted > 0 || library.ThemeUrlsAlreadyApplied > 0 ? $", ThemeURLs={library.ThemeUrlsAttempted}/{library.ThemeUrlsAttempted + library.ThemeUrlsAlreadyApplied}" : "")
                 + $", Deleted={library.DeletedEmptyCollections}"
                 + (library.Errors > 0 ? $", Errors={library.Errors}" : "")
         );
@@ -175,7 +181,11 @@ public static partial class Report
                     .UploadedDetails.Where(upload => upload.IsMovie == isMovie)
                     .OrderBy(upload => upload.TargetTitle)
                     .ThenBy(upload => upload.CollectionName)
-                    .Select(upload => $"  UPLOADED: [{upload.TargetTitle}] Applied {upload.Label} for collection -> {upload.CollectionName} (RatingKey: {upload.RatingKey})")
+                    .Select(upload =>
+                        upload.IsThemeUrl
+                            ? $"  ATTEMPTED: [{upload.TargetTitle}] Attempted theme from tvthemes.plexapp.com for collection -> {upload.CollectionName} (RatingKey: {upload.RatingKey})"
+                            : $"  UPLOADED: [{upload.TargetTitle}] Applied {upload.Label} for collection -> {upload.CollectionName} (RatingKey: {upload.RatingKey})"
+                    )
             );
             sectionLines.AddRange(
                 result

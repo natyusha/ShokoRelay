@@ -14,13 +14,14 @@ namespace ShokoRelay.Plex;
 /// <param name="IsMovie">Whether the target library is a movie library.</param>
 public sealed record CollectionAssignmentDetail(string TargetTitle, int SectionId, string CollectionName, int SeriesId, int RatingKey, bool IsMovie);
 
-/// <summary>Details of a collection artwork upload operation.</summary>
+/// <summary>Details of a collection artwork or theme upload operation.</summary>
 /// <param name="TargetTitle">Title of the Plex target section.</param>
 /// <param name="IsMovie">Whether the target library is a movie library.</param>
-/// <param name="Label">Artwork label (poster, backdrop, logo, square art).</param>
+/// <param name="Label">Asset label (poster, backdrop, logo, square art, theme).</param>
 /// <param name="CollectionName">Name of the collection.</param>
 /// <param name="RatingKey">Plex collection rating key.</param>
-public sealed record CollectionUploadDetail(string TargetTitle, bool IsMovie, string Label, string CollectionName, int RatingKey);
+/// <param name="IsThemeUrl">Whether this entry represents an attempted external Plex theme URL rather than a local file upload.</param>
+public sealed record CollectionUploadDetail(string TargetTitle, bool IsMovie, string Label, string CollectionName, int RatingKey, bool IsThemeUrl = false);
 
 /// <summary>Details of a collection deletion operation.</summary>
 /// <param name="TargetTitle">Title of the Plex target section.</param>

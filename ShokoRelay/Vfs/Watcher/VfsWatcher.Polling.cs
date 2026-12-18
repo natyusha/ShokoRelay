@@ -338,17 +338,17 @@ public partial class VfsWatcher
 
     /// <summary>Attempts to map changed <c>!CollectionMetadata</c> filenames back to their owning Shoko groups' primary series.</summary>
     /// <param name="metadataPaths">Changed metadata file paths.</param>
-    /// <param name="requiresFullScan">Outputs <c>true</c> if any file could represent a smart collection, NFO-renamed collection, or unmatched group name.</param>
+    /// <param name="requiresFullScan">Outputs <c>true</c> if any file could represent a smart collection or unmatched collection name.</param>
     /// <returns>Distinct primary series belonging to matched Shoko groups.</returns>
     private List<IShokoSeries> ResolveSeriesForCollectionMetadata(IEnumerable<string> metadataPaths, out bool requiresFullScan)
     {
         requiresFullScan = false;
         var matchedSeries = new Dictionary<int, IShokoSeries>();
         var groups = metadataService.GetAllShokoGroups()?.ToList() ?? [];
+        Dictionary<string, IShokoGroup>? nfoTitleGroups = null;
 
-        foreach (var path in metadataPaths)
+        IShokoGroup? ResolveGroupByBaseName(string baseName)
         {
-            string baseName = PlexHelper.StripCollectionMetadataSuffix(Path.GetFileNameWithoutExtension(path), Path.GetExtension(path));
             string? normalizedKey = PlexHelper.NormalizeCollectionKey(baseName);
             bool isExplicitPrefixedId = baseName.StartsWith(PlexConstants.CollectionPrefix, StringComparison.OrdinalIgnoreCase);
             IShokoGroup? matchedGroup = null;
@@ -359,6 +359,35 @@ public partial class VfsWatcher
 
             if (matchedGroup == null && !isExplicitPrefixedId && int.TryParse(baseName, out int bareGroupId) && bareGroupId > 0)
                 matchedGroup = metadataService.GetShokoGroupByID(bareGroupId);
+
+            return matchedGroup;
+        }
+
+        Dictionary<string, IShokoGroup> GetNfoTitleGroupMap()
+        {
+            if (nfoTitleGroups != null)
+                return nfoTitleGroups;
+
+            nfoTitleGroups = new Dictionary<string, IShokoGroup>(StringComparer.Ordinal);
+            var nfoOptions = new FileSystemListingOptions { Extensions = [".nfo"] };
+            foreach (var (_, entries) in fileSystem.GetFileEntriesByDirectory(VfsShared.GetCollectionMetadataDirectories(videoService, onlyVfsEnabled: true), nfoOptions))
+            foreach (var entry in entries)
+                if (
+                    PlexHelper.ParseCollectionNfo(entry.Path, fileSystem)?.Title is { Length: > 0 } nfoTitle
+                    && PlexHelper.NormalizeCollectionKey(nfoTitle) is { } titleKey
+                    && ResolveGroupByBaseName(Path.GetFileNameWithoutExtension(entry.Name)) is { } nfoGroup
+                )
+                    nfoTitleGroups.TryAdd(titleKey, nfoGroup);
+
+            return nfoTitleGroups;
+        }
+
+        foreach (var path in metadataPaths)
+        {
+            string baseName = PlexHelper.StripCollectionMetadataSuffix(Path.GetFileNameWithoutExtension(path), Path.GetExtension(path));
+            IShokoGroup? matchedGroup = ResolveGroupByBaseName(baseName);
+            if (matchedGroup == null && PlexHelper.NormalizeCollectionKey(baseName) is { } normalizedKey)
+                GetNfoTitleGroupMap().TryGetValue(normalizedKey, out matchedGroup);
 
             if (matchedGroup == null)
             {
