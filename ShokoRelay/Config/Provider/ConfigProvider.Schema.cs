@@ -129,7 +129,7 @@ public partial class ConfigProvider
         || previous.Advanced.VfsGenerationMode != current.Advanced.VfsGenerationMode
         || !string.Equals(previous.Advanced.FolderExclusions, current.Advanced.FolderExclusions, StringComparison.Ordinal)
         || !string.Equals(previous.Advanced.ManagedFolderExclusions, current.Advanced.ManagedFolderExclusions, StringComparison.Ordinal)
-        || !string.Equals(previous.Advanced.CollectionImagesRootPath, current.Advanced.CollectionImagesRootPath, StringComparison.Ordinal)
+        || !string.Equals(previous.Advanced.CollectionMetadataRootPath, current.Advanced.CollectionMetadataRootPath, StringComparison.Ordinal)
         || !string.Equals(previous.Advanced.AnimeThemesRootPath, current.Advanced.AnimeThemesRootPath, StringComparison.Ordinal)
         || !string.Equals(previous.Advanced.VfsRootPath, current.Advanced.VfsRootPath, StringComparison.Ordinal)
         || !string.Equals(previous.Advanced.MovieVfsRootPath, current.Advanced.MovieVfsRootPath, StringComparison.Ordinal);

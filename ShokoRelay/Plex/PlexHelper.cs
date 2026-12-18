@@ -1,3 +1,6 @@
+using System.Xml;
+using System.Xml.Linq;
+
 namespace ShokoRelay.Plex;
 
 /// <summary>Miscellaneous utility routines used by Plex-facing code.</summary>
@@ -76,10 +79,31 @@ public static partial class PlexHelper
         .. PlexConstants.CollectionImageConfigs.SelectMany(static config => config.Suffixes).Where(static suffix => !string.IsNullOrEmpty(suffix)).OrderByDescending(static suffix => suffix.Length),
     ];
 
+    /// <summary>Allowed filename suffixes for local collection theme audio files in lookup priority order.</summary>
+    public static readonly string[] CollectionThemeSuffixes = ["-theme", ""];
+
     /// <summary>Normalizes directory separators to forward slashes and trims trailing slashes for Plex-compatible path comparison.</summary>
     /// <param name="path">The filesystem path to normalize.</param>
     /// <returns>A normalized path string.</returns>
     public static string NormalizePathForPlex(string? path) => string.IsNullOrWhiteSpace(path) ? string.Empty : path.Replace('\\', '/').TrimEnd('/');
+
+    /// <summary>Determines whether a file extension belongs to a supported <c>!CollectionMetadata</c> asset (artwork, <c>.mp3</c>, or <c>.nfo</c>).</summary>
+    /// <param name="extension">The file extension including its leading dot.</param>
+    /// <returns><c>true</c> if the extension is supported; otherwise, <c>false</c>.</returns>
+    public static bool IsCollectionMetadataExtension(string? extension) =>
+        !string.IsNullOrEmpty(extension)
+        && (PlexConstants.LocalMediaAssets.Artwork.ContainsKey(extension) || extension.Equals(".mp3", StringComparison.OrdinalIgnoreCase) || extension.Equals(".nfo", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Strips any known collection asset suffix (such as <c>-poster</c>, <c>-logo</c>, or <c>-theme</c>) based on the file extension.</summary>
+    /// <param name="baseName">The filename without extension.</param>
+    /// <param name="extension">The file extension including its leading dot.</param>
+    /// <returns>The trimmed base collection name or ID without its asset suffix.</returns>
+    public static string StripCollectionMetadataSuffix(string baseName, string? extension) =>
+        string.Equals(extension, ".nfo", StringComparison.OrdinalIgnoreCase) ? baseName.Trim()
+        : string.Equals(extension, ".mp3", StringComparison.OrdinalIgnoreCase)
+            ? baseName.EndsWith("-theme", StringComparison.OrdinalIgnoreCase) ? baseName[..^6].Trim()
+                : baseName.Trim()
+        : StripCollectionImageSuffix(baseName);
 
     /// <summary>Strips any known collection artwork suffix (such as <c>-poster</c> or <c>-logo</c>) from a filename base.</summary>
     /// <param name="baseName">The filename without extension.</param>
@@ -123,40 +147,97 @@ public static partial class PlexHelper
 
     #endregion
 
-    #region Poster Discovery
+    #region Collection Assets
 
-    /// <summary>Locate a local custom image for a collection by matching against its name or ID across active roots, considering optional suffixes.</summary>
+    /// <summary>Parsed metadata overrides from a collection <c>.nfo</c> XML file.</summary>
+    /// <param name="Title">Optional overridden collection display title.</param>
+    /// <param name="Summary">Optional collection description.</param>
+    /// <param name="ContentRating">Optional collection content rating (<c>&lt;mpaa&gt;</c>).</param>
+    public sealed record CollectionNfoData(string? Title, string? Summary, string? ContentRating);
+
+    /// <summary>Parses a collection <c>.nfo</c> XML file for <c>&lt;title&gt;</c>, <c>&lt;plot&gt;</c>, and <c>&lt;mpaa&gt;</c> overrides.</summary>
+    /// <param name="nfoPath">The local filesystem path to the <c>.nfo</c> file.</param>
+    /// <param name="fileSystem">Optional Shoko file system service for long-path-safe file access.</param>
+    /// <param name="logger">Optional logger for warning on malformed XML files.</param>
+    /// <returns>The parsed <see cref="CollectionNfoData"/> when at least one supported field is populated; otherwise, <c>null</c>.</returns>
+    public static CollectionNfoData? ParseCollectionNfo(string? nfoPath, IFileSystem? fileSystem = null, ILogger? logger = null)
+    {
+        if (string.IsNullOrWhiteSpace(nfoPath))
+            return null;
+
+        try
+        {
+            if (!(fileSystem?.FileExists(nfoPath) ?? File.Exists(nfoPath)))
+                return null;
+
+            using Stream stream =
+                fileSystem != null
+                    ? fileSystem.OpenFile(nfoPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)
+                    : new FileStream(nfoPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var xmlReader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            var document = XDocument.Load(xmlReader);
+            var root = document.Root;
+            if (root == null || !string.Equals(root.Name.LocalName, "collection", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            string? ReadElement(string elementName)
+            {
+                var value = root.Elements().FirstOrDefault(element => string.Equals(element.Name.LocalName, elementName, StringComparison.OrdinalIgnoreCase))?.Value;
+                return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+            }
+
+            string? title = ReadElement("title");
+            string? summary = ReadElement("plot");
+            string? contentRating = ReadElement("mpaa");
+            return title == null && summary == null && contentRating == null ? null : new CollectionNfoData(title, summary, contentRating);
+        }
+        catch (Exception exception)
+        {
+            logger?.LogWarning(exception, "PlexHelper: Failed to parse collection NFO '{Path}'", nfoPath);
+            return null;
+        }
+    }
+
+    /// <summary>Locate a local custom asset for a collection by matching against its name, optional alternate name, or ID across active roots.</summary>
     /// <param name="series">Optional Shoko series to restrict the root path search to.</param>
     /// <param name="collectionName">The collection name.</param>
     /// <param name="collectionId">The collection ID.</param>
-    /// <param name="suffixes">The allowed filename suffixes for this image type.</param>
+    /// <param name="suffixes">The allowed filename suffixes in lookup priority order.</param>
+    /// <param name="isAllowedExtension">Predicate evaluating whether a candidate file extension is valid.</param>
     /// <param name="metadataService">Metadata service used to resolve roots.</param>
     /// <param name="globalRoots">Optional pre-resolved list of active VFS root directories.</param>
     /// <param name="fileSystem">Optional Shoko file system service for long-path-safe directory lookups.</param>
     /// <param name="seriesRootsCache">Optional per-run cache mapping series IDs to their resolved import roots.</param>
-    /// <param name="directoryFilesCache">Optional per-run cache mapping collection image directories to their file paths.</param>
-    /// <returns>Path to poster file or null.</returns>
-    public static string? FindCollectionImagePath(
+    /// <param name="directoryFilesCache">Optional per-run cache mapping collection metadata directories to their file paths.</param>
+    /// <param name="alternateName">Optional alternate collection title (e.g. original Shoko group title when overridden by an NFO).</param>
+    /// <returns>Path to the matched asset file or <c>null</c>.</returns>
+    public static string? FindCollectionAssetPath(
         IShokoSeries? series,
         string collectionName,
         int collectionId,
         string[] suffixes,
+        Func<string, bool> isAllowedExtension,
         IMetadataService metadataService,
         IReadOnlyList<string>? globalRoots = null,
         IFileSystem? fileSystem = null,
         IDictionary<int, IReadOnlyList<string>>? seriesRootsCache = null,
-        IDictionary<string, string[]>? directoryFilesCache = null
+        IDictionary<string, string[]>? directoryFilesCache = null,
+        string? alternateName = null
     )
     {
         string? normalizedTitle = NormalizeCollectionKey(collectionName);
+        string? normalizedAlternate = NormalizeCollectionKey(alternateName);
+        if (string.Equals(normalizedAlternate, normalizedTitle, StringComparison.Ordinal))
+            normalizedAlternate = null;
+
         int groupId = series?.TopLevelGroupID ?? 0;
-        if (string.IsNullOrWhiteSpace(normalizedTitle) && collectionId <= 0 && groupId <= 0)
+        if (string.IsNullOrWhiteSpace(normalizedTitle) && string.IsNullOrWhiteSpace(normalizedAlternate) && collectionId <= 0 && groupId <= 0)
             return null;
 
-        string? absolutePostersPath = VfsShared.ResolveCollectionImagesAbsolutePath();
-        List<string> posterDirs;
-        if (absolutePostersPath != null)
-            posterDirs = [absolutePostersPath];
+        string? absoluteMetadataPath = VfsShared.ResolveCollectionMetadataAbsolutePath();
+        List<string> metadataDirs;
+        if (absoluteMetadataPath != null)
+            metadataDirs = [absoluteMetadataPath];
         else
         {
             IReadOnlyList<string> roots =
@@ -171,46 +252,85 @@ public static partial class PlexHelper
             if (roots.Count == 0)
                 return null;
 
-            string postersFolderName = VfsShared.ResolveCollectionImagesFolderName();
-            posterDirs = [.. roots.Select(root => Path.Combine(root, postersFolderName))];
+            string metadataFolderName = VfsShared.ResolveCollectionMetadataFolderName();
+            metadataDirs = [.. roots.Select(root => Path.Combine(root, metadataFolderName))];
         }
 
-        foreach (var postersPath in posterDirs)
+        foreach (var metadataDir in metadataDirs)
         {
             string[] files;
-            if (directoryFilesCache != null && directoryFilesCache.TryGetValue(postersPath, out var cachedFiles))
+            if (directoryFilesCache != null && directoryFilesCache.TryGetValue(metadataDir, out var cachedFiles))
                 files = cachedFiles;
             else
             {
-                if (fileSystem != null ? !fileSystem.DirectoryExists(postersPath) : !Directory.Exists(postersPath))
+                if (fileSystem != null ? !fileSystem.DirectoryExists(metadataDir) : !Directory.Exists(metadataDir))
                 {
-                    directoryFilesCache?[postersPath] = [];
+                    directoryFilesCache?[metadataDir] = [];
                     continue;
                 }
-                files = fileSystem != null ? fileSystem.GetFilePaths(postersPath) : [.. Directory.EnumerateFiles(postersPath)];
-                directoryFilesCache?[postersPath] = files;
+                files = fileSystem != null ? fileSystem.GetFilePaths(metadataDir) : [.. Directory.EnumerateFiles(metadataDir)];
+                directoryFilesCache?[metadataDir] = files;
             }
 
+            foreach (var suffix in suffixes)
             foreach (var file in files)
             {
                 string extension = Path.GetExtension(file);
-                if (string.IsNullOrWhiteSpace(extension) || !PlexConstants.LocalMediaAssets.Artwork.ContainsKey(extension))
+                if (string.IsNullOrWhiteSpace(extension) || !isAllowedExtension(extension))
                     continue;
                 string baseName = Path.GetFileNameWithoutExtension(file);
                 if (string.IsNullOrWhiteSpace(baseName))
                     continue;
 
-                foreach (var suffix in suffixes)
-                    if (
-                        IsIdMatch(baseName, collectionId, suffix)
-                        || (!string.IsNullOrWhiteSpace(normalizedTitle) && IsNameMatch(baseName, normalizedTitle, suffix))
-                        || (series != null && IsIdMatch(baseName, groupId, suffix))
-                    )
-                        return file;
+                if (
+                    IsIdMatch(baseName, collectionId, suffix)
+                    || (!string.IsNullOrWhiteSpace(normalizedTitle) && IsNameMatch(baseName, normalizedTitle, suffix))
+                    || (!string.IsNullOrWhiteSpace(normalizedAlternate) && IsNameMatch(baseName, normalizedAlternate, suffix))
+                    || (series != null && IsIdMatch(baseName, groupId, suffix))
+                )
+                    return file;
             }
         }
         return null;
     }
+
+    /// <summary>Locate a local custom image for a collection by matching against its name or ID across active roots, considering optional suffixes.</summary>
+    /// <param name="series">Optional Shoko series to restrict the root path search to.</param>
+    /// <param name="collectionName">The collection name.</param>
+    /// <param name="collectionId">The collection ID.</param>
+    /// <param name="suffixes">The allowed filename suffixes for this image type.</param>
+    /// <param name="metadataService">Metadata service used to resolve roots.</param>
+    /// <param name="globalRoots">Optional pre-resolved list of active VFS root directories.</param>
+    /// <param name="fileSystem">Optional Shoko file system service for long-path-safe directory lookups.</param>
+    /// <param name="seriesRootsCache">Optional per-run cache mapping series IDs to their resolved import roots.</param>
+    /// <param name="directoryFilesCache">Optional per-run cache mapping collection metadata directories to their file paths.</param>
+    /// <param name="alternateName">Optional alternate collection title.</param>
+    /// <returns>Path to poster file or null.</returns>
+    public static string? FindCollectionImagePath(
+        IShokoSeries? series,
+        string collectionName,
+        int collectionId,
+        string[] suffixes,
+        IMetadataService metadataService,
+        IReadOnlyList<string>? globalRoots = null,
+        IFileSystem? fileSystem = null,
+        IDictionary<int, IReadOnlyList<string>>? seriesRootsCache = null,
+        IDictionary<string, string[]>? directoryFilesCache = null,
+        string? alternateName = null
+    ) =>
+        FindCollectionAssetPath(
+            series,
+            collectionName,
+            collectionId,
+            suffixes,
+            static extension => PlexConstants.LocalMediaAssets.Artwork.ContainsKey(extension),
+            metadataService,
+            globalRoots,
+            fileSystem,
+            seriesRootsCache,
+            directoryFilesCache,
+            alternateName
+        );
 
     /// <summary>Locate a local collection image by matching against a Shoko group ID or group title.</summary>
     /// <param name="series">The Shoko series metadata.</param>
@@ -219,7 +339,7 @@ public static partial class PlexHelper
     /// <param name="metadataService">Metadata service used for root and override resolution.</param>
     /// <param name="fileSystem">Optional Shoko file system service for long-path-safe directory lookups.</param>
     /// <param name="seriesRootsCache">Optional per-run cache mapping series IDs to their resolved import roots.</param>
-    /// <param name="directoryFilesCache">Optional per-run cache mapping collection image directories to their file paths.</param>
+    /// <param name="directoryFilesCache">Optional per-run cache mapping collection metadata directories to their file paths.</param>
     /// <returns>Path to poster or null.</returns>
     public static string? FindCollectionImagePathByGroup(
         IShokoSeries series,
@@ -229,19 +349,162 @@ public static partial class PlexHelper
         IFileSystem? fileSystem = null,
         IDictionary<int, IReadOnlyList<string>>? seriesRootsCache = null,
         IDictionary<string, string[]>? directoryFilesCache = null
+    )
+    {
+        if (series == null || groupId <= 0)
+            return null;
+
+        string baseName = TextHelper.ResolveCollectionTitleFallback(series.TopLevelGroup) ?? string.Empty;
+        string? nfoPath = FindCollectionNfoPath(series, baseName, groupId, metadataService, fileSystem: fileSystem, seriesRootsCache: seriesRootsCache, directoryFilesCache: directoryFilesCache);
+        string? nfoTitle = ParseCollectionNfo(nfoPath, fileSystem)?.Title;
+        return FindCollectionImagePath(
+            series,
+            baseName,
+            groupId,
+            [suffix],
+            metadataService,
+            fileSystem: fileSystem,
+            seriesRootsCache: seriesRootsCache,
+            directoryFilesCache: directoryFilesCache,
+            alternateName: nfoTitle
+        );
+    }
+
+    /// <summary>Locate a local collection <c>.nfo</c> file by matching against the collection name or ID across active roots.</summary>
+    /// <param name="series">Optional Shoko series to restrict the root path search to.</param>
+    /// <param name="collectionName">The collection name.</param>
+    /// <param name="collectionId">The collection ID.</param>
+    /// <param name="metadataService">Metadata service used to resolve roots.</param>
+    /// <param name="globalRoots">Optional pre-resolved list of active VFS root directories.</param>
+    /// <param name="fileSystem">Optional Shoko file system service.</param>
+    /// <param name="seriesRootsCache">Optional per-run cache mapping series IDs to their resolved import roots.</param>
+    /// <param name="directoryFilesCache">Optional per-run cache mapping collection metadata directories to their file paths.</param>
+    /// <returns>Path to the <c>.nfo</c> file or <c>null</c>.</returns>
+    public static string? FindCollectionNfoPath(
+        IShokoSeries? series,
+        string collectionName,
+        int collectionId,
+        IMetadataService metadataService,
+        IReadOnlyList<string>? globalRoots = null,
+        IFileSystem? fileSystem = null,
+        IDictionary<int, IReadOnlyList<string>>? seriesRootsCache = null,
+        IDictionary<string, string[]>? directoryFilesCache = null
     ) =>
-        series == null || groupId <= 0
-            ? null
-            : FindCollectionImagePath(
-                series,
-                TextHelper.ResolveCollectionTitleFallback(series.TopLevelGroup) ?? string.Empty,
-                groupId,
-                [suffix],
-                metadataService,
-                fileSystem: fileSystem,
-                seriesRootsCache: seriesRootsCache,
-                directoryFilesCache: directoryFilesCache
-            );
+        FindCollectionAssetPath(
+            series,
+            collectionName,
+            collectionId,
+            [""],
+            static extension => extension.Equals(".nfo", StringComparison.OrdinalIgnoreCase),
+            metadataService,
+            globalRoots,
+            fileSystem,
+            seriesRootsCache,
+            directoryFilesCache
+        );
+
+    /// <summary>Locate a local collection theme <c>.mp3</c> file (with or without <c>-theme</c>) across active roots.</summary>
+    /// <param name="series">Optional Shoko series to restrict the root path search to.</param>
+    /// <param name="collectionName">The collection name.</param>
+    /// <param name="collectionId">The collection ID.</param>
+    /// <param name="metadataService">Metadata service used to resolve roots.</param>
+    /// <param name="globalRoots">Optional pre-resolved list of active VFS root directories.</param>
+    /// <param name="fileSystem">Optional Shoko file system service.</param>
+    /// <param name="seriesRootsCache">Optional per-run cache mapping series IDs to their resolved import roots.</param>
+    /// <param name="directoryFilesCache">Optional per-run cache mapping collection metadata directories to their file paths.</param>
+    /// <param name="alternateName">Optional alternate collection title.</param>
+    /// <returns>Path to the <c>.mp3</c> file or <c>null</c>.</returns>
+    public static string? FindCollectionThemePath(
+        IShokoSeries? series,
+        string collectionName,
+        int collectionId,
+        IMetadataService metadataService,
+        IReadOnlyList<string>? globalRoots = null,
+        IFileSystem? fileSystem = null,
+        IDictionary<int, IReadOnlyList<string>>? seriesRootsCache = null,
+        IDictionary<string, string[]>? directoryFilesCache = null,
+        string? alternateName = null
+    ) =>
+        FindCollectionAssetPath(
+            series,
+            collectionName,
+            collectionId,
+            CollectionThemeSuffixes,
+            static extension => extension.Equals(".mp3", StringComparison.OrdinalIgnoreCase),
+            metadataService,
+            globalRoots,
+            fileSystem,
+            seriesRootsCache,
+            directoryFilesCache,
+            alternateName
+        );
+
+    /// <summary>Locates the local <c>Theme.mp3</c> file for a Shoko series across its VFS paths or physical source directories, resolving symbolic links to their physical target.</summary>
+    /// <param name="series">The Shoko series metadata.</param>
+    /// <param name="metadataService">Metadata service used for VFS path and active video resolution.</param>
+    /// <param name="fileSystem">Optional Shoko file system service.</param>
+    /// <returns>The resolved physical path to <c>Theme.mp3</c>, or <c>null</c> if none exists.</returns>
+    public static string? FindSeriesThemePath(IShokoSeries? series, IMetadataService metadataService, IFileSystem? fileSystem = null)
+    {
+        if (series == null)
+            return null;
+
+        bool CheckThemeCandidate(string directory, out string resolvedPath)
+        {
+            foreach (var fileName in new[] { "Theme.mp3", "theme.mp3" })
+            {
+                string candidate = Path.Combine(directory, fileName);
+                resolvedPath = candidate;
+                if (fileSystem != null)
+                {
+                    if (fileSystem.GetFileStat(candidate) is null)
+                        continue;
+                    resolvedPath = fileSystem.ResolveSymbolicLink(candidate) ?? candidate;
+                    if (fileSystem.FileExists(resolvedPath))
+                        return true;
+                }
+                else
+                {
+                    if (!File.Exists(candidate))
+                        continue;
+                    resolvedPath = File.ResolveLinkTarget(candidate, returnFinalTarget: true)?.FullName ?? candidate;
+                    if (File.Exists(resolvedPath))
+                        return true;
+                }
+            }
+
+            resolvedPath = string.Empty;
+            return false;
+        }
+
+        foreach (string vfsPath in VfsShared.ResolveSeriesVfsPaths(series, metadataService))
+            if (CheckThemeCandidate(vfsPath, out string resolvedVfsTheme))
+                return resolvedVfsTheme;
+
+        var checkedDirs = new HashSet<string>(VfsShared.PathComparer);
+        foreach (var video in MapHelper.GetActiveVideos(series, metadataService))
+        foreach (var file in video.Files ?? [])
+        {
+            string? importRoot = VfsShared.ResolveImportRootPath(file);
+            string? sourceDir = !string.IsNullOrWhiteSpace(file.Path) ? Path.GetDirectoryName(file.Path) : null;
+            if (string.IsNullOrWhiteSpace(sourceDir))
+                continue;
+
+            if (checkedDirs.Add(sourceDir) && CheckThemeCandidate(sourceDir, out string directTheme))
+                return directTheme;
+
+            if (
+                VfsHelper.IsSeasonSubfolder(Path.GetFileName(sourceDir))
+                && Path.GetDirectoryName(sourceDir) is { Length: > 0 } parentDir
+                && (string.IsNullOrEmpty(importRoot) || !string.Equals(VfsShared.TrimRoot(parentDir), importRoot, VfsShared.PathComparison))
+                && checkedDirs.Add(parentDir)
+                && CheckThemeCandidate(parentDir, out string parentTheme)
+            )
+                return parentTheme;
+        }
+
+        return null;
+    }
 
     #endregion
 

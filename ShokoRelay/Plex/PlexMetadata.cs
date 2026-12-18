@@ -174,10 +174,12 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
     /// <summary>Builds a Plex-compatible metadata dictionary for a Shoko group collection.</summary>
     /// <param name="group">The Shoko group.</param>
     /// <param name="primarySeries">The series providing the artwork.</param>
+    /// <param name="nfoData">Optional parsed <c>.nfo</c> metadata overrides for the collection.</param>
     /// <returns>A dictionary of Plex metadata properties.</returns>
-    public Dictionary<string, object?> MapCollection(IShokoGroup group, ISeries primarySeries)
+    public Dictionary<string, object?> MapCollection(IShokoGroup group, ISeries primarySeries, PlexHelper.CollectionNfoData? nfoData = null)
     {
-        string title = TextHelper.ResolveCollectionTitle(group, primarySeries) ?? $"Group {group.LocalID}";
+        string title = nfoData?.Title ?? TextHelper.ResolveCollectionTitle(group, primarySeries) ?? $"Group {group.LocalID}";
+        string titleSort = nfoData?.Title != null ? (Settings.UseShokoSortTitles ? TextHelper.FormatShokoSortTitle(title) : title) : TextHelper.ResolveCollectionSortTitle(group, primarySeries, title);
         string agentScheme = configProvider.GetEffectiveAgentScheme();
         // csharpier-ignore
         return new()
@@ -190,8 +192,9 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
             ["title"]                 = title,
             ["thumb"]                 = GetCollectionImageUrl(group, primarySeries, ImageEntityType.Primary, Settings.TmdbImageLanguage),
             ["art"]                   = GetCollectionImageUrl(group, primarySeries, ImageEntityType.Backdrop, Settings.TmdbImageLanguage),
-            ["titleSort"]             = TextHelper.ResolveCollectionSortTitle(group, primarySeries, title),
-            ["summary"]               = TextHelper.ResolveCollectionDescription(group, primarySeries),
+            ["contentRating"]         = nfoData?.ContentRating,
+            ["titleSort"]             = titleSort,
+            ["summary"]               = nfoData?.Summary ?? TextHelper.ResolveCollectionDescription(group, primarySeries),
             ["Image"]                 = GenerateCollectionImageArray(group, primarySeries, title, Settings.AddEveryImage, Settings.TmdbImageLanguage), // This is not part of Plex's OpenAPI spec and is a placeholder
         };
     }

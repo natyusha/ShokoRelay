@@ -31,7 +31,7 @@ public partial class VfsWatcher
     /// <summary>Normalized physical managed folder roots excluded from sidecar-to-series fanout.</summary>
     private volatile HashSet<string> _managedRootSet = new(VfsShared.PathComparer);
 
-    /// <summary>Cached normalized <c>!CollectionImages</c> directories for fast event routing.</summary>
+    /// <summary>Cached normalized <c>!CollectionMetadata</c> directories for fast event routing.</summary>
     private volatile List<string> _collectionDirs = [];
 
     /// <summary>Indicates whether the reverse directory index needs to be rebuilt on the next sidecar lookup.</summary>
@@ -84,7 +84,7 @@ public partial class VfsWatcher
 
     #region Sidecar Lifecycle
 
-    /// <summary>Starts filesystem watchers and/or polling tasks for local sidecar and <c>!CollectionImages</c> files.</summary>
+    /// <summary>Starts filesystem watchers and/or polling tasks for local sidecar and <c>!CollectionMetadata</c> files.</summary>
     private void StartSidecarWatcher()
     {
         if (Settings.Advanced.SidecarWatchMode == SidecarWatchMode.Disabled)
@@ -120,7 +120,7 @@ public partial class VfsWatcher
                 TryAttachWatcher(root, includeSubdirectories: true, isCollectionDir: false);
 
             if (
-                VfsShared.ResolveCollectionImagesAbsolutePath() is { } absoluteCollectionDir
+                VfsShared.ResolveCollectionMetadataAbsolutePath() is { } absoluteCollectionDir
                 && fileSystem.DirectoryExists(absoluteCollectionDir)
                 && !nonNestedRoots.Any(root => VfsShared.IsPathUnderDirectory(absoluteCollectionDir, root))
             )
@@ -192,7 +192,7 @@ public partial class VfsWatcher
     /// <summary>Attempts to attach a <see cref="FileSystemWatcher"/> to <paramref name="rootPath"/> while handling OS watch limits gracefully.</summary>
     /// <param name="rootPath">The physical root directory to watch.</param>
     /// <param name="includeSubdirectories">Whether to monitor nested subdirectories recursively.</param>
-    /// <param name="isCollectionDir">Whether the watched root is an external absolute <c>!CollectionImages</c> directory.</param>
+    /// <param name="isCollectionDir">Whether the watched root is an external absolute <c>!CollectionMetadata</c> directory.</param>
     private void TryAttachWatcher(string rootPath, bool includeSubdirectories, bool isCollectionDir)
     {
         if (VfsShared.TrimRoot(rootPath) is not { Length: > 0 } trimmedRoot)
@@ -279,18 +279,17 @@ public partial class VfsWatcher
         EnqueueSeries(seriesIds, invalidateMetadata: true, fromSidecar: true);
     }
 
-    /// <summary>Evaluates an artwork change inside a <c>!CollectionImages</c> directory and triggers a debounced collection refresh.</summary>
-    /// <param name="fullPath">The changed file path inside a <c>!CollectionImages</c> folder.</param>
+    /// <summary>Evaluates a metadata change inside a <c>!CollectionMetadata</c> directory and triggers a debounced collection refresh.</summary>
+    /// <param name="fullPath">The changed file path inside a <c>!CollectionMetadata</c> folder.</param>
     private void OnCollectionWatcherEvent(string fullPath)
     {
         if (Volatile.Read(ref _isRunning) == 0 || string.IsNullOrWhiteSpace(fullPath) || IsSuppressedOrTempPath(fullPath))
             return;
 
-        string extension = Path.GetExtension(fullPath);
-        if (string.IsNullOrEmpty(extension) || !PlexConstants.LocalMediaAssets.Artwork.ContainsKey(extension) || IsPathRecentlyObserved(fullPath))
+        if (!PlexHelper.IsCollectionMetadataExtension(Path.GetExtension(fullPath)) || IsPathRecentlyObserved(fullPath))
             return;
 
-        _pendingCollectionImages[fullPath] = 0;
+        _pendingCollectionMetadata[fullPath] = 0;
         ScheduleDebouncedCollectionSync();
     }
 
@@ -320,13 +319,29 @@ public partial class VfsWatcher
     /// <returns><c>true</c> if the path can affect VFS sidecar links.</returns>
     private bool IsRelevantSidecarPath(string fullPath, bool isDirectory, bool canBeDirectory, RelayConfig settings)
     {
-        if (isDirectory)
-            return true;
-
         string fileName = Path.GetFileName(fullPath);
+        bool HasAttachmentAncestor()
+        {
+            EnsureSidecarDirectoryIndex();
+            for (
+                string? directory = VfsShared.TrimRoot(Path.GetDirectoryName(fullPath));
+                !string.IsNullOrEmpty(directory) && !_managedRootSet.Contains(directory);
+                directory = VfsShared.TrimRoot(Path.GetDirectoryName(directory))
+            )
+                if (Path.GetFileName(directory) is { Length: > 0 } parentName && VfsHelper.IsAttachmentFolder(parentName))
+                    return true;
+            return false;
+        }
+
+        bool IsRelevantDirectoryName() =>
+            VfsHelper.IsAttachmentFolder(fileName) || VfsHelper.IsSeasonSubfolder(fileName) || (settings.Advanced.PlexLocalExtras && VfsHelper.LocalExtraDirRegex().IsMatch(fileName)) || HasAttachmentAncestor();
+
+        if (isDirectory)
+            return IsRelevantDirectoryName();
+
         string extension = Path.GetExtension(fileName);
         if (string.IsNullOrEmpty(extension))
-            return canBeDirectory;
+            return canBeDirectory && IsRelevantDirectoryName();
 
         if (canBeDirectory && VfsHelper.IsAttachmentFolder(fileName))
             return true;
@@ -506,7 +521,7 @@ public partial class VfsWatcher
                     AddDirectorySeries(parentDir, primaryIds);
             }
 
-            _collectionDirs = VfsShared.GetCollectionImageDirectories(videoService, onlyVfsEnabled: true);
+            _collectionDirs = VfsShared.GetCollectionMetadataDirectories(videoService, onlyVfsEnabled: true);
             _managedRootSet = rootSet;
             _dirToSeriesIds = dirMap;
             _dirIndexDirty = false;

@@ -254,11 +254,11 @@ internal static partial class VfsShared
     /// <returns>The sanitized AnimeThemes folder name.</returns>
     public static string ResolveAnimeThemesFolderName(RelayConfig? settings = null) => ResolveFolderName((settings ?? Settings).Advanced.AnimeThemesRootPath, ShokoRelayConstants.FolderAnimeThemesDefault);
 
-    /// <summary>Resolves the collection posters folder name.</summary>
+    /// <summary>Resolves the collection metadata folder name.</summary>
     /// <param name="settings">Optional configuration settings override.</param>
-    /// <returns>The sanitized collection images folder name.</returns>
-    public static string ResolveCollectionImagesFolderName(RelayConfig? settings = null) =>
-        ResolveFolderName((settings ?? Settings).Advanced.CollectionImagesRootPath, ShokoRelayConstants.FolderCollectionImagesDefault);
+    /// <returns>The sanitized collection metadata folder name.</returns>
+    public static string ResolveCollectionMetadataFolderName(RelayConfig? settings = null) =>
+        ResolveFolderName((settings ?? Settings).Advanced.CollectionMetadataRootPath, ShokoRelayConstants.FolderCollectionMetadataDefault);
 
     /// <summary>Resolves the absolute AnimeThemes root directory when <see cref="AdvancedConfig.AnimeThemesRootPath"/> is rooted and hard links are active; otherwise <c>null</c>.</summary>
     /// <param name="settings">Optional configuration settings override.</param>
@@ -280,15 +280,20 @@ internal static partial class VfsShared
     public static List<string> GetAnimeThemesDirectories(IVideoService videoService, bool onlyVfsEnabled = false, bool requireExists = false, IFileSystem? fileSystem = null, RelayConfig? settings = null) =>
         GetRootedOrPerRootDirectories(ResolveAnimeThemesAbsolutePath(settings), ResolveAnimeThemesFolderName(settings), videoService, onlyVfsEnabled, requireExists, fileSystem);
 
-    /// <summary>Returns all active collection image directories across managed folders, or the single configured absolute directory when active.</summary>
+    /// <summary>Returns all active collection metadata directories across managed folders, or the single configured absolute directory when active.</summary>
     /// <param name="videoService">Shoko video service.</param>
     /// <param name="onlyVfsEnabled">When <c>true</c>, restricts per-root lookup to folders eligible for VFS generation.</param>
     /// <param name="requireExists">When <c>true</c>, filters out directories that do not currently exist on disk.</param>
     /// <param name="fileSystem">Optional Shoko file system service for long-path-safe directory checks.</param>
     /// <param name="settings">Optional configuration settings override.</param>
-    /// <returns>A list of distinct collection image directory paths.</returns>
-    public static List<string> GetCollectionImageDirectories(IVideoService videoService, bool onlyVfsEnabled = false, bool requireExists = false, IFileSystem? fileSystem = null, RelayConfig? settings = null) =>
-        GetRootedOrPerRootDirectories(ResolveCollectionImagesAbsolutePath(settings), ResolveCollectionImagesFolderName(settings), videoService, onlyVfsEnabled, requireExists, fileSystem);
+    /// <returns>A list of distinct collection metadata directory paths.</returns>
+    public static List<string> GetCollectionMetadataDirectories(
+        IVideoService videoService,
+        bool onlyVfsEnabled = false,
+        bool requireExists = false,
+        IFileSystem? fileSystem = null,
+        RelayConfig? settings = null
+    ) => GetRootedOrPerRootDirectories(ResolveCollectionMetadataAbsolutePath(settings), ResolveCollectionMetadataFolderName(settings), videoService, onlyVfsEnabled, requireExists, fileSystem);
 
     /// <summary>Returns either a configured absolute directory or the matching subfolder inside each managed folder.</summary>
     /// <param name="absolutePath">Resolved absolute directory path, or <c>null</c> to use per-root subfolders.</param>
@@ -308,12 +313,12 @@ internal static partial class VfsShared
             : [.. GetManagedFolderPaths(videoService, onlyVfsEnabled).Select(root => Path.Combine(root, folderName)).Where(path => !requireExists || DirectoryExists(path)).Distinct(PathComparer)];
     }
 
-    /// <summary>Resolves the absolute Collection Images directory when <see cref="AdvancedConfig.CollectionImagesRootPath"/> is rooted; otherwise <c>null</c>.</summary>
+    /// <summary>Resolves the absolute Collection Metadata directory when <see cref="AdvancedConfig.CollectionMetadataRootPath"/> is rooted; otherwise <c>null</c>.</summary>
     /// <param name="settings">Optional configuration settings override.</param>
-    /// <returns>The normalized absolute Collection Images path, or <c>null</c> when per-root folder mode applies.</returns>
-    public static string? ResolveCollectionImagesAbsolutePath(RelayConfig? settings = null)
+    /// <returns>The normalized absolute Collection Metadata path, or <c>null</c> when per-root folder mode applies.</returns>
+    public static string? ResolveCollectionMetadataAbsolutePath(RelayConfig? settings = null)
     {
-        string configured = (settings ?? Settings).Advanced.CollectionImagesRootPath;
+        string configured = (settings ?? Settings).Advanced.CollectionMetadataRootPath;
         return !string.IsNullOrWhiteSpace(configured) && Path.IsPathRooted(configured) ? TrimRoot(configured, fullPath: true) : null;
     }
 
@@ -338,8 +343,8 @@ internal static partial class VfsShared
             var baseIgnored = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ResolveRootFolderName(settings), ResolveMovieRootFolderName(settings) };
             if (ResolveAnimeThemesAbsolutePath(settings) is null)
                 baseIgnored.Add(ResolveAnimeThemesFolderName(settings));
-            if (ResolveCollectionImagesAbsolutePath(settings) is null)
-                baseIgnored.Add(ResolveCollectionImagesFolderName(settings));
+            if (ResolveCollectionMetadataAbsolutePath(settings) is null)
+                baseIgnored.Add(ResolveCollectionMetadataFolderName(settings));
             var multi = new List<string>();
             foreach (var folder in (settings.Advanced.FolderExclusions ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
@@ -454,7 +459,7 @@ internal static partial class VfsShared
 
         var plexLocalExtras = settings.Advanced.PlexLocalExtras && ignorePlexLocalExtras;
         var absThemePath = ResolveAnimeThemesAbsolutePath(settings);
-        var absCollectionPath = ResolveCollectionImagesAbsolutePath(settings);
+        var absCollectionPath = ResolveCollectionMetadataAbsolutePath(settings);
         if ((absThemePath != null || absCollectionPath != null) && Path.IsPathRooted(originalPath))
         {
             var managedRoots = (videoService.GetAllManagedFolders() ?? [])

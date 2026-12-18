@@ -262,8 +262,8 @@ The button in the top right of the "Automation Controls" panel will run all thre
 - While Plex's Provider Framework assigns items to collections, it does not set their summaries or apply custom sort titles/artwork
   - This enhanced metadata must be injected manually via Plex's HTTP API instead
 - Click the **Generate Collections** button in the "Quick Actions" section of the dashboard to start this process
-- If **Provider Settings > Advanced > Plex Data Path** is configured this action will also clean up old collection images
-- Collection `title`, `titleSort`, and `summary` fields are left unlocked and any fields locked manually in Plex are skipped so your custom overrides are preserved
+- If **Provider Settings > Advanced > Plex Data Path** is configured this action will also clean up old collection images and themes
+- Collection `title`, `titleSort`, `summary`, `contentRating`, and `theme` fields are left unlocked and any fields locked manually in Plex are skipped so your custom overrides are preserved
   - Collections whose fields were locked by earlier versions of Shoko Relay or other tools can be unlocked via `POST /api/plugin/ShokoRelay/plex/collections/locks` (under **Shoko Relay V1/Plex** in Swagger)
 - Manually configured Shoko group descriptions are used as the collection's summary when set, with a fallback to the primary series description (using the configured **Description Language**)
 - Collection sort titles append the primary series alternate title when the collection is inheriting its name from the primary series to make it more easily searchable in Plex
@@ -271,14 +271,30 @@ The button in the top right of the "Automation Controls" panel will run all thre
 - Any collections matching keywords defined under **Provider Settings > Advanced > Collection Exclusions** will be ignored and protected from removal or item unassignment
 - _Requires Plex authentication_
 
-As a bonus this supports using preferred images configured on the Shoko group (or falling back to the primary series images if configured under "Provider Settings") as the collection images. Custom local posters can also be used by placing them in the configured **Collection Images Path** (default `!CollectionImages`) which supports a per-root folder name or an absolute path. These files are simply named after the Shoko group name (or ID) that you wish them to apply to. If the name of a file matches that of a smart collection the images will be applied to it too. Empty collections (excluding smart collections) will also be removed automatically during collection generation.
+As a bonus this supports using preferred images configured on the Shoko group (or falling back to the primary series images if configured under **Collection Images**) as the collection images. Custom local artwork, theme songs (`.mp3`), and `.nfo` metadata placed in the configured **Collection Metadata Path** (default `!CollectionMetadata`, supporting a per-root folder name or an absolute path) always apply when present, named after the Shoko group name (or ID) or smart collection title. When **Collection Themes** is enabled, collections without a local theme in `!CollectionMetadata` fall back to the primary series' local `Theme.mp3` and then to its **Plex Theme Music** URL (`tvthemes.plexapp.com`, when enabled and available). Empty collections (excluding smart collections) will also be removed automatically during collection generation.
 
-Applying a hyphenated suffix to the image that matches Plex's naming conventions for logos or backdrops will allow them to be set as well. Examples will be provided below for applying various local collection images to a group named "Zanarkand" in Shoko:
+Applying a hyphenated suffix to artwork or theme files allows additional assets to be set, and a `<collection>` `.nfo` file can override `<title>`, `<plot>`, and `<mpaa>` (requiring at least one field). Examples for a group named "Zanarkand" in Shoko:
 
-- `Zanarkand.jpg`
+- `Zanarkand.jpg` (or `Zanarkand-poster.jpg`)
 - `Zanarkand-logo.png`
 - `Zanarkand-square.jpg`
 - `Zanarkand-background.jpg`
+- `Zanarkand.mp3` (or `Zanarkand-theme.mp3`)
+- `Zanarkand.nfo`
+
+<details>
+<summary><b>Example Collection .NFO</b></summary><br />
+
+```xml
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<collection>
+  <title>The Collection Title</title>
+  <plot>A description of the collection.</plot>
+  <mpaa>TV-14</mpaa>
+</collection>
+```
+
+</details>
 
 ### Critic Rating Application
 
@@ -291,7 +307,7 @@ Applying a hyphenated suffix to the image that matches Plex's naming conventions
 ### Plex Image Sync
 
 - An optional Plex automation which syncs the following types of local metadata images back to Shoko and marks them as preferred:
-  - Collection Posters in the configured **Collection Images Path**
+  - Collection Posters in the configured **Collection Metadata Path**
   - Local posters from the VFS Root of a series (`poster.ext`, `folder.ext` or `show.ext`)
   - Local backdrops from the VFS Root of a series (`art.ext`, `backdrop.ext`, `background.ext` or `fanart.ext`)
   - Local logos from the VFS Root of a series (`clearlogo.ext` or `logo.ext`)
@@ -456,7 +472,7 @@ Shoko Relay automatically registers a **VFS Browser** external resource link on 
 The VFS will automatically update in the background when Shoko Relay detects any of the following changes in Shoko:
 
 - **File & Release Events:** Video files are added/matched, unlinked, renamed, moved, or deleted
-- **Local Sidecars & Collection Images:** Posters, backdrops, logos, subtitles, NFOs, attachment folders, Plex local extras, and `!CollectionImages` artwork are added, edited, or deleted
+- **Local Sidecars & Collection Metadata:** Posters, backdrops, logos, subtitles, NFOs, attachment folders, Plex local extras, and `!CollectionMetadata` files (artwork, `.mp3`, `.nfo`) are added, edited, or deleted
   - Governed by **Sidecar Watch Mode** and folder exclusions
 - **Video & Episode Flags:** Videos are marked/unmarked as ignored/variation, or episodes are hidden/shown
 - **Series Deletion:** Series are removed from Shoko, pruning their orphaned VFS folders and stale blueprint entries

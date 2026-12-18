@@ -22,29 +22,29 @@ public partial class VfsWatcher
     /// <summary>Recursive directory listing options reused across attachment and local extra subfolder scans.</summary>
     private static readonly FileSystemListingOptions s_recursiveListingOptions = new() { Recursive = true };
 
-    /// <summary>Directory listing options restricting <c>!CollectionImages</c> enumeration to supported artwork extensions.</summary>
-    private static readonly FileSystemListingOptions s_collectionArtListingOptions = new() { Extensions = PlexConstants.LocalMediaAssets.Artwork.Keys };
+    /// <summary>Directory listing options restricting <c>!CollectionMetadata</c> enumeration to supported artwork, MP3, and NFO extensions.</summary>
+    private static readonly FileSystemListingOptions s_collectionMetadataListingOptions = new() { Extensions = [.. PlexConstants.LocalMediaAssets.Artwork.Keys, ".mp3", ".nfo"] };
 
     /// <summary>Serializes reads and updates to the polling baseline snapshots across polling and VFS rebuild tasks.</summary>
     private readonly SemaphoreSlim _pollSnapshotLock = new(1, 1);
 
-    /// <summary>Active cancellation source controlling the debounced <c>!CollectionImages</c> sync task.</summary>
+    /// <summary>Active cancellation source controlling the debounced <c>!CollectionMetadata</c> sync task.</summary>
     private CancellationTokenSource? _collectionSyncCts;
 
-    /// <summary>Collection image file paths queued during the active debounce window.</summary>
-    private readonly ConcurrentDictionary<string, byte> _pendingCollectionImages = new(VfsShared.PathComparer);
+    /// <summary>Collection metadata file paths queued during the active debounce window.</summary>
+    private readonly ConcurrentDictionary<string, byte> _pendingCollectionMetadata = new(VfsShared.PathComparer);
 
     /// <summary>Cached sidecar file timestamps keyed by indexed directory then file path for differential polling.</summary>
     private Dictionary<string, Dictionary<string, long>> _sidecarPollSnapshot = new(VfsShared.PathComparer);
 
-    /// <summary>Cached <c>!CollectionImages</c> artwork timestamps keyed by path for differential polling.</summary>
+    /// <summary>Cached <c>!CollectionMetadata</c> file timestamps keyed by path for differential polling.</summary>
     private Dictionary<string, long> _collectionPollSnapshot = new(VfsShared.PathComparer);
 
     #endregion
 
     #region Polling & Snapshots
 
-    /// <summary>Periodically scans tracked series directories and <c>!CollectionImages</c> for changes missed by filesystem watchers (such as SMB/NFS mounts).</summary>
+    /// <summary>Periodically scans tracked series directories and <c>!CollectionMetadata</c> for changes missed by filesystem watchers (such as SMB/NFS mounts).</summary>
     /// <param name="pollCts">Cancellation token source owning this polling loop.</param>
     /// <param name="pollToken">Cancellation token signaled when sidecar watching stops.</param>
     private async Task RunSidecarPollingLoopAsync(CancellationTokenSource pollCts, CancellationToken pollToken)
@@ -99,7 +99,7 @@ public partial class VfsWatcher
 
                     CollectSnapshotDiffs(_collectionPollSnapshot, currentCollectionImages, filePath =>
                     {
-                        _pendingCollectionImages[filePath] = 0;
+                        _pendingCollectionMetadata[filePath] = 0;
                         collectionChanged = true;
                     });
 
@@ -141,7 +141,7 @@ public partial class VfsWatcher
 
     /// <summary>Updates polling baseline snapshots after VFS or collection updates so already-processed changes are not re-queued on the next poll.</summary>
     /// <param name="seriesIds">Optional primary Shoko series IDs whose directories should be refreshed.</param>
-    /// <param name="refreshCollections">Whether to refresh the <c>!CollectionImages</c> snapshot.</param>
+    /// <param name="refreshCollections">Whether to refresh the <c>!CollectionMetadata</c> snapshot.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="fullRebuild">When <c>true</c>, replaces the full baseline snapshot across all indexed directories.</param>
     /// <returns>A task representing the snapshot refresh operation.</returns>
@@ -236,25 +236,25 @@ public partial class VfsWatcher
         return sidecarsByDir;
     }
 
-    /// <summary>Scans all active <c>!CollectionImages</c> directories in parallel for recognized artwork files.</summary>
+    /// <summary>Scans all active <c>!CollectionMetadata</c> directories in parallel for recognized artwork, theme, and NFO files.</summary>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A dictionary mapping artwork file paths to their last write timestamp ticks.</returns>
+    /// <returns>A dictionary mapping collection metadata file paths to their last write timestamp ticks.</returns>
     private Dictionary<string, long> CaptureCollectionSnapshots(CancellationToken cancellationToken)
     {
-        var collectionImages = new Dictionary<string, long>(VfsShared.PathComparer);
-        foreach (var (_, entries) in fileSystem.GetFileEntriesByDirectory(VfsShared.GetCollectionImageDirectories(videoService, onlyVfsEnabled: true), s_collectionArtListingOptions, cancellationToken))
+        var collectionFiles = new Dictionary<string, long>(VfsShared.PathComparer);
+        foreach (var (_, entries) in fileSystem.GetFileEntriesByDirectory(VfsShared.GetCollectionMetadataDirectories(videoService, onlyVfsEnabled: true), s_collectionMetadataListingOptions, cancellationToken))
         foreach (var entry in entries)
             if (!IsSuppressedOrTempPath(entry.Path))
-                collectionImages[entry.Path] = entry.FileStat?.LastWriteTime.Ticks ?? 0;
+                collectionFiles[entry.Path] = entry.FileStat?.LastWriteTime.Ticks ?? 0;
 
-        return collectionImages;
+        return collectionFiles;
     }
 
     #endregion
 
-    #region Collection Image Sync
+    #region Collection Metadata Sync
 
-    /// <summary>Schedules a debounced collection artwork update in response to <c>!CollectionImages</c> filesystem changes.</summary>
+    /// <summary>Schedules a debounced collection metadata and artwork update in response to <c>!CollectionMetadata</c> filesystem changes.</summary>
     private void ScheduleDebouncedCollectionSync()
     {
         CancellationTokenSource cts;
@@ -276,13 +276,15 @@ public partial class VfsWatcher
             {
                 await Task.Delay(s_collectionDebounce, token).ConfigureAwait(false);
                 var changedFiles = new List<string>();
-                foreach (var key in _pendingCollectionImages.Keys)
-                    if (_pendingCollectionImages.TryRemove(key, out _))
+                foreach (var key in _pendingCollectionMetadata.Keys)
+                    if (_pendingCollectionMetadata.TryRemove(key, out _))
                         changedFiles.Add(key);
                 if (changedFiles.Count == 0)
                     return;
 
-                var matchedSeries = ResolveSeriesForCollectionImages(changedFiles, out bool requiresFullScan);
+                bool hasNfoChange = changedFiles.Any(static path => Path.GetExtension(path).Equals(".nfo", StringComparison.OrdinalIgnoreCase));
+                bool hasArtworkChange = changedFiles.Any(static path => PlexConstants.LocalMediaAssets.Artwork.ContainsKey(Path.GetExtension(path)));
+                var matchedSeries = ResolveSeriesForCollectionMetadata(changedFiles, out bool requiresFullScan);
                 var collectionTargetSeries = requiresFullScan ? null : matchedSeries;
                 if (!requiresFullScan && matchedSeries.Count == 0)
                     return;
@@ -292,11 +294,11 @@ public partial class VfsWatcher
                 {
                     if (plexClient.IsEnabled)
                     {
-                        logger.LogInformation("VFS: Collection image change detected -> refreshing Plex collection artwork...");
-                        await collectionService.BuildCollectionsAsync(collectionTargetSeries, applyAssignment: false, clean: false, cancellationToken: token).ConfigureAwait(false);
+                        logger.LogInformation("VFS: Collection metadata change detected -> refreshing Plex collection metadata...");
+                        await collectionService.BuildCollectionsAsync(collectionTargetSeries, applyAssignment: hasNfoChange, clean: false, cancellationToken: token).ConfigureAwait(false);
                     }
 
-                    if (Settings.Advanced.EnableImageSync && matchedSeries.Count > 0)
+                    if (hasArtworkChange && Settings.Advanced.EnableImageSync && matchedSeries.Count > 0)
                         await imageSyncService.SyncImagesAsync([.. matchedSeries.Select(static series => series.LocalID)], token).ConfigureAwait(false);
                 }
                 finally
@@ -309,7 +311,7 @@ public partial class VfsWatcher
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception exception)
             {
-                logger.LogWarning(exception, "VFS: Failed to synchronize updated !CollectionImages artwork");
+                logger.LogWarning(exception, "VFS: Failed to synchronize updated !CollectionMetadata files");
             }
             finally
             {
@@ -325,19 +327,19 @@ public partial class VfsWatcher
         });
     }
 
-    /// <summary>Attempts to map changed <c>!CollectionImages</c> filenames back to their owning Shoko groups' primary series.</summary>
-    /// <param name="imagePaths">Changed artwork file paths.</param>
-    /// <param name="requiresFullScan">Outputs <c>true</c> if any file could represent a smart collection or unmatched group name.</param>
+    /// <summary>Attempts to map changed <c>!CollectionMetadata</c> filenames back to their owning Shoko groups' primary series.</summary>
+    /// <param name="metadataPaths">Changed metadata file paths.</param>
+    /// <param name="requiresFullScan">Outputs <c>true</c> if any file could represent a smart collection, NFO-renamed collection, or unmatched group name.</param>
     /// <returns>Distinct primary series belonging to matched Shoko groups.</returns>
-    private List<IShokoSeries> ResolveSeriesForCollectionImages(IEnumerable<string> imagePaths, out bool requiresFullScan)
+    private List<IShokoSeries> ResolveSeriesForCollectionMetadata(IEnumerable<string> metadataPaths, out bool requiresFullScan)
     {
         requiresFullScan = false;
         var matchedSeries = new Dictionary<int, IShokoSeries>();
         var groups = metadataService.GetAllShokoGroups()?.ToList() ?? [];
 
-        foreach (var path in imagePaths)
+        foreach (var path in metadataPaths)
         {
-            string baseName = PlexHelper.StripCollectionImageSuffix(Path.GetFileNameWithoutExtension(path));
+            string baseName = PlexHelper.StripCollectionMetadataSuffix(Path.GetFileNameWithoutExtension(path), Path.GetExtension(path));
             string? normalizedKey = PlexHelper.NormalizeCollectionKey(baseName);
             IShokoGroup? matchedGroup = null;
             if (

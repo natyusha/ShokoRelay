@@ -268,6 +268,11 @@ public class RelayConfig
     [DefaultValue(true)]
     public bool CollectionImages { get; set; } = true;
 
+    /// <summary>Whether to apply the primary series' Theme.mp3 or Plex theme music URL as the Plex collection theme fallback.</summary>
+    [Display(Name = "Collection Themes", Description = "Enable to apply the primary series theme song in a Shoko group to Plex collections")]
+    [DefaultValue(false)]
+    public bool CollectionThemes { get; set; } = false;
+
     /// <summary>Whether to grab theme music from Plex servers.</summary>
     [Display(Name = "Plex Theme Music", Description = "Enable to grab theme music files from Plex using TheTVDB IDs")]
     [DefaultValue(true)]
@@ -611,10 +616,10 @@ public class AdvancedConfig
     [VfsRebuild]
     public string AnimeThemesRootPath { get; set; } = ShokoRelayConstants.FolderAnimeThemesDefault;
 
-    /// <summary>Folder name or absolute path for custom collection images.</summary>
-    [Display(Name = "Collection Images Path", Description = "Per root folder (or path) for custom local collection images")]
-    [DefaultValue(ShokoRelayConstants.FolderCollectionImagesDefault)]
-    public string CollectionImagesRootPath { get; set; } = ShokoRelayConstants.FolderCollectionImagesDefault;
+    /// <summary>Folder name or absolute path for custom collection metadata (artwork, themes, and NFOs).</summary>
+    [Display(Name = "Collection Metadata Path", Description = "Per root folder (or path) for custom local collection metadata")]
+    [DefaultValue(ShokoRelayConstants.FolderCollectionMetadataDefault)]
+    public string CollectionMetadataRootPath { get; set; } = ShokoRelayConstants.FolderCollectionMetadataDefault;
 
     /// <summary>Path to Plex's Metadata directory.</summary>
     [Display(Name = "Plex Data Path", Description = "Plex's Metadata directory path *must be accessible by Shoko")]

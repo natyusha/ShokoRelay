@@ -386,9 +386,9 @@ public class PlexController(
         });
     }
 
-    /// <summary>Sets or removes lock flags on Plex collection metadata fields (<c>title</c>, <c>titleSort</c>, and <c>summary</c>).</summary>
+    /// <summary>Sets or removes lock flags on Plex collection metadata fields (<c>title</c>, <c>titleSort</c>, <c>summary</c>, <c>contentRating</c>, and <c>theme</c>).</summary>
     /// <param name="locked">When <c>true</c>, locks the selected fields; when <c>false</c> (default), unlocks them.</param>
-    /// <param name="fields">Optional comma-separated field names among <c>title</c>, <c>titleSort</c>, and <c>summary</c>. Defaults to all three.</param>
+    /// <param name="fields">Optional comma-separated field names among <c>title</c>, <c>titleSort</c>, <c>summary</c>, <c>contentRating</c>, and <c>theme</c>. Defaults to all five.</param>
     /// <param name="filter">Optional comma-separated list of Shoko or AniDB series IDs to limit to matching collections.</param>
     /// <param name="libraryName">Optional Plex library section title filter.</param>
     /// <param name="dryRun">When <c>true</c>, previews lock changes without modifying Plex.</param>
@@ -444,7 +444,9 @@ public class PlexController(
         await SyncHelper.SyncLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var result = await plexCollections.SetCollectionLocksAsync(locked, selectedFields, targets, filterSeries, ConfigProvider, plexMetadata, dryRun, cancellationToken).ConfigureAwait(false);
+            var result = await plexCollections
+                .SetCollectionLocksAsync(locked, selectedFields, targets, filterSeries, ConfigProvider, plexMetadata, MetadataService, dryRun, cancellationToken)
+                .ConfigureAwait(false);
             return Ok(new RelayResponse<CollectionLocksResult>(Data: result));
         }
         finally

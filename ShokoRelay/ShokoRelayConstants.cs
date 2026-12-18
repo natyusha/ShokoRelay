@@ -24,8 +24,8 @@ public static partial class ShokoRelayConstants
     /// <summary>Default folder name for the AnimeThemes local repository.</summary>
     public const string FolderAnimeThemesDefault = "!AnimeThemes";
 
-    /// <summary>Default folder name for local collection posters.</summary>
-    public const string FolderCollectionImagesDefault = "!CollectionImages";
+    /// <summary>Default folder name for local collection metadata (artwork, themes, and NFOs).</summary>
+    public const string FolderCollectionMetadataDefault = "!CollectionMetadata";
 
     /// <summary>Default folder name for the virtual filesystem root.</summary>
     public const string FolderVfsDefault = "!ShokoRelayVFS";

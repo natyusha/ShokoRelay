@@ -153,7 +153,7 @@ GET    /metadata/{ratingKey}/extras                              -> GetMetadataE
     - Manual title searches are intentionally omitted since files always originate from the VFS and encode expected IDs.
   - Testing the `GET` endpoint would use the following format: `/matches?title={ShokoSeriesID}&manual=1`
 - `GetCollection` retrieves collection metadata for a given group ID.
-- `GetCollectionImage` returns the image from the `!CollectionImages` directory matching the given Shoko group name/ID or a Plex smart collection rating key prefixed with 'sc'.
+- `GetCollectionImage` returns the image from the `!CollectionMetadata` directory matching the given Shoko group name/ID or a Plex smart collection rating key prefixed with 'sc'.
   - `t`: (optional) timestamp ticks used for cache busting.
   - `name`: (optional) the collection name for smart collections since they have no mapping to a group ID.
   - `suffix`: (optional) the artwork type suffix (e.g. -logo, -backdrop, -square)
@@ -243,15 +243,15 @@ GET    /plex/automation/run?queue={true|false}                   -> RunPlexAutom
 - `RefreshPlexSeries` triggers a partial library scan in Plex for a comma-separated list of series IDs.
 - `RefreshPlexMetadata` triggers a manual metadata refresh in Plex for an optional comma-separated list of series IDs (resolving their rating keys and invalidating cached series contexts first).
 - `BuildPlexCollections` generates Plex collections for a comma-separated list of series IDs (or all series if omitted).
-  - `assignment`: (default true) if false, skips assigning series to collections and only applies artwork.
-  - `clean`: (default true) if true and `PlexMetadataPath` is configured, prunes old cached custom posters from Plex's local metadata directory.
-  - `dryRun`: (default false) if true, previews collection assignments, image uploads, and empty deletions without modifying Plex.
-  - Artwork is uploaded via direct file streaming to avoid loopback network restrictions on private IP addresses.
-  - This will also scan Plex for smart collection names allowing their posters to be set.
+  - `assignment`: (default true) if false, skips assigning series to collections and only applies metadata/artwork.
+  - `clean`: (default true) if true and `PlexMetadataPath` is configured, prunes old cached custom posters and themes from Plex's local metadata directory.
+  - `dryRun`: (default false) if true, previews collection assignments, image/theme uploads, and empty deletions without modifying Plex.
+  - Artwork and theme audio are uploaded via direct file streaming to avoid loopback network restrictions on private IP addresses.
+  - This will also scan Plex for smart collection names allowing their metadata, artwork, and themes to be set.
   - Collections matching keywords configured in `Advanced.CollectionExclusions` are protected from item unassignment and deletion.
-- `SetPlexCollectionLocks` sets or removes Plex lock states on collection metadata fields (`title`, `titleSort`, `summary`) without modifying their current values.
+- `SetPlexCollectionLocks` sets or removes Plex lock states on collection metadata fields (`title`, `titleSort`, `summary`, `contentRating`, `theme`) without modifying their current values.
   - `locked`: (default false) set to false to unlock fields so Shoko Relay can manage them, or true to lock them.
-  - `fields`: (optional) comma-separated subset of `title`, `titleSort`, and `summary` (defaults to all three).
+  - `fields`: (optional) comma-separated subset of `title`, `titleSort`, `summary`, `contentRating`, and `theme` (defaults to all five).
   - `filter`: (optional) comma-separated Shoko or AniDB (`a`-prefixed) series IDs to target matching collections.
   - `libraryName`: (optional) restrict processing to a specific Plex library title.
   - `dryRun`: (default false) if true, previews lock state changes without modifying Plex.
@@ -338,7 +338,7 @@ GET    /vfs/tree?refresh={true|false}                            -> GetVfsTree
     - _Requires VFS generation to be using `HardLinks`, or `Automatic` on Windows._
 - `Advanced.AnimeThemesRootPath` can be set to an absolute path when VFS generation uses hard links (`HardLinks`, or `Automatic` on Windows); otherwise it acts as a per-root folder name.
   - When an absolute path is active, all themes are served from that single directory and `Advanced.AnimeThemesCrossRootMode` is bypassed (cross-volume links fall back to symbolic links).
-- `Advanced.CollectionImagesRootPath` can be set to either a per-root folder name or an absolute path in any VFS generation mode.
+- `Advanced.CollectionMetadataRootPath` can be set to either a per-root folder name or an absolute path in any VFS generation mode.
 - `Advanced.AnimeThemesMp3Folders` is seeded with `[]` in `preferences.json` by default (leaving it empty scans all VFS-enabled managed folders).
   - It accepts folder paths, relative subfolders, or Shoko managed folder names/IDs to restrict scheduled `Theme.mp3` generation.
 - `Advanced.SubtitleLanguageMappings` is seeded with `"OriginalTag": ""` in `preferences.json` by default.

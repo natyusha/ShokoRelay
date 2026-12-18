@@ -404,8 +404,15 @@ public class MetadataController(
     [HttpGet("collections/{groupId}")]
     public IActionResult GetCollection(int groupId) =>
         SafeRequest(() =>
-            MetadataService.GetShokoGroupByID(groupId) is { } group && TextHelper.ResolvePrimarySeries(group) is { } primarySeries ? WrapInContainer(mapper.MapCollection(group, primarySeries)) : NotFound()
-        );
+        {
+            if (MetadataService.GetShokoGroupByID(groupId) is not { } group || TextHelper.ResolvePrimarySeries(group) is not { } primarySeries)
+                return NotFound();
+
+            string baseName = TextHelper.ResolveCollectionTitle(group, primarySeries) ?? $"Group {group.LocalID}";
+            string? nfoPath = PlexHelper.FindCollectionNfoPath(primarySeries, baseName, groupId, MetadataService, VfsShared.GetManagedFolderPaths(videoService), fileSystem);
+            var nfoData = PlexHelper.ParseCollectionNfo(nfoPath, fileSystem, Logger);
+            return WrapInContainer(mapper.MapCollection(group, primarySeries, nfoData));
+        });
 
     /// <summary>Serves the local image for a user-defined, automatically generated, or smart collection by matching its ID or name.</summary>
     /// <param name="groupId">The Shoko group ID (prefixed with 'sc' for smart collections) or Plex collection ID.</param>

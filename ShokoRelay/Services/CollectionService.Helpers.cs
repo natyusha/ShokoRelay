@@ -4,22 +4,22 @@ public partial class CollectionService
 {
     #region Data Models
 
-    /// <summary>Result state of a single collection image upload evaluation.</summary>
-    private enum ImageUploadOutcome
+    /// <summary>Result state of a single collection asset upload evaluation.</summary>
+    private enum AssetUploadOutcome
     {
-        /// <summary>No local image was available or the upload failed.</summary>
+        /// <summary>No local asset was available or the upload failed.</summary>
         None,
 
-        /// <summary>An identical cached image was already present on the collection.</summary>
+        /// <summary>An identical cached asset was already present on the collection.</summary>
         Skipped,
 
-        /// <summary>The image was uploaded to Plex.</summary>
+        /// <summary>The asset was uploaded to Plex.</summary>
         Uploaded,
     }
 
     #endregion
 
-    #region Art & Cache Helpers
+    #region Meta & Cache Helpers
 
     /// <summary>Resolves and uploads all configured artwork types for a standard or smart Plex collection.</summary>
     /// <param name="target">Target Plex library.</param>
@@ -32,12 +32,13 @@ public partial class CollectionService
     /// <param name="postedKey">Deduplication key prefix for this collection.</param>
     /// <param name="globalRoots">Active managed folder root paths for smart collection lookups.</param>
     /// <param name="seriesRootsCache">Per-run cache mapping series IDs to resolved import roots.</param>
-    /// <param name="directoryFilesCache">Per-run cache mapping collection image directories to file lists.</param>
+    /// <param name="directoryFilesCache">Per-run cache mapping collection metadata directories to file lists.</param>
     /// <param name="cache">Mutable upload timestamp cache dictionary.</param>
     /// <param name="uploadedDetails">Target list for recording uploaded artwork details.</param>
-    /// <param name="recordOutcome">Callback recording upload/skip counters by artwork type.</param>
+    /// <param name="recordOutcome">Callback recording upload/skip counters by asset type.</param>
     /// <param name="dryRun">Indicates whether to perform a dry run and skip uploads.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="alternateName">Optional alternate collection title (e.g. original Shoko group title or NFO title).</param>
     /// <returns>A task representing the asynchronous artwork upload pass.</returns>
     private async Task UploadCollectionArtworkSetAsync(
         PlexLibraryTarget target,
@@ -53,9 +54,10 @@ public partial class CollectionService
         Dictionary<string, string[]> directoryFilesCache,
         Dictionary<string, string> cache,
         List<CollectionUploadDetail> uploadedDetails,
-        Action<ImageUploadOutcome, string> recordOutcome,
+        Action<AssetUploadOutcome, string> recordOutcome,
         bool dryRun,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        string? alternateName = null
     )
     {
         bool isMovieTarget = target.LibraryType == PlexLibraryType.Movie;
@@ -65,7 +67,17 @@ public partial class CollectionService
                 continue;
 
             string? imagePath = isSmart
-                ? PlexHelper.FindCollectionImagePath(null, collectionName, collectionId, suffixes, metadataService, globalRoots, fileSystem, directoryFilesCache: directoryFilesCache)
+                ? PlexHelper.FindCollectionImagePath(
+                    null,
+                    collectionName,
+                    collectionId,
+                    suffixes,
+                    metadataService,
+                    globalRoots,
+                    fileSystem,
+                    directoryFilesCache: directoryFilesCache,
+                    alternateName: alternateName
+                )
                 : GetCollectionImage(
                     series!,
                     collectionName,
@@ -75,15 +87,16 @@ public partial class CollectionService
                     defaultFallback && Settings.CollectionImages,
                     allowGroupPreferred: defaultFallback,
                     seriesRootsCache: seriesRootsCache,
-                    directoryFilesCache: directoryFilesCache
+                    directoryFilesCache: directoryFilesCache,
+                    alternateName: alternateName
                 );
 
             bool plexHasPoster = prefix != "posters" || (plexCollection?.Thumb != null && !plexCollection.Thumb.Contains("/composite/", StringComparison.OrdinalIgnoreCase));
             string cacheKey = isSmart ? $"{target.SectionId}|{PlexConstants.SmartCollectionPrefix}{collectionId}|{prefix}" : $"{target.SectionId}|{collectionId}|{prefix}";
-            var outcome = await TryUploadCollectionImageAsync(
+            var outcome = await TryUploadCollectionAssetAsync(
                     target,
                     collectionId,
-                    collectionName,
+                    isSmart && !string.IsNullOrEmpty(alternateName) ? alternateName : collectionName,
                     imagePath,
                     prefix,
                     isSmart ? $"custom {label}" : label,
@@ -145,7 +158,7 @@ public partial class CollectionService
     {
         logger.LogInformation("CollectionService: Scanning Plex data directory for old collection images to prune...");
         int deletedCount = 0;
-        var subFolders = new[] { "posters", "art", "clearLogos", "squareArt" }; // 'Art' / 'squareArt' are NOT plural like the upload endpoints
+        var subFolders = new[] { "posters", "art", "clearLogos", "squareArt", "themes" }; // 'Art' / 'squareArt' are NOT plural like the upload endpoints
 
         foreach (var target in targets)
         {
@@ -226,7 +239,8 @@ public partial class CollectionService
     /// <param name="allowPrimarySeriesFallback">Whether to use primary series poster as fallback.</param>
     /// <param name="allowGroupPreferred">Whether to use a preferred image explicitly configured on the Shoko group before falling back to the primary series.</param>
     /// <param name="seriesRootsCache">Optional per-run cache mapping series IDs to their resolved import roots.</param>
-    /// <param name="directoryFilesCache">Optional per-run cache mapping collection image directories to their file paths.</param>
+    /// <param name="directoryFilesCache">Optional per-run cache mapping collection metadata directories to their file paths.</param>
+    /// <param name="alternateName">Optional alternate collection title.</param>
     /// <returns>Local filesystem path string or null.</returns>
     private string? GetCollectionImage(
         IShokoSeries series,
@@ -237,7 +251,8 @@ public partial class CollectionService
         bool allowPrimarySeriesFallback = true,
         bool allowGroupPreferred = true,
         IDictionary<int, IReadOnlyList<string>>? seriesRootsCache = null,
-        IDictionary<string, string[]>? directoryFilesCache = null
+        IDictionary<string, string[]>? directoryFilesCache = null,
+        string? alternateName = null
     )
     {
         if (series == null)
@@ -250,7 +265,8 @@ public partial class CollectionService
             metadataService,
             fileSystem: fileSystem,
             seriesRootsCache: seriesRootsCache,
-            directoryFilesCache: directoryFilesCache
+            directoryFilesCache: directoryFilesCache,
+            alternateName: alternateName
         );
         if (!string.IsNullOrWhiteSpace(posterPath))
             return posterPath;
@@ -283,31 +299,31 @@ public partial class CollectionService
         return null;
     }
 
-    /// <summary>Uploads a local collection artwork file to Plex unless an identical cached upload already exists on the collection.</summary>
+    /// <summary>Uploads a local collection artwork or theme audio file to Plex unless an identical cached upload already exists on the collection.</summary>
     /// <param name="target">Target Plex library.</param>
     /// <param name="collectionId">Plex collection rating key.</param>
     /// <param name="collectionName">Collection display title.</param>
-    /// <param name="imagePath">Local image path.</param>
+    /// <param name="assetPath">Local asset file path.</param>
     /// <param name="prefix">Plex upload endpoint prefix.</param>
-    /// <param name="label">Human-readable artwork label.</param>
+    /// <param name="label">Human-readable asset label.</param>
     /// <param name="cacheKey">Cache lookup key.</param>
-    /// <param name="plexHasPoster">Whether Plex currently reports a non-composite poster.</param>
+    /// <param name="plexHasAsset">Whether Plex currently reports a matching asset on the collection.</param>
     /// <param name="isMovieTarget">Whether the target library is a movie library.</param>
     /// <param name="logContext">Log prefix for uploaded details.</param>
     /// <param name="cache">Mutable upload cache dictionary.</param>
-    /// <param name="uploadedDetails">Target list for recording uploaded artwork details.</param>
+    /// <param name="uploadedDetails">Target list for recording uploaded asset details.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <param name="dryRun">Indicates whether to perform a dry run and skip image uploads.</param>
-    /// <returns>The <see cref="ImageUploadOutcome"/> indicating whether the image was uploaded, skipped, or absent.</returns>
-    private async Task<ImageUploadOutcome> TryUploadCollectionImageAsync(
+    /// <param name="dryRun">Indicates whether to perform a dry run and skip uploads.</param>
+    /// <returns>The <see cref="AssetUploadOutcome"/> indicating whether the asset was uploaded, skipped, or absent.</returns>
+    private async Task<AssetUploadOutcome> TryUploadCollectionAssetAsync(
         PlexLibraryTarget target,
         int collectionId,
         string collectionName,
-        string? imagePath,
+        string? assetPath,
         string prefix,
         string label,
         string cacheKey,
-        bool plexHasPoster,
+        bool plexHasAsset,
         bool isMovieTarget,
         string logContext,
         Dictionary<string, string> cache,
@@ -316,28 +332,36 @@ public partial class CollectionService
         bool dryRun = false
     )
     {
-        if (string.IsNullOrEmpty(imagePath) || !fileSystem.FileExists(imagePath))
-            return ImageUploadOutcome.None;
+        if (string.IsNullOrEmpty(assetPath) || !fileSystem.FileExists(assetPath))
+            return AssetUploadOutcome.None;
 
+        string resolvedPath = fileSystem.ResolveSymbolicLink(assetPath) ?? assetPath;
         long ticks = 0;
         try
         {
-            ticks = fileSystem.GetFileStat(imagePath)?.LastWriteTime.Ticks ?? 0;
+            ticks = fileSystem.GetFileStat(resolvedPath)?.LastWriteTime.Ticks ?? 0;
         }
         catch { }
 
-        string cacheValue = $"{imagePath}?t={ticks}";
-        if (collectionId > 0 && plexHasPoster && cache.TryGetValue(cacheKey, out var lastValue) && string.Equals(lastValue, cacheValue, StringComparison.Ordinal))
-            return ImageUploadOutcome.Skipped;
-
-        if (!dryRun && !await plexCollections.UploadCollectionImageAsync(collectionId, imagePath, prefix, target, cancellationToken).ConfigureAwait(false))
-            return ImageUploadOutcome.None;
+        string cacheValue = $"{resolvedPath}?t={ticks}";
+        if (collectionId > 0 && plexHasAsset && cache.TryGetValue(cacheKey, out var lastValue) && string.Equals(lastValue, cacheValue, StringComparison.Ordinal))
+            return AssetUploadOutcome.Skipped;
 
         if (!dryRun)
+        {
+            bool uploaded =
+                prefix == "themes"
+                    ? await plexCollections.UploadCollectionThemeAsync(collectionId, resolvedPath, target, cancellationToken).ConfigureAwait(false)
+                    : await plexCollections.UploadCollectionImageAsync(collectionId, resolvedPath, prefix, target, cancellationToken).ConfigureAwait(false);
+            if (!uploaded)
+                return AssetUploadOutcome.None;
+
             cache[cacheKey] = cacheValue;
+        }
+
         uploadedDetails.Add(new CollectionUploadDetail(target.Title, isMovieTarget, label, collectionName, collectionId));
         logger.LogInformation("CollectionService: {Prefix}{LogContext} {Label} for collection -> {Collection}", dryRun ? "[DRYRUN] " : "", logContext, label, collectionName);
-        return ImageUploadOutcome.Uploaded;
+        return AssetUploadOutcome.Uploaded;
     }
 
     #endregion

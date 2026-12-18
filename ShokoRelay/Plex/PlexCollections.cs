@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 
 namespace ShokoRelay.Plex;
@@ -78,12 +79,13 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
     #region State
 
     /// <summary>Collection metadata field names managed by Shoko Relay.</summary>
-    public static readonly string[] MetadataLockFields = ["title", "titleSort", "summary"];
+    public static readonly string[] MetadataLockFields = ["title", "titleSort", "summary", "contentRating", "theme"];
 
     /// <summary>Whether Plex integration is enabled.</summary>
     public bool IsEnabled => plexClient.IsEnabled;
 
     #endregion
+
     #region Collection Discovery
 
     /// <summary>Looks up or creates a collection in a specific library target.</summary>
@@ -141,7 +143,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
 
     #endregion
 
-    #region Poster Operations
+    #region Upload Operations
 
     /// <summary>Uploads a custom collection image (poster, backdrop, logo, or square art) to Plex.</summary>
     /// <remarks>The image is streamed from the local disk and sent as the request body, avoiding loopback networking issues.</remarks>
@@ -151,22 +153,83 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
     /// <param name="target">The target Plex library.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the upload was successful; otherwise, false.</returns>
-    public async Task<bool> UploadCollectionImageAsync(int collectionId, string imagePath, string subEndpoint, PlexLibraryTarget target, CancellationToken cancellationToken = default)
+    public Task<bool> UploadCollectionImageAsync(int collectionId, string imagePath, string subEndpoint, PlexLibraryTarget target, CancellationToken cancellationToken = default) =>
+        UploadCollectionAssetAsync(collectionId, imagePath, subEndpoint, ImageHelper.GetMimeType(Path.GetExtension(imagePath)) ?? "image/jpeg", target, cancellationToken);
+
+    /// <summary>Uploads a custom collection theme audio file to Plex.</summary>
+    /// <param name="collectionId">Plex collection ID.</param>
+    /// <param name="themePath">The local filesystem path to the MP3 theme file.</param>
+    /// <param name="target">The target Plex library.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the upload was successful; otherwise, false.</returns>
+    public Task<bool> UploadCollectionThemeAsync(int collectionId, string themePath, PlexLibraryTarget target, CancellationToken cancellationToken = default) =>
+        UploadCollectionAssetAsync(collectionId, themePath, "themes", "audio/mpeg", target, cancellationToken);
+
+    /// <summary>Verifies that an external theme audio URL exists and returns a successful HTTP response.</summary>
+    /// <param name="themeUrl">The HTTP(S) theme URL to probe.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns><c>true</c> if the URL responds with HTTP 2xx; otherwise, <c>false</c>.</returns>
+    public async Task<bool> ThemeUrlExistsAsync(string themeUrl, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(themeUrl))
+            return false;
+
+        try
+        {
+            using var headRequest = new HttpRequestMessage(HttpMethod.Head, themeUrl);
+            using var headResponse = await httpClient.SendAsync(headRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            if (headResponse.IsSuccessStatusCode)
+                return true;
+
+            if (headResponse.StatusCode != HttpStatusCode.MethodNotAllowed)
+                return false;
+
+            using var getRequest = new HttpRequestMessage(HttpMethod.Get, themeUrl);
+            using var getResponse = await httpClient.SendAsync(getRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+            return getResponse.IsSuccessStatusCode;
+        }
+        catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+        {
+            logger.LogDebug("PlexCollections: Theme URL check failed for {Url} -> {Message}", themeUrl, PlexClient.FormatNetworkError(exception));
+            return false;
+        }
+    }
+
+    /// <summary>Sets a collection's theme song in Plex to an external HTTP(S) audio URL.</summary>
+    /// <param name="collectionId">Plex collection ID.</param>
+    /// <param name="themeUrl">The verified HTTP(S) MP3 theme URL.</param>
+    /// <param name="target">The target Plex library.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the request succeeded; otherwise, false.</returns>
+    public Task<bool> SetCollectionThemeUrlAsync(int collectionId, string themeUrl, PlexLibraryTarget target, CancellationToken cancellationToken = default) =>
+        !IsEnabled || collectionId <= 0 || string.IsNullOrWhiteSpace(themeUrl) || target == null
+            ? Task.FromResult(false)
+            : plexClient.SendActionAsync(HttpMethod.Put, $"/library/metadata/{collectionId}/theme?url={Uri.EscapeDataString(themeUrl)}", target, $"Set theme URL for {collectionId}", cancellationToken);
+
+    /// <summary>Streams a local collection image or theme audio file directly to the Plex metadata upload endpoint.</summary>
+    /// <param name="collectionId">Plex collection ID.</param>
+    /// <param name="filePath">The local filesystem path to the asset file.</param>
+    /// <param name="subEndpoint">Plex metadata upload sub-endpoint (e.g. posters, arts, clearLogos, squareArts, themes).</param>
+    /// <param name="contentType">MIME content type sent on the upload body.</param>
+    /// <param name="target">The target Plex library.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if the upload succeeded; otherwise, false.</returns>
+    private async Task<bool> UploadCollectionAssetAsync(int collectionId, string filePath, string subEndpoint, string contentType, PlexLibraryTarget target, CancellationToken cancellationToken = default)
     {
         string action = $"Upload {subEndpoint} for {collectionId}";
         try
         {
-            if (!fileSystem.FileExists(imagePath))
+            if (!fileSystem.FileExists(filePath))
             {
-                logger.LogWarning("PlexCollections: {Action} failed because the file does not exist at {ImagePath}", action, imagePath);
+                logger.LogWarning("PlexCollections: {Action} failed because the file does not exist at {FilePath}", action, filePath);
                 return false;
             }
 
-            using var fileStream = fileSystem.OpenFile(imagePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var fileStream = fileSystem.OpenFile(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var request = plexClient.CreateRequest(HttpMethod.Post, $"/library/metadata/{collectionId}/{subEndpoint}", target);
 
             var content = new StreamContent(fileStream);
-            content.Headers.ContentType = new MediaTypeHeaderValue(ImageHelper.GetMimeType(Path.GetExtension(imagePath)) ?? "image/jpeg");
+            content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
             request.Content = content;
 
             using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
@@ -427,23 +490,25 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
         return lockedFieldsMap;
     }
 
-    /// <summary>Updates the unlocked title, sort title, and summary fields of a collection without locking them or overwriting locked user edits.</summary>
+    /// <summary>Updates unlocked title, sort title, summary, and content rating fields of a collection without locking them or overwriting locked user edits.</summary>
     /// <param name="collectionId">Collection ID.</param>
-    /// <param name="title">New title.</param>
-    /// <param name="titleSort">New sort title.</param>
-    /// <param name="summary">New summary.</param>
+    /// <param name="title">New title, or <c>null</c> to leave unchanged.</param>
+    /// <param name="titleSort">New sort title, or <c>null</c> to leave unchanged.</param>
+    /// <param name="summary">New summary, or <c>null</c> to leave unchanged.</param>
     /// <param name="target">The target Plex library.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="lockedFields">Optional pre-fetched set of locked field names for this collection.</param>
+    /// <param name="contentRating">New content rating (empty string clears), or <c>null</c> to leave unchanged.</param>
     /// <returns>A <see cref="CollectionMetadataUpdateResult"/> describing success, update execution, and skipped locked field count.</returns>
     public async Task<CollectionMetadataUpdateResult> UpdateCollectionMetadataAsync(
         int collectionId,
-        string title,
-        string titleSort,
-        string summary,
+        string? title,
+        string? titleSort,
+        string? summary,
         PlexLibraryTarget target,
         CancellationToken cancellationToken = default,
-        IReadOnlySet<string>? lockedFields = null
+        IReadOnlySet<string>? lockedFields = null,
+        string? contentRating = null
     )
     {
         var effectiveLockedFields = lockedFields ?? await GetCollectionLockedFieldsAsync(collectionId, target, cancellationToken).ConfigureAwait(false);
@@ -458,27 +523,29 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
             return new CollectionMetadataUpdateResult(false, false, 0);
         }
 
-        var queryParams = new List<string>(3);
+        var queryParams = new List<string>(4);
         int lockedFieldsSkipped = 0;
 
-        if (!effectiveLockedFields.Contains("title"))
-            queryParams.Add($"title={Uri.EscapeDataString(title)}");
-        else
-            lockedFieldsSkipped++;
+        void AddField(string fieldName, string? fieldValue)
+        {
+            if (fieldValue == null)
+                return;
 
-        if (!effectiveLockedFields.Contains("titleSort"))
-            queryParams.Add($"titleSort={Uri.EscapeDataString(titleSort)}");
-        else
-            lockedFieldsSkipped++;
+            if (!effectiveLockedFields.Contains(fieldName))
+                queryParams.Add($"{fieldName}={Uri.EscapeDataString(fieldValue)}");
+            else
+                lockedFieldsSkipped++;
+        }
 
-        if (!effectiveLockedFields.Contains("summary"))
-            queryParams.Add($"summary={Uri.EscapeDataString(summary)}");
-        else
-            lockedFieldsSkipped++;
+        AddField("title", title);
+        AddField("titleSort", titleSort);
+        AddField("summary", summary);
+        AddField("contentRating", contentRating);
 
         if (queryParams.Count == 0)
         {
-            logger.LogDebug("PlexCollections: Skipping metadata update for collection {CollectionId}; all fields are locked", collectionId);
+            if (lockedFieldsSkipped > 0)
+                logger.LogDebug("PlexCollections: Skipping metadata update for collection {CollectionId}; target fields are locked", collectionId);
             return new CollectionMetadataUpdateResult(true, false, lockedFieldsSkipped);
         }
 
@@ -518,6 +585,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
     /// <param name="filterSeries">Optional Shoko series filter restricting updates to matching collections.</param>
     /// <param name="configProvider">Configuration provider used for per-target agent override scopes.</param>
     /// <param name="plexMetadata">Plex metadata mapper used to resolve series collection titles.</param>
+    /// <param name="metadataService">Metadata service used for collection NFO resolution.</param>
     /// <param name="dryRun">When <c>true</c>, previews lock changes without modifying Plex.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A <see cref="CollectionLocksResult"/> summarizing processed, updated, and skipped collections.</returns>
@@ -528,6 +596,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
         IReadOnlyList<IShokoSeries> filterSeries,
         ConfigProvider configProvider,
         PlexMetadata plexMetadata,
+        IMetadataService metadataService,
         bool dryRun = false,
         CancellationToken cancellationToken = default
     )
@@ -561,12 +630,20 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
                 bool isMovieTarget = target.LibraryType == PlexLibraryType.Movie;
                 foreach (var series in filterSeries)
                 {
-                    if (plexMetadata.GetCollectionName(series, isMovie: isMovieTarget) is { Length: > 0 } collectionName)
+                    string? collectionName = plexMetadata.GetCollectionName(series, isMovie: isMovieTarget);
+                    if (!string.IsNullOrWhiteSpace(collectionName))
                         allowedTitles.Add(collectionName);
                     if (series.TopLevelGroup is { } group)
                     {
                         if (TextHelper.ResolveCollectionTitleFallback(group) is { Length: > 0 } resolvedTitle)
                             allowedTitles.Add(resolvedTitle);
+
+                        var primarySeries = TextHelper.ResolvePrimarySeries(group) ?? series;
+                        if (
+                            PlexHelper.FindCollectionNfoPath(primarySeries, collectionName ?? string.Empty, group.LocalID, metadataService, fileSystem: fileSystem) is { } nfoPath
+                            && PlexHelper.ParseCollectionNfo(nfoPath, fileSystem, logger)?.Title is { Length: > 0 } nfoTitle
+                        )
+                            allowedTitles.Add(nfoTitle);
                     }
                 }
 

@@ -164,6 +164,14 @@ public class PlexMetadataItem
     [JsonPropertyName("smart")]
     public string? Smart { get; set; }
 
+    /// <summary>Content rating assigned to the metadata item.</summary>
+    [JsonPropertyName("contentRating")]
+    public string? ContentRating { get; set; }
+
+    /// <summary>Relative URL path to the item's theme song in Plex, if set.</summary>
+    [JsonPropertyName("theme")]
+    public string? Theme { get; set; }
+
     /// <summary>List of field lock entries reported by Plex for this metadata item.</summary>
     [JsonPropertyName("Field")]
     public List<PlexField>? Field { get; set; }

@@ -122,9 +122,14 @@ public static partial class Report
             ["Locked Fields Skipped"] = result.LockedFieldsSkipped > 0 ? $"{result.LockedFieldsSkipped} ({result.CollectionsWithLockedFields} collections)" : 0,
             ["Images Uploaded"] = result.Uploaded > 0 ? $"{result.Uploaded} ({FormatArtworkBreakdown(result.UploadedByType)})" : 0,
             ["Images Already Uploaded"] = result.AlreadyUploaded > 0 ? $"{result.AlreadyUploaded} ({FormatArtworkBreakdown(result.AlreadyUploadedByType)})" : 0,
-            ["Empty Collections Deleted"] = result.DeletedEmptyCollections,
-            ["Errors"] = result.Errors,
         };
+        if (Settings.CollectionThemes || result.ThemesUploaded > 0 || result.ThemesAlreadyUploaded > 0)
+        {
+            stats["Themes Uploaded"] = result.ThemesUploaded;
+            stats["Themes Already Uploaded"] = result.ThemesAlreadyUploaded;
+        }
+        stats["Empty Collections Deleted"] = result.DeletedEmptyCollections;
+        stats["Errors"] = result.Errors;
 
         var items = new List<string>();
         if (!result.DryRun && result.TotalCollections > 0 && result.CollectionsWithLockedFields > 0)
@@ -149,7 +154,9 @@ public static partial class Report
             static library => library.TargetTitle,
             static library =>
                 $"Series={library.Processed}, Collections={library.TotalCollections}, Assigned={library.Created}, "
-                + $"Uploaded={library.Uploaded}, AlreadyUploaded={library.AlreadyUploaded}, Deleted={library.DeletedEmptyCollections}"
+                + $"Uploaded={library.Uploaded}, AlreadyUploaded={library.AlreadyUploaded}"
+                + (library.ThemesUploaded > 0 || library.ThemesAlreadyUploaded > 0 ? $", Themes={library.ThemesUploaded}/{library.ThemesUploaded + library.ThemesAlreadyUploaded}" : "")
+                + $", Deleted={library.DeletedEmptyCollections}"
                 + (library.Errors > 0 ? $", Errors={library.Errors}" : "")
         );
 
