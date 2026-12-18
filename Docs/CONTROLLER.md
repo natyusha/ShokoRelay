@@ -152,7 +152,7 @@ GET    /metadata/{ratingKey}/extras                              -> GetMetadataE
   - `manual`: (default 0) set to 1 to force identification via the `title` parameter.
     - Manual title searches are intentionally omitted since files always originate from the VFS and encode expected IDs.
   - Testing the `GET` endpoint would use the following format: `/matches?title={ShokoSeriesID}&manual=1`
-- `GetCollection` retrieves collection metadata for a given group ID.
+- `GetCollection` retrieves collection metadata for a given group ID, applying any matching `.nfo` overrides (`<title>`, `<plot>`, `<mpaa>`).
 - `GetCollectionImage` returns the image from the `!CollectionMetadata` directory matching the given Shoko group name/ID or a Plex smart collection rating key prefixed with 'sc'.
   - `t`: (optional) timestamp ticks used for cache busting.
   - `name`: (optional) the collection name for smart collections since they have no mapping to a group ID.
@@ -454,7 +454,7 @@ The mapping file uses a pipe-delimited (`|`) and semicolon-delimited (`;`) struc
 ##### Notes:
 
 - If `purgeLinks` is `true`:
-  - Explicitly excludes the configured VFS / AnimeThemes / Posters root folders and never deletes physical media files.
+  - Explicitly excludes the configured VFS / AnimeThemes / Collection Metadata root folders and never deletes physical media files.
 - If `purgeLinks` is `false` (default):
   - Source paths are resolved relative to the directory containing the mapping file.
   - Destination paths are resolved relative to the Import Root and validated against path traversal outside the root.

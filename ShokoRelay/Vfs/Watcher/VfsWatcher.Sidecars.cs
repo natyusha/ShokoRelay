@@ -122,7 +122,7 @@ public partial class VfsWatcher
             if (
                 VfsShared.ResolveCollectionMetadataAbsolutePath() is { } absoluteCollectionDir
                 && fileSystem.DirectoryExists(absoluteCollectionDir)
-                && !nonNestedRoots.Any(root => VfsShared.IsPathUnderDirectory(absoluteCollectionDir, root))
+                && !nonNestedRoots.Any(root => VfsShared.IsPathUnderDirectory(absoluteCollectionDir, root, allowEqual: true))
             )
                 TryAttachWatcher(absoluteCollectionDir, includeSubdirectories: false, isCollectionDir: true);
 

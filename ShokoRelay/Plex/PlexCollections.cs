@@ -156,55 +156,112 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
     public Task<bool> UploadCollectionImageAsync(int collectionId, string imagePath, string subEndpoint, PlexLibraryTarget target, CancellationToken cancellationToken = default) =>
         UploadCollectionAssetAsync(collectionId, imagePath, subEndpoint, ImageHelper.GetMimeType(Path.GetExtension(imagePath)) ?? "image/jpeg", target, cancellationToken);
 
-    /// <summary>Uploads a custom collection theme audio file to Plex.</summary>
+    /// <summary>Uploads a custom collection theme audio file to Plex and unlocks the theme field so future edits are not blocked.</summary>
     /// <param name="collectionId">Plex collection ID.</param>
     /// <param name="themePath">The local filesystem path to the MP3 theme file.</param>
     /// <param name="target">The target Plex library.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>True if the upload was successful; otherwise, false.</returns>
-    public Task<bool> UploadCollectionThemeAsync(int collectionId, string themePath, PlexLibraryTarget target, CancellationToken cancellationToken = default) =>
-        UploadCollectionAssetAsync(collectionId, themePath, "themes", "audio/mpeg", target, cancellationToken);
-
-    /// <summary>Verifies that an external theme audio URL exists and returns a successful HTTP response.</summary>
-    /// <param name="themeUrl">The HTTP(S) theme URL to probe.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns><c>true</c> if the URL responds with HTTP 2xx; otherwise, <c>false</c>.</returns>
-    public async Task<bool> ThemeUrlExistsAsync(string themeUrl, CancellationToken cancellationToken = default)
+    public async Task<bool> UploadCollectionThemeAsync(int collectionId, string themePath, PlexLibraryTarget target, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(themeUrl))
+        if (!await UploadCollectionAssetAsync(collectionId, themePath, "themes", "audio/mpeg", target, cancellationToken).ConfigureAwait(false))
+            return false;
+
+        await SetCollectionFieldLocksAsync(collectionId, ["theme"], locked: false, target, cancellationToken).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>Sets a collection's theme song in Plex to an external HTTP(S) audio URL and unlocks the theme field.</summary>
+    /// <param name="collectionId">Plex collection ID.</param>
+    /// <param name="themeUrl">The HTTP(S) MP3 theme URL.</param>
+    /// <param name="target">The target Plex library.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>True if Plex accepted the theme URL; otherwise, false.</returns>
+    public async Task<bool> SetCollectionThemeUrlAsync(int collectionId, string themeUrl, PlexLibraryTarget target, CancellationToken cancellationToken = default)
+    {
+        if (!IsEnabled || collectionId <= 0 || string.IsNullOrWhiteSpace(themeUrl) || target == null)
             return false;
 
         try
         {
-            using var headRequest = new HttpRequestMessage(HttpMethod.Head, themeUrl);
-            using var headResponse = await httpClient.SendAsync(headRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-            if (headResponse.IsSuccessStatusCode)
+            using var request = plexClient.CreateRequest(HttpMethod.Put, $"/library/metadata/{collectionId}/theme?url={Uri.EscapeDataString(themeUrl)}", target);
+            using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode)
+            {
+                await SetCollectionFieldLocksAsync(collectionId, ["theme"], locked: false, target, cancellationToken).ConfigureAwait(false);
                 return true;
+            }
 
-            if (headResponse.StatusCode != HttpStatusCode.MethodNotAllowed)
-                return false;
-
-            using var getRequest = new HttpRequestMessage(HttpMethod.Get, themeUrl);
-            using var getResponse = await httpClient.SendAsync(getRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-            return getResponse.IsSuccessStatusCode;
+            logger.LogDebug("PlexCollections: Set theme URL returned {StatusCode} for collection {CollectionId} -> {Url}", response.StatusCode, collectionId, themeUrl);
         }
         catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
         {
-            logger.LogDebug("PlexCollections: Theme URL check failed for {Url} -> {Message}", themeUrl, PlexClient.FormatNetworkError(exception));
-            return false;
+            logger.LogWarning(
+                "PlexCollections: Set theme URL failed for collection {CollectionId} on {ServerUrl}/{SectionId} -> {Message}",
+                collectionId,
+                target.ServerUrl,
+                target.SectionId,
+                PlexClient.FormatNetworkError(exception)
+            );
         }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning(exception, "PlexCollections: Set theme URL failed for collection {CollectionId} on {ServerUrl}/{SectionId}", collectionId, target.ServerUrl, target.SectionId);
+        }
+        return false;
     }
 
-    /// <summary>Sets a collection's theme song in Plex to an external HTTP(S) audio URL.</summary>
+    /// <summary>Clears a collection's theme song in Plex and ensures the theme field remains unlocked.</summary>
     /// <param name="collectionId">Plex collection ID.</param>
-    /// <param name="themeUrl">The verified HTTP(S) MP3 theme URL.</param>
     /// <param name="target">The target Plex library.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>True if the request succeeded; otherwise, false.</returns>
-    public Task<bool> SetCollectionThemeUrlAsync(int collectionId, string themeUrl, PlexLibraryTarget target, CancellationToken cancellationToken = default) =>
-        !IsEnabled || collectionId <= 0 || string.IsNullOrWhiteSpace(themeUrl) || target == null
-            ? Task.FromResult(false)
-            : plexClient.SendActionAsync(HttpMethod.Put, $"/library/metadata/{collectionId}/theme?url={Uri.EscapeDataString(themeUrl)}", target, $"Set theme URL for {collectionId}", cancellationToken);
+    /// <returns>True if the theme was cleared; otherwise, false.</returns>
+    public async Task<bool> DeleteCollectionThemeAsync(int collectionId, PlexLibraryTarget target, CancellationToken cancellationToken = default)
+    {
+        if (!IsEnabled || collectionId <= 0 || target == null)
+            return false;
+
+        try
+        {
+            using var deleteRequest = plexClient.CreateRequest(HttpMethod.Delete, $"/library/metadata/{collectionId}/theme", target);
+            using var deleteResponse = await httpClient.SendAsync(deleteRequest, cancellationToken).ConfigureAwait(false);
+            if (deleteResponse.IsSuccessStatusCode)
+            {
+                await SetCollectionFieldLocksAsync(collectionId, ["theme"], locked: false, target, cancellationToken).ConfigureAwait(false);
+                return true;
+            }
+
+            // Fallback for older PMS versions that do not support DELETE /library/metadata/{ids}/theme
+            if (
+                deleteResponse.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed
+                && await plexClient.SendActionAsync(HttpMethod.Put, $"/library/metadata/{collectionId}?theme=&theme.locked=0", target, $"Clear theme for {collectionId}", cancellationToken).ConfigureAwait(false)
+            )
+                return true;
+
+            logger.LogWarning(
+                "PlexCollections: Delete theme failed with status {StatusCode} for collection {CollectionId} on {ServerUrl}/{SectionId}",
+                deleteResponse.StatusCode,
+                collectionId,
+                target.ServerUrl,
+                target.SectionId
+            );
+        }
+        catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
+        {
+            logger.LogWarning(
+                "PlexCollections: Delete theme failed for collection {CollectionId} on {ServerUrl}/{SectionId} -> {Message}",
+                collectionId,
+                target.ServerUrl,
+                target.SectionId,
+                PlexClient.FormatNetworkError(exception)
+            );
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning(exception, "PlexCollections: Delete theme failed for collection {CollectionId} on {ServerUrl}/{SectionId}", collectionId, target.ServerUrl, target.SectionId);
+        }
+        return false;
+    }
 
     /// <summary>Streams a local collection image or theme audio file directly to the Plex metadata upload endpoint.</summary>
     /// <param name="collectionId">Plex collection ID.</param>

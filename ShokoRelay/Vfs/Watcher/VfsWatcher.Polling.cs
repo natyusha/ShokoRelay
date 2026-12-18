@@ -341,14 +341,15 @@ public partial class VfsWatcher
         {
             string baseName = PlexHelper.StripCollectionMetadataSuffix(Path.GetFileNameWithoutExtension(path), Path.GetExtension(path));
             string? normalizedKey = PlexHelper.NormalizeCollectionKey(baseName);
+            bool isExplicitPrefixedId = baseName.StartsWith(PlexConstants.CollectionPrefix, StringComparison.OrdinalIgnoreCase);
             IShokoGroup? matchedGroup = null;
-            if (
-                int.TryParse(baseName.StartsWith(PlexConstants.CollectionPrefix, StringComparison.OrdinalIgnoreCase) ? baseName[PlexConstants.CollectionPrefix.Length..] : baseName, out int groupId)
-                && groupId > 0
-            )
-                matchedGroup = metadataService.GetShokoGroupByID(groupId);
+            if (isExplicitPrefixedId && int.TryParse(baseName[PlexConstants.CollectionPrefix.Length..], out int prefixedGroupId) && prefixedGroupId > 0)
+                matchedGroup = metadataService.GetShokoGroupByID(prefixedGroupId);
 
             matchedGroup ??= normalizedKey != null ? groups.FirstOrDefault(group => PlexHelper.NormalizeCollectionKey(TextHelper.ResolveCollectionTitleFallback(group)) == normalizedKey) : null;
+
+            if (matchedGroup == null && !isExplicitPrefixedId && int.TryParse(baseName, out int bareGroupId) && bareGroupId > 0)
+                matchedGroup = metadataService.GetShokoGroupByID(bareGroupId);
 
             if (matchedGroup == null)
             {

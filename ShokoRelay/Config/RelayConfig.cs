@@ -617,7 +617,7 @@ public class AdvancedConfig
     public string AnimeThemesRootPath { get; set; } = ShokoRelayConstants.FolderAnimeThemesDefault;
 
     /// <summary>Folder name or absolute path for custom collection metadata (artwork, themes, and NFOs).</summary>
-    [Display(Name = "Collection Metadata Path", Description = "Per root folder (or path) for custom local collection metadata")]
+    [Display(Name = "Collection Metadata Path", Description = "Per root folder (or path) for custom local metadata")]
     [DefaultValue(ShokoRelayConstants.FolderCollectionMetadataDefault)]
     public string CollectionMetadataRootPath { get; set; } = ShokoRelayConstants.FolderCollectionMetadataDefault;
 
