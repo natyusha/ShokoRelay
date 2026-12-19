@@ -204,6 +204,27 @@ public static partial class VfsHelper
         return (suffixIndex = enumerator.MoveNext() ? enumerator.Current.Index : -1) >= 0;
     }
 
+    /// <summary>Returns the parent series directory when <paramref name="directory"/> is a standard Season/Specials subfolder and its parent is not the managed folder root.</summary>
+    /// <param name="directory">The directory path to inspect.</param>
+    /// <param name="stopRoot">Optional managed folder root path at which upward traversal stops.</param>
+    /// <param name="parentDir">Outputs the trimmed parent directory path when valid.</param>
+    /// <returns><c>true</c> if <paramref name="directory"/> is a season subfolder with a valid parent above <paramref name="stopRoot"/>; otherwise, <c>false</c>.</returns>
+    public static bool TryGetSeasonParentDirectory(string? directory, string? stopRoot, out string parentDir)
+    {
+        parentDir = string.Empty;
+        if (string.IsNullOrWhiteSpace(directory) || !IsSeasonSubfolder(Path.GetFileName(directory)))
+            return false;
+
+        if (VfsShared.TrimRoot(Path.GetDirectoryName(directory)) is not { Length: > 0 } candidate)
+            return false;
+
+        if (!string.IsNullOrEmpty(stopRoot) && string.Equals(candidate, VfsShared.TrimRoot(stopRoot), VfsShared.PathComparison))
+            return false;
+
+        parentDir = candidate;
+        return true;
+    }
+
     /// <summary>Determines if a directory name matches a standard season or specials subfolder pattern.</summary>
     /// <param name="name">The directory name to evaluate.</param>
     /// <returns>True if the directory name is a season or specials folder.</returns>

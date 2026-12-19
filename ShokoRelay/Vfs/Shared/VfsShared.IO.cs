@@ -107,12 +107,21 @@ internal static partial class VfsShared
 
     #region Shared Readers
 
+    /// <summary>Opens a file for reading with permissive sharing flags so concurrent writers or deletes are never blocked.</summary>
+    /// <param name="path">The file path to open.</param>
+    /// <param name="fileSystem">Optional Shoko file system service for long-path-safe access.</param>
+    /// <returns>A readable <see cref="Stream"/> opened with <c>FileShare.ReadWrite | FileShare.Delete</c>.</returns>
+    public static Stream OpenReadShared(string path, IFileSystem? fileSystem = null) =>
+        fileSystem != null
+            ? fileSystem.OpenFile(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)
+            : new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
     /// <summary>Reads all text from a file using permissive file-sharing flags so concurrent readers/writers do not collide.</summary>
     /// <param name="path">The file path to read.</param>
     /// <returns>The full text content of the file.</returns>
     public static string ReadAllTextShared(string path)
     {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var stream = OpenReadShared(path);
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd();
     }
@@ -133,7 +142,7 @@ internal static partial class VfsShared
     /// <returns>A list of non-empty lines read from the file.</returns>
     public static List<string> ReadLinesShared(string path)
     {
-        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var stream = OpenReadShared(path);
         using var reader = new StreamReader(stream);
         var lines = new List<string>();
         while (reader.ReadLine() is { } rawLine)
@@ -154,7 +163,7 @@ internal static partial class VfsShared
         if (File.Exists(BlueprintFilePath))
             try
             {
-                using var stream = new FileStream(BlueprintFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var stream = OpenReadShared(BlueprintFilePath);
                 if (JsonSerializer.Deserialize<Dictionary<string, Dictionary<int, VfsBlueprintSeries>>>(stream) is { } existing)
                     foreach (var rootPair in existing)
                     {

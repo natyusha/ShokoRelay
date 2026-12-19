@@ -70,7 +70,7 @@ public class ShokoController(
 
         string normalizedFilter = string.Join(",", filterIds.Order());
         string filterKey = RelayJobBase.ComputeFilterKey(normalizedFilter);
-        return ExecuteQueuedJobAsync<VfsBuildJob>(ShokoRelayConstants.TaskVfsBuild, queue, job =>
+        return ExecuteFilteredJobAsync<VfsBuildJob>(ShokoRelayConstants.TaskVfsBuild, queue, filterIds, (job, normalizedFilter, filterKey) =>
         {
             job.Filter = normalizedFilter;
             job.FilterKey = filterKey;
@@ -300,7 +300,7 @@ public class ShokoController(
                 .ToList()
                 ?? [];
 
-            using var stream = new FileStream(VfsShared.BlueprintFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var stream = VfsShared.OpenReadShared(VfsShared.BlueprintFilePath);
             var data = await JsonSerializer.DeserializeAsync<Dictionary<string, Dictionary<int, VfsBlueprintSeries>>>(stream, cancellationToken: HttpContext.RequestAborted).ConfigureAwait(false);
             if (data == null)
                 return EmptyTree();

@@ -409,8 +409,7 @@ public class MetadataController(
                 return NotFound();
 
             string baseName = TextHelper.ResolveCollectionTitle(group, primarySeries) ?? $"Group {group.LocalID}";
-            string? nfoPath = PlexHelper.FindCollectionNfoPath(primarySeries, baseName, groupId, MetadataService, VfsShared.GetManagedFolderPaths(videoService), fileSystem);
-            var nfoData = PlexHelper.ParseCollectionNfo(nfoPath, fileSystem, Logger);
+            var (_, nfoData) = PlexHelper.LoadCollectionNfo(primarySeries, baseName, groupId, MetadataService, VfsShared.GetManagedFolderPaths(videoService), fileSystem, logger: Logger);
             return WrapInContainer(mapper.MapCollection(group, primarySeries, nfoData));
         });
 
@@ -442,10 +441,7 @@ public class MetadataController(
 
             return string.IsNullOrWhiteSpace(posterPath) || !fileSystem.FileExists(posterPath)
                 ? NotFound()
-                : File(
-                    fileSystem.OpenFile(posterPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete),
-                    ImageHelper.GetMimeType(Path.GetExtension(posterPath)) ?? "application/octet-stream"
-                );
+                : File(VfsShared.OpenReadShared(posterPath, fileSystem), ImageHelper.GetMimeType(Path.GetExtension(posterPath)) ?? "application/octet-stream");
         });
 
     #endregion

@@ -81,7 +81,7 @@ public class SourceLinkService(IVideoService videoService, IFileSystem fileSyste
 
             string mappingFileDir = Path.GetDirectoryName(fullTxtPath)!;
             var linesList = new List<string>();
-            await using (var txtStream = fileSystem.OpenFile(fullTxtPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            await using (var txtStream = VfsShared.OpenReadShared(fullTxtPath, fileSystem))
             using (var txtReader = new StreamReader(txtStream))
                 while (await txtReader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } txtLine)
                     linesList.Add(txtLine);

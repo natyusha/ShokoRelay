@@ -219,7 +219,7 @@ public abstract class ShokoRelayBaseController(ConfigProvider configProvider, IM
 
     #endregion
 
-    #region Report & Queue Helpers
+    #region Report/Queue Helper
 
     /// <summary>Executes or enqueues a tracked Relay queue job so it appears in Shoko's WebUI Queue with progress and cancellation support.</summary>
     /// <typeparam name="TJob">The concrete <see cref="RelayJobBase"/> queue job type.</typeparam>
@@ -274,6 +274,21 @@ public abstract class ShokoRelayBaseController(ConfigProvider configProvider, IM
             TaskHelper.TakeJobResult(jobKey);
             return BadRequest(new RelayResponse<object>(Status: "error", Message: exception.Message));
         }
+    }
+
+    /// <summary>Normalizes primary series filter IDs, computes the compact dedup key, and executes or enqueues a filtered Relay queue job.</summary>
+    /// <typeparam name="TJob">The concrete <see cref="RelayJobBase"/> queue job type.</typeparam>
+    /// <param name="taskName">Unique identifier for dashboard UI tracking.</param>
+    /// <param name="queue">When <c>true</c>, enqueues asynchronously and returns immediately; when <c>false</c>, awaits immediate completion.</param>
+    /// <param name="filterIds">Validated primary Shoko series IDs.</param>
+    /// <param name="configure">Delegate receiving the job instance, normalized CSV filter, and compact filter key.</param>
+    /// <returns>An <see cref="IActionResult"/> indicating queued status or returning the completed job payload.</returns>
+    protected Task<IActionResult> ExecuteFilteredJobAsync<TJob>(string taskName, bool queue, IEnumerable<int> filterIds, Action<TJob, string, string> configure)
+        where TJob : RelayJobBase
+    {
+        string normalizedFilter = string.Join(",", filterIds.Order());
+        string filterKey = RelayJobBase.ComputeFilterKey(normalizedFilter);
+        return ExecuteQueuedJobAsync<TJob>(taskName, queue, job => configure(job, normalizedFilter, filterKey));
     }
 
     #endregion

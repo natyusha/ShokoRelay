@@ -480,12 +480,7 @@ public partial class AnimeThemesMp3Generator(
     private List<string> DiscoverEligibleFolders(string root, CancellationToken cancellationToken)
     {
         // Scan recursively for directories that hold videos directly (or via immediate Season/Specials subfolders), pruning ignored/VFS paths before descending
-        string? managedRoot = VfsShared
-            .GetManagedFolderPaths(videoService)
-            .Select(path => VfsShared.TrimRoot(path, fullPath: true)!)
-            .OrderByDescending(path => path.Length)
-            .FirstOrDefault(path => string.Equals(root, path, VfsShared.PathComparison) || VfsShared.IsPathUnderDirectory(root, path));
-        string ignoreBaseRoot = managedRoot ?? root;
+        string ignoreBaseRoot = VfsShared.FindContainingManagedRoot(root, videoService, fullPath: true) ?? root;
 
         var ignoredNames = VfsShared.GetIgnoredFolderNames(Settings);
         var candidateDirs = new List<string>();
@@ -510,7 +505,7 @@ public partial class AnimeThemesMp3Generator(
         [
             .. candidateDirs.Where(dir =>
             {
-                if (VfsHelper.IsSeasonSubfolder(Path.GetFileName(dir)) && Path.GetDirectoryName(dir) is { Length: > 0 } parentDir && candidateSet.Contains(parentDir))
+                if (VfsHelper.TryGetSeasonParentDirectory(dir, null, out string parentDir) && candidateSet.Contains(parentDir))
                     return false;
 
                 bool IsEligibleVideo(string file) =>

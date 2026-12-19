@@ -103,7 +103,7 @@ public class AnimeThemesController(
 
         string normalizedFilter = string.Join(",", filterIds.Order());
         string filterKey = RelayJobBase.ComputeFilterKey(normalizedFilter);
-        return ExecuteQueuedJobAsync<AtVfsBuildJob>(ShokoRelayConstants.TaskAtVfsBuild, queue, job =>
+        return ExecuteFilteredJobAsync<AtVfsBuildJob>(ShokoRelayConstants.TaskAtVfsBuild, queue, filterIds, static (job, normalizedFilter, filterKey) =>
         {
             job.Filter = normalizedFilter;
             job.FilterKey = filterKey;
@@ -296,7 +296,7 @@ public class AnimeThemesController(
         catch { }
 
         // Stream via FileStream rather than PhysicalFile to prevent browsers from receiving physical file paths or triggering security errors
-        return File(fileSystem.OpenFile(themePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), "audio/mpeg", enableRangeProcessing: true);
+        return File(VfsShared.OpenReadShared(themePath, fileSystem), "audio/mpeg", enableRangeProcessing: true);
     }
 
     #endregion
@@ -458,7 +458,7 @@ public class AnimeThemesController(
         // Stream via FileStream rather than PhysicalFile to prevent browsers from receiving physical file paths or triggering security errors
         return !IsInsideManagedOrVfsFolders(fullPath) || !string.Equals(Path.GetExtension(fullPath), ".webm", StringComparison.OrdinalIgnoreCase) || !fileSystem.FileExists(fullPath)
             ? NotFound()
-            : File(fileSystem.OpenFile(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), "video/webm", enableRangeProcessing: true);
+            : File(VfsShared.OpenReadShared(fullPath, fileSystem), "video/webm", enableRangeProcessing: true);
     }
 
     /// <summary>Returns the list of videoIds marked as favourites.</summary>

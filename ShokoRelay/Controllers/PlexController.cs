@@ -380,7 +380,7 @@ public class PlexController(
 
         string normalizedFilter = string.Join(",", filterIds.Order());
         string filterKey = RelayJobBase.ComputeFilterKey(normalizedFilter);
-        return ExecuteQueuedJobAsync<PlexCollectionsJob>(ShokoRelayConstants.TaskPlexCollectionsBuild, queue, job =>
+        return ExecuteFilteredJobAsync<PlexCollectionsJob>(ShokoRelayConstants.TaskPlexCollectionsBuild, queue, filterIds, (job, normalizedFilter, filterKey) =>
         {
             job.Filter = normalizedFilter;
             job.FilterKey = filterKey;
@@ -488,7 +488,7 @@ public class PlexController(
 
         string normalizedFilter = string.Join(",", filterIds.Order());
         string filterKey = RelayJobBase.ComputeFilterKey(normalizedFilter);
-        return ExecuteQueuedJobAsync<PlexRatingsJob>(ShokoRelayConstants.TaskPlexRatingsApply, queue, job =>
+        return ExecuteFilteredJobAsync<PlexRatingsJob>(ShokoRelayConstants.TaskPlexRatingsApply, queue, filterIds, (job, normalizedFilter, filterKey) =>
         {
             job.Filter = normalizedFilter;
             job.FilterKey = filterKey;
@@ -508,7 +508,7 @@ public class PlexController(
 
         string normalizedFilter = string.Join(",", filterIds.Order());
         string filterKey = RelayJobBase.ComputeFilterKey(normalizedFilter);
-        return ExecuteQueuedJobAsync<PlexImagesSyncJob>(ShokoRelayConstants.TaskPlexImagesSync, queue, job =>
+        return ExecuteFilteredJobAsync<PlexImagesSyncJob>(ShokoRelayConstants.TaskPlexImagesSync, queue, filterIds, static (job, normalizedFilter, filterKey) =>
         {
             job.Filter = normalizedFilter;
             job.FilterKey = filterKey;

@@ -433,16 +433,7 @@ public partial class VfsBuilder
             state.PendingSeriesMetaDirs.Add((sourceDir, destinationSeriesDir, importRoot, seriesSeasonLabel, isPrimary));
 
         // When episodes sit inside a Season/Specials subfolder, also queue the series root folder one level above
-        if (
-            VfsHelper.IsSeasonSubfolder(Path.GetFileName(sourceDir))
-            && Path.GetDirectoryName(sourceDir) is { Length: > 0 } parentDir
-            && !string.Equals(
-                parentDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                physicalImportRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                VfsShared.PathComparison
-            )
-            && state.LinkedSeriesMetaDirs.Add($"{parentDir}\0{destinationSeriesDir}")
-        )
+        if (VfsHelper.TryGetSeasonParentDirectory(sourceDir, physicalImportRoot, out string parentDir) && state.LinkedSeriesMetaDirs.Add($"{parentDir}\0{destinationSeriesDir}"))
             state.PendingSeriesMetaDirs.Add((parentDir, destinationSeriesDir, importRoot, seriesSeasonLabel, isPrimary));
 
         assetLinker.LinkEpisodeMetadata(

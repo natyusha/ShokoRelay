@@ -137,6 +137,25 @@ internal static partial class VfsShared
         return TrimRoot(Path.GetDirectoryName(normalizedPath));
     }
 
+    /// <summary>Finds the longest configured Shoko managed folder root matching or containing <paramref name="path"/>.</summary>
+    /// <param name="path">The absolute directory or file path to evaluate.</param>
+    /// <param name="videoService">Shoko video service.</param>
+    /// <param name="fullPath">When <c>true</c>, resolves each path via <see cref="Path.GetFullPath(string)"/> before matching.</param>
+    /// <returns>The trimmed matching managed folder root path, or <c>null</c> if none match.</returns>
+    public static string? FindContainingManagedRoot(string path, IVideoService videoService, bool fullPath = false)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+
+        string normalizedPath = TrimRoot(path, fullPath) ?? string.Empty;
+        return (videoService.GetAllManagedFolders() ?? [])
+            .Select(static folder => folder.Path)
+            .Where(static folderPath => !string.IsNullOrWhiteSpace(folderPath))
+            .Select(folderPath => TrimRoot(folderPath, fullPath)!)
+            .OrderByDescending(static folderPath => folderPath.Length)
+            .FirstOrDefault(folderPath => string.Equals(normalizedPath, folderPath, PathComparison) || normalizedPath.StartsWith(EnsureTrailingSeparator(folderPath), PathComparison));
+    }
+
     /// <summary>Resolves the list of physical VFS series directories associated with a series across all import roots. Respects Primary ID overrides and movie structures.</summary>
     /// <param name="series">The Shoko series metadata.</param>
     /// <param name="metadataService">Metadata service used for override resolution.</param>
@@ -441,18 +460,7 @@ internal static partial class VfsShared
         }
         else if (Path.IsPathRooted(path))
         {
-            string fullNormalizedPath = TrimRoot(path) ?? string.Empty;
-
-            var matchedRoot = (videoService.GetAllManagedFolders() ?? [])
-                .Select(static folder => folder.Path)
-                .Where(static folderPath => !string.IsNullOrWhiteSpace(folderPath))
-                .Select(static folderPath => TrimRoot(folderPath)!)
-                .OrderByDescending(static folderPath => folderPath.Length)
-                .FirstOrDefault(folderPath =>
-                    string.Equals(fullNormalizedPath, folderPath, PathComparison)
-                    || fullNormalizedPath.StartsWith(folderPath.EndsWith(Path.DirectorySeparatorChar) ? folderPath : folderPath + Path.DirectorySeparatorChar, PathComparison)
-                );
-
+            var matchedRoot = FindContainingManagedRoot(path, videoService);
             if (matchedRoot != null && TryMakeRelative(matchedRoot, path, out var relativePath))
                 path = relativePath;
         }

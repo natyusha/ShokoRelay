@@ -423,6 +423,11 @@ public static partial class TextHelper
             : $"#{folded}";
     }
 
+    /// <summary>Formats an NFO collection title override as a Plex sort title using <see cref="RelayConfig.UseShokoSortTitles"/>.</summary>
+    /// <param name="nfoTitle">The NFO title override, or <c>null</c>.</param>
+    /// <returns>The formatted sort title, or <c>null</c> when no override title is set.</returns>
+    public static string? FormatNfoSortTitle(string? nfoTitle) => !string.IsNullOrWhiteSpace(nfoTitle) ? (Settings.UseShokoSortTitles ? FormatShokoSortTitle(nfoTitle) : nfoTitle) : null;
+
     /// <summary>Returns an explicitly stored (non-synthesized) Shoko sort title for <paramref name="item"/> when present.</summary>
     /// <param name="item">The metadata entry to inspect.</param>
     /// <returns>The trimmed manual sort title, or <c>null</c> if none is configured.</returns>

@@ -268,7 +268,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
         }
 
         string md5;
-        using (var fileStream = fileSystem.OpenFile(foundFile!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        using (var fileStream = VfsShared.OpenReadShared(foundFile!, fileSystem))
             md5 = Convert.ToHexString(MD5.HashData(fileStream));
 
         var matchingXref = existingXrefs.FirstOrDefault(xref => string.Equals(xref.GetImage()?.ResourceID, md5, StringComparison.OrdinalIgnoreCase));
@@ -286,7 +286,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
                 replacedPurged = await PurgeEntityImagesUnlockedAsync(entity, imageType, xref => xref.Source == ServiceRegistration.RelaySource).ConfigureAwait(false);
 
                 // Upload a local file from disk to Shoko and establish explicit ownership using the RelaySource cross-reference
-                using var stream = fileSystem.OpenFile(foundFile!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var stream = VfsShared.OpenReadShared(foundFile!, fileSystem);
                 UploadAndPreferImage(stream, entity, imageType, ServiceRegistration.RelaySource);
             }
             finally

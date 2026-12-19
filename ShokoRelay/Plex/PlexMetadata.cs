@@ -182,7 +182,7 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
     public Dictionary<string, object?> MapCollection(IShokoGroup group, ISeries primarySeries, PlexHelper.CollectionNfoData? nfoData = null)
     {
         string title = nfoData?.Title ?? TextHelper.ResolveCollectionTitle(group, primarySeries) ?? $"Group {group.LocalID}";
-        string titleSort = nfoData?.Title != null ? (Settings.UseShokoSortTitles ? TextHelper.FormatShokoSortTitle(title) : title) : TextHelper.ResolveCollectionSortTitle(group, primarySeries, title);
+        string titleSort = TextHelper.FormatNfoSortTitle(nfoData?.Title) ?? TextHelper.ResolveCollectionSortTitle(group, primarySeries, title);
         string agentScheme = configProvider.GetEffectiveAgentScheme();
         // csharpier-ignore
         return new()
@@ -231,17 +231,12 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
         foreach (var member in groupSeries)
             if (member.Videos.Any(video => !video.IsIgnored) && primaryIds.Add(OverrideHelper.GetPrimary(member.LocalID, metadataService)) && primaryIds.Count > 1)
             {
-                if (TextHelper.ResolveCollectionTitle(group) is not { Length: > 0 } title)
-                    return null;
-
-                if (applyNfoOverride && TextHelper.ResolvePrimarySeries(group) is { } primarySeries)
-                {
-                    string? nfoPath = PlexHelper.FindCollectionNfoPath(primarySeries, title, topLevelGroupId, metadataService, VfsShared.GetManagedFolderPaths(videoService), fileSystem);
-                    if (PlexHelper.ParseCollectionNfo(nfoPath, fileSystem)?.Title is { Length: > 0 } nfoTitle)
-                        return nfoTitle;
-                }
-
-                return title;
+                return TextHelper.ResolveCollectionTitle(group) is not { Length: > 0 } title ? null
+                    : applyNfoOverride
+                    && TextHelper.ResolvePrimarySeries(group) is { } primarySeries
+                    && PlexHelper.LoadCollectionNfo(primarySeries, title, topLevelGroupId, metadataService, VfsShared.GetManagedFolderPaths(videoService), fileSystem).Data?.Title is { Length: > 0 } nfoTitle
+                        ? nfoTitle
+                    : title;
             }
 
         return null;
@@ -266,14 +261,12 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
             return null;
 
         string? title = context?.Titles.DisplayTitle ?? movieSeries.GetDisplayTitle();
-        if (applyNfoOverride && !string.IsNullOrWhiteSpace(title))
-        {
-            string? nfoPath = PlexHelper.FindCollectionNfoPath(movieSeries, title, 0, metadataService, VfsShared.GetManagedFolderPaths(videoService), fileSystem);
-            if (PlexHelper.ParseCollectionNfo(nfoPath, fileSystem)?.Title is { Length: > 0 } nfoTitle)
-                return nfoTitle;
-        }
-
-        return title;
+        return
+            applyNfoOverride
+            && !string.IsNullOrWhiteSpace(title)
+            && PlexHelper.LoadCollectionNfo(movieSeries, title, 0, metadataService, VfsShared.GetManagedFolderPaths(videoService), fileSystem).Data?.Title is { Length: > 0 } nfoTitle
+            ? nfoTitle
+            : title;
     }
 
     #endregion

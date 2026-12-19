@@ -320,7 +320,8 @@ public partial class VfsWatcher
     private bool IsRelevantSidecarPath(string fullPath, bool isDirectory, bool canBeDirectory, RelayConfig settings)
     {
         string fileName = Path.GetFileName(fullPath);
-        bool HasAttachmentAncestor()
+
+        bool HasMatchingAncestor(Func<string, bool> predicate)
         {
             EnsureSidecarDirectoryIndex();
             for (
@@ -328,13 +329,21 @@ public partial class VfsWatcher
                 !string.IsNullOrEmpty(directory) && !_managedRootSet.Contains(directory);
                 directory = VfsShared.TrimRoot(Path.GetDirectoryName(directory))
             )
-                if (Path.GetFileName(directory) is { Length: > 0 } parentName && VfsHelper.IsAttachmentFolder(parentName))
+            {
+                string name = Path.GetFileName(directory);
+                if (string.IsNullOrEmpty(name))
+                    break;
+                if (predicate(name))
                     return true;
+            }
             return false;
         }
 
         bool IsRelevantDirectoryName() =>
-            VfsHelper.IsAttachmentFolder(fileName) || VfsHelper.IsSeasonSubfolder(fileName) || (settings.Advanced.PlexLocalExtras && VfsHelper.LocalExtraDirRegex().IsMatch(fileName)) || HasAttachmentAncestor();
+            VfsHelper.IsAttachmentFolder(fileName)
+            || VfsHelper.IsSeasonSubfolder(fileName)
+            || (settings.Advanced.PlexLocalExtras && VfsHelper.LocalExtraDirRegex().IsMatch(fileName))
+            || HasMatchingAncestor(VfsHelper.IsAttachmentFolder);
 
         if (isDirectory)
             return IsRelevantDirectoryName();
@@ -347,30 +356,9 @@ public partial class VfsWatcher
             return true;
 
         bool isVideo = videoService.IsAllowedVideoExtension(fullPath);
-        if (isVideo && settings.Advanced.PlexLocalExtras && VfsHelper.IsLocalExtraFile(Path.GetFileNameWithoutExtension(fileName), out _))
-            return true;
-
-        if (!isVideo && PlexConstants.LocalMediaAssets.AllSidecarExtensions.Contains(extension))
-            return true;
-
-        if (isVideo && !settings.Advanced.PlexLocalExtras)
-            return false;
-
-        EnsureSidecarDirectoryIndex();
-
-        for (
-            string? directory = VfsShared.TrimRoot(Path.GetDirectoryName(fullPath));
-            !string.IsNullOrEmpty(directory) && !_managedRootSet.Contains(directory);
-            directory = VfsShared.TrimRoot(Path.GetDirectoryName(directory))
-        )
-        {
-            string name = Path.GetFileName(directory);
-            if (string.IsNullOrEmpty(name))
-                break;
-            if (isVideo ? VfsHelper.LocalExtraDirRegex().IsMatch(name) : VfsHelper.IsAttachmentFolder(name))
-                return true;
-        }
-        return false;
+        return (isVideo && settings.Advanced.PlexLocalExtras && VfsHelper.IsLocalExtraFile(Path.GetFileNameWithoutExtension(fileName), out _))
+            || (!isVideo && PlexConstants.LocalMediaAssets.AllSidecarExtensions.Contains(extension))
+            || ((!isVideo || settings.Advanced.PlexLocalExtras) && HasMatchingAncestor(isVideo ? static name => VfsHelper.LocalExtraDirRegex().IsMatch(name) : VfsHelper.IsAttachmentFolder));
     }
 
     /// <summary>Checks whether <paramref name="normalizedKey"/> has an active unexpired timestamp, optionally extending or refreshing a debounce entry.</summary>
@@ -513,11 +501,7 @@ public partial class VfsWatcher
 
                 AddDirectorySeries(directory, primaryIds);
 
-                if (
-                    VfsHelper.IsSeasonSubfolder(Path.GetFileName(directory))
-                    && VfsShared.TrimRoot(Path.GetDirectoryName(directory)) is { Length: > 0 } parentDir
-                    && (string.IsNullOrEmpty(managedRoot) || !string.Equals(parentDir, managedRoot, VfsShared.PathComparison))
-                )
+                if (VfsHelper.TryGetSeasonParentDirectory(directory, managedRoot, out string parentDir))
                     AddDirectorySeries(parentDir, primaryIds);
             }
 

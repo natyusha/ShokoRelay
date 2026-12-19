@@ -54,7 +54,7 @@ public static partial class Report
         int errorCount = 0;
         try
         {
-            using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var stream = VfsShared.OpenReadShared(filePath);
             using var reader = new StreamReader(stream);
             for (int lineIndex = 0; lineIndex < 60 && reader.ReadLine() is { } line; lineIndex++)
                 if (ReportStatErrorRegex().Match(line) is { Success: true } statMatch && int.TryParse(statMatch.Groups[1].Value, out int statErrors))

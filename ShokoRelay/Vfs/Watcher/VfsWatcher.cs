@@ -254,6 +254,14 @@ public partial class VfsWatcher(
         MarkSidecarIndexDirty();
         var affectedIds = new HashSet<int>();
         var affectedSeries = new List<IShokoSeries>();
+
+        void AddSeriesAndGroup(IShokoSeries series)
+        {
+            affectedIds.Add(series.GetPrimaryId(metadataService));
+            foreach (int memberId in OverrideHelper.GetGroup(series.LocalID, metadataService))
+                affectedIds.Add(memberId);
+        }
+
         foreach (var change in @event.Changes)
         {
             if (change.Source != MetadataSource.TMDB)
@@ -265,9 +273,7 @@ public partial class VfsWatcher(
             if (metadataService.GetShokoSeriesByAnidbID(change.AnidbAnimeID) is not { } series)
                 continue;
 
-            affectedIds.Add(series.GetPrimaryId(metadataService));
-            foreach (int memberId in OverrideHelper.GetGroup(series.LocalID, metadataService))
-                affectedIds.Add(memberId);
+            AddSeriesAndGroup(series);
             affectedSeries.Add(series);
         }
 
@@ -276,11 +282,7 @@ public partial class VfsWatcher(
 
         OverrideHelper.Reload();
         foreach (var series in affectedSeries)
-        {
-            affectedIds.Add(series.GetPrimaryId(metadataService));
-            foreach (int memberId in OverrideHelper.GetGroup(series.LocalID, metadataService))
-                affectedIds.Add(memberId);
-        }
+            AddSeriesAndGroup(series);
 
         EnqueueSeries(affectedIds, invalidateMetadata: true);
     }
@@ -414,6 +416,46 @@ public partial class VfsWatcher(
                 continue;
             }
 
+            async Task RebuildAndNotifyAsync(List<int> targetIds, bool logSummary)
+            {
+                await VfsShared.VfsLock.WaitAsync(stopToken).ConfigureAwait(false);
+                try
+                {
+                    var stopwatch = logSummary ? Stopwatch.StartNew() : null;
+                    var result = builder.Build(targetIds, cleanRoot: false, cancellationToken: stopToken);
+
+                    // Restore AnimeThemes links for the affected series if a mapping file exists
+                    await atMapping.ApplyMappingIfExistsAsync(targetIds, stopToken).ConfigureAwait(false);
+
+                    if (stopwatch != null)
+                    {
+                        stopwatch.Stop();
+                        logger.LogInformation(
+                            "VFS: Batch refreshed for {Count} series in {Elapsed}ms -> created={Created} planned={Planned} skipped={Skipped} seriesProcessed={Processed} errors={Errors}",
+                            targetIds.Count,
+                            stopwatch.ElapsedMilliseconds,
+                            result.CreatedLinks,
+                            result.PlannedLinks,
+                            result.Skipped,
+                            result.SeriesProcessed,
+                            result.Errors?.Count ?? 0
+                        );
+                    }
+                }
+                finally
+                {
+                    VfsShared.VfsLock.Release();
+                }
+
+                await RefreshPolledSnapshotsAsync(targetIds, refreshCollections: false, stopToken).ConfigureAwait(false);
+
+                foreach (int seriesId in targetIds)
+                {
+                    plexMetadata.InvalidateCache(seriesId);
+                    TriggerPlexUpdates(seriesId);
+                }
+            }
+
             try
             {
                 if (Settings.Advanced.DeferVfsCreationUntilFixup)
@@ -435,26 +477,7 @@ public partial class VfsWatcher(
                     }
 
                     if (immediateIds.Count > 0)
-                    {
-                        await VfsShared.VfsLock.WaitAsync(stopToken).ConfigureAwait(false);
-                        try
-                        {
-                            builder.Build(immediateIds, cleanRoot: false, cancellationToken: stopToken);
-                            await atMapping.ApplyMappingIfExistsAsync(immediateIds, stopToken).ConfigureAwait(false);
-                        }
-                        finally
-                        {
-                            VfsShared.VfsLock.Release();
-                        }
-
-                        await RefreshPolledSnapshotsAsync(immediateIds, refreshCollections: false, stopToken).ConfigureAwait(false);
-
-                        foreach (int seriesId in immediateIds)
-                        {
-                            plexMetadata.InvalidateCache(seriesId);
-                            TriggerPlexUpdates(seriesId);
-                        }
-                    }
+                        await RebuildAndNotifyAsync(immediateIds, logSummary: false).ConfigureAwait(false);
 
                     if (deferredIds.Count > 0)
                     {
@@ -467,41 +490,7 @@ public partial class VfsWatcher(
                     }
                 }
                 else
-                {
-                    await VfsShared.VfsLock.WaitAsync(stopToken).ConfigureAwait(false); // Wait for any active dashboard VFS operations to complete before processing the automated queue
-                    try
-                    {
-                        var stopwatch = Stopwatch.StartNew();
-                        var result = builder.Build(seriesIds, cleanRoot: false, cancellationToken: stopToken);
-
-                        // Restore AnimeThemes links for the affected series if a mapping file exists
-                        await atMapping.ApplyMappingIfExistsAsync(seriesIds, stopToken).ConfigureAwait(false);
-
-                        stopwatch.Stop();
-                        logger.LogInformation(
-                            "VFS: Batch refreshed for {Count} series in {Elapsed}ms -> created={Created} planned={Planned} skipped={Skipped} seriesProcessed={Processed} errors={Errors}",
-                            seriesIds.Count,
-                            stopwatch.ElapsedMilliseconds,
-                            result.CreatedLinks,
-                            result.PlannedLinks,
-                            result.Skipped,
-                            result.SeriesProcessed,
-                            result.Errors?.Count ?? 0
-                        );
-
-                        foreach (var seriesId in seriesIds)
-                        {
-                            plexMetadata.InvalidateCache(seriesId);
-                            TriggerPlexUpdates(seriesId);
-                        }
-                    }
-                    finally
-                    {
-                        VfsShared.VfsLock.Release();
-                    }
-
-                    await RefreshPolledSnapshotsAsync(seriesIds, refreshCollections: false, stopToken).ConfigureAwait(false);
-                }
+                    await RebuildAndNotifyAsync(seriesIds, logSummary: true).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stopToken.IsCancellationRequested)
             {

@@ -331,7 +331,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
                 return false;
             }
 
-            using var fileStream = fileSystem.OpenFile(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var fileStream = VfsShared.OpenReadShared(filePath, fileSystem);
             using var request = plexClient.CreateRequest(HttpMethod.Post, $"/library/metadata/{collectionId}/{subEndpoint}", target);
 
             var content = new StreamContent(fileStream);
@@ -725,10 +725,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
                     allowedTitles.Add(resolvedTitle);
 
                 var primarySeries = TextHelper.ResolvePrimarySeries(group) ?? series;
-                if (
-                    PlexHelper.FindCollectionNfoPath(primarySeries, collectionName ?? string.Empty, group.LocalID, metadataService, fileSystem: fileSystem) is { } nfoPath
-                    && PlexHelper.ParseCollectionNfo(nfoPath, fileSystem, logger)?.Title is { Length: > 0 } nfoTitle
-                )
+                if (PlexHelper.LoadCollectionNfo(primarySeries, collectionName ?? string.Empty, group.LocalID, metadataService, fileSystem: fileSystem, logger: logger).Data?.Title is { Length: > 0 } nfoTitle)
                     allowedTitles.Add(nfoTitle);
             }
         }

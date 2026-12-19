@@ -178,10 +178,7 @@ public static partial class PlexHelper
             if (!(fileSystem?.FileExists(nfoPath) ?? File.Exists(nfoPath)))
                 return null;
 
-            using Stream stream =
-                fileSystem != null
-                    ? fileSystem.OpenFile(nfoPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)
-                    : new FileStream(nfoPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using Stream stream = VfsShared.OpenReadShared(nfoPath, fileSystem);
             using var xmlReader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
             var document = XDocument.Load(xmlReader);
             var root = document.Root;
@@ -204,6 +201,37 @@ public static partial class PlexHelper
             logger?.LogWarning(exception, "PlexHelper: Failed to parse collection NFO '{Path}'", nfoPath);
             return null;
         }
+    }
+
+    /// <summary>Locates and parses a local collection <c>.nfo</c> file matching the supplied collection identifiers.</summary>
+    /// <param name="series">Optional Shoko series to restrict the root path search to.</param>
+    /// <param name="collectionName">The collection name.</param>
+    /// <param name="collectionId">The collection ID.</param>
+    /// <param name="metadataService">Metadata service used to resolve roots.</param>
+    /// <param name="globalRoots">Optional pre-resolved list of active VFS root directories.</param>
+    /// <param name="fileSystem">Optional Shoko file system service.</param>
+    /// <param name="seriesRootsCache">Optional per-run cache mapping series IDs to their resolved import roots.</param>
+    /// <param name="directoryFilesCache">Optional per-run cache mapping collection metadata directories to their file paths.</param>
+    /// <param name="groupTitleKeys">Optional pre-computed set of normalized Shoko group titles.</param>
+    /// <param name="matchParsedTitle">When <c>true</c>, falls back to matching <c>.nfo</c> files whose parsed <c>&lt;title&gt;</c> equals <paramref name="collectionName"/>.</param>
+    /// <param name="logger">Optional logger for warning on malformed XML files.</param>
+    /// <returns>A tuple containing the matched <c>.nfo</c> path (if found) and parsed <see cref="CollectionNfoData"/> (if valid).</returns>
+    public static (string? Path, CollectionNfoData? Data) LoadCollectionNfo(
+        IShokoSeries? series,
+        string collectionName,
+        int collectionId,
+        IMetadataService metadataService,
+        IReadOnlyList<string>? globalRoots = null,
+        IFileSystem? fileSystem = null,
+        IDictionary<int, IReadOnlyList<string>>? seriesRootsCache = null,
+        IDictionary<string, string[]>? directoryFilesCache = null,
+        IReadOnlySet<string>? groupTitleKeys = null,
+        bool matchParsedTitle = false,
+        ILogger? logger = null
+    )
+    {
+        string? nfoPath = FindCollectionNfoPath(series, collectionName, collectionId, metadataService, globalRoots, fileSystem, seriesRootsCache, directoryFilesCache, groupTitleKeys, matchParsedTitle);
+        return (nfoPath, ParseCollectionNfo(nfoPath, fileSystem, logger));
     }
 
     /// <summary>Locate a local custom asset for a collection by matching against its explicit <c>c{id}</c> prefix, name, alternate name, or bare ID across active roots.</summary>
@@ -390,7 +418,7 @@ public static partial class PlexHelper
             return null;
 
         string baseName = TextHelper.ResolveCollectionTitleFallback(series.TopLevelGroup) ?? string.Empty;
-        string? nfoPath = FindCollectionNfoPath(
+        var (_, nfoData) = LoadCollectionNfo(
             series,
             baseName,
             groupId,
@@ -400,7 +428,6 @@ public static partial class PlexHelper
             directoryFilesCache: directoryFilesCache,
             groupTitleKeys: groupTitleKeys
         );
-        string? nfoTitle = ParseCollectionNfo(nfoPath, fileSystem)?.Title;
         return FindCollectionImagePath(
             series,
             baseName,
@@ -410,7 +437,7 @@ public static partial class PlexHelper
             fileSystem: fileSystem,
             seriesRootsCache: seriesRootsCache,
             directoryFilesCache: directoryFilesCache,
-            alternateName: nfoTitle,
+            alternateName: nfoData?.Title,
             groupTitleKeys: groupTitleKeys
         );
     }
@@ -575,13 +602,7 @@ public static partial class PlexHelper
             if (checkedDirs.Add(sourceDir) && CheckThemeCandidate(sourceDir, out string directTheme))
                 return directTheme;
 
-            if (
-                VfsHelper.IsSeasonSubfolder(Path.GetFileName(sourceDir))
-                && Path.GetDirectoryName(sourceDir) is { Length: > 0 } parentDir
-                && (string.IsNullOrEmpty(importRoot) || !string.Equals(VfsShared.TrimRoot(parentDir), importRoot, VfsShared.PathComparison))
-                && checkedDirs.Add(parentDir)
-                && CheckThemeCandidate(parentDir, out string parentTheme)
-            )
+            if (VfsHelper.TryGetSeasonParentDirectory(sourceDir, importRoot, out string parentDir) && checkedDirs.Add(parentDir) && CheckThemeCandidate(parentDir, out string parentTheme))
                 return parentTheme;
         }
 

@@ -65,8 +65,6 @@
   let detectedPlexUsers = [];
   /** @type {boolean} Tracks whether the detected Plex users picker is currently visible. */
   let isDetectedUsersVisible = false;
-  /** @type {Animation|null} Active Web Animation instance for expanding/collapsing detected Plex users. */
-  let detectedUsersAnimation = null;
   /** @type {HTMLInputElement|null} Last focused visual mapping row input for click-to-assign Plex user chips. */
   let activeMappingRowInput = null;
   /** @type {string|null} Shoko username of the active visual mapping row preserved across re-renders. */

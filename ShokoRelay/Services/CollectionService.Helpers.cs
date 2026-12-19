@@ -23,11 +23,6 @@ public partial class CollectionService
 
     #region Meta & Cache Helpers
 
-    /// <summary>Formats an NFO collection title override as a Plex sort title using the configured sort-title setting.</summary>
-    /// <param name="nfoTitle">The NFO title override, or <c>null</c>.</param>
-    /// <returns>The formatted sort title, or <c>null</c> when no override title is set.</returns>
-    private static string? FormatNfoSortTitle(string? nfoTitle) => !string.IsNullOrWhiteSpace(nfoTitle) ? (Settings.UseShokoSortTitles ? TextHelper.FormatShokoSortTitle(nfoTitle) : nfoTitle) : null;
-
     /// <summary>Resolves and uploads all configured artwork types for a standard or smart Plex collection.</summary>
     /// <param name="target">Target Plex library.</param>
     /// <param name="collectionId">Plex collection rating key.</param>

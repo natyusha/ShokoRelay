@@ -111,11 +111,7 @@ public partial class CollectionService(
             targetStages?.Report(0);
 
             PlexHelper.CollectionNfoData? LoadCollectionNfo(IShokoSeries targetSeries, string baseName, int groupId) =>
-                PlexHelper.ParseCollectionNfo(
-                    PlexHelper.FindCollectionNfoPath(targetSeries, baseName, groupId, metadataService, globalRoots, fileSystem, seriesRootsCache, directoryFilesCache, groupTitleKeys),
-                    fileSystem,
-                    logger
-                );
+                PlexHelper.LoadCollectionNfo(targetSeries, baseName, groupId, metadataService, globalRoots, fileSystem, seriesRootsCache, directoryFilesCache, groupTitleKeys, logger: logger).Data;
 
             foreach (var target in targets)
             {
@@ -396,7 +392,9 @@ public partial class CollectionService(
 
                                     string? updateTitle = effectivePrimarySeries != null ? collectionName : null;
                                     string? updateSort =
-                                        effectivePrimarySeries == null ? null : (FormatNfoSortTitle(nfoData?.Title) ?? TextHelper.ResolveCollectionSortTitle(group, effectivePrimarySeries, collectionName));
+                                        effectivePrimarySeries == null
+                                            ? null
+                                            : (TextHelper.FormatNfoSortTitle(nfoData?.Title) ?? TextHelper.ResolveCollectionSortTitle(group, effectivePrimarySeries, collectionName));
                                     string? updateSummary = null;
                                     if (effectivePrimarySeries != null)
                                     {
@@ -489,7 +487,7 @@ public partial class CollectionService(
                     foreach (var collection in collections)
                         if (PlexHelper.IsPlexTrue(collection.Smart) && int.TryParse(collection.RatingKey, out int collectionId) && !string.IsNullOrEmpty(collection.Title))
                         {
-                            string? smartNfoPath = PlexHelper.FindCollectionNfoPath(
+                            var (smartNfoPath, smartNfo) = PlexHelper.LoadCollectionNfo(
                                 null,
                                 collection.Title,
                                 collectionId,
@@ -498,9 +496,9 @@ public partial class CollectionService(
                                 fileSystem,
                                 directoryFilesCache: directoryFilesCache,
                                 groupTitleKeys: groupTitleKeys,
-                                matchParsedTitle: true
+                                matchParsedTitle: true,
+                                logger: logger
                             );
-                            var smartNfo = PlexHelper.ParseCollectionNfo(smartNfoPath, fileSystem, logger);
                             string effectiveSmartTitle = smartNfo?.Title ?? collection.Title;
                             string? smartAlternateName =
                                 smartNfo?.Title is { Length: > 0 } nfoTitle && !string.Equals(nfoTitle, collection.Title, StringComparison.OrdinalIgnoreCase) ? nfoTitle
@@ -526,7 +524,7 @@ public partial class CollectionService(
                                     collection,
                                     isSmart: true,
                                     smartNfo?.Title,
-                                    FormatNfoSortTitle(smartNfo?.Title),
+                                    TextHelper.FormatNfoSortTitle(smartNfo?.Title),
                                     smartNfo?.Summary,
                                     smartNfo?.ContentRating,
                                     smartThemePath,

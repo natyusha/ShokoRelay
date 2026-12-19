@@ -280,10 +280,7 @@ internal static partial class AnimeThemesHelper
     internal static Dictionary<string, string> ReadId3v2Tags(string filePath, IFileSystem? fileSystem = null)
     {
         var tags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        using Stream fileStream =
-            fileSystem != null
-                ? fileSystem.OpenFile(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)
-                : new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using Stream fileStream = VfsShared.OpenReadShared(filePath, fileSystem);
         Span<byte> header = stackalloc byte[10];
         if (fileStream.Read(header) < 10 || header[0] != 'I' || header[1] != 'D' || header[2] != '3')
             return tags;
