@@ -64,7 +64,8 @@ GET    /diagnostics                                              -> GetDiagnosti
     - `scheduleStatus` indicates whether Shoko WebUI triggers have been customized and currently trump Relay's interval settings.
     - These entries are all in the response as separately from the main payload.
 - `SaveConfig` persists automation/provider settings (tokens handled separately) and synchronizes Shoko's non-trumped scheduled action triggers.
-  - This returns updated `scheduleStatus`, `links`, `userMappings`, `ffmpeg`, and `vfsInitialized`.
+  - This returns updated `scheduleStatus`, `links`, `userMappings`, `ffmpeg`, `vfsInitialized`, and `normalized` text fields so cleaned values refresh immediately in the UI.
+  - The text fields include: `folderExclusions`, `managedFolderExclusions`, `collectionExclusions`, `tagOverrides`
   - `/config` does not expose the Plex token. Instead the response includes `PlexLibrary.HasToken`.
 - `ImportProviderLink` parses a pasted `/options/{overrides}` provider URL, applies matching provider overrides, and persists settings.
   - This returns the imported count alongside refreshed `links`, `scheduleStatus`, and `userMappings`.
@@ -97,7 +98,8 @@ GET    /diagnostics                                              -> GetDiagnosti
   - `queue=true` (used by Dashboard buttons) enqueues the job and returns immediately (`status: "queued"`), while `/tasks/active` and `/tasks/completed` deliver the completion result and `reportUrl` once finished.
   - Endpoints with conditional modes only enter the queue when executing a batch/full job (`run=true` on `/vfs`, omitting `path` on `/animethemes/vfs/map`, and `batch=true` on `/animethemes/mp3`).
 
-All queued automation endpoints write a report file (via `RelayJobBase.ExecuteWithTaskTrackingAsync`) and include `reportUrl` in their completion payload:
+- All queued automation endpoints write a report file (via `RelayJobBase.ExecuteWithTaskTrackingAsync`) and include `reportUrl` in their completion payload.
+  - `RelayResponse<T>` envelopes use camelCase JSON properties (`status`, `message`, `data`, `reportUrl`, `summary`, `errorCount`), with `summary` and `errorCount` populated server-side for completed jobs.
 
 ```
 /animethemes/vfs/build?queue={true|false}                        -> at-vfs-build.report
@@ -322,8 +324,11 @@ GET    /vfs/tree?refresh={true|false}                            -> GetVfsTree
   - `queue`: (default false) when `run=true` and `queue=true`, enqueues the build in Shoko's queue and returns immediately.
 - `AuditVfs` scans physical VFS directories against the database to find and remove orphaned folders and broken symlinks.
 - `SaveVfsOverrides` accepts raw text for `anidb_vfs_overrides.csv`, rejecting syntax errors or dead characters on non-comment lines with `400 Bad Request` and returning warnings for AniDB IDs not yet in Shoko.
-- `GetVfsTree` returns a hierarchical representation of the VFS structure by reading `vfs_blueprint.cache` in the plugin's `CachePath`, utilizing in-memory caching keyed to file modification time.
+- `GetVfsTree` returns a hierarchical representation of the VFS structure by reading `vfs_blueprint.cache` in the plugin's `CachePath`.
+  - This utilizes in-memory caching keyed to file modification time, blueprint version, and `Theme.mp3` cache version.
   - `refresh`: (default false) set to true to re-resolve series display titles from current provider settings and update the blueprint cache.
+  - Each series includes a pre-resolved `theme` object (`hasTheme`, `slug`, `upgrade`, `state`, `tooltip`, `sourceDir`), and each season includes pre-computed `displayName`, `isMovie`, `metadataKey`, and `metadataLabel` fields.
+  - When more than one root tab exists, a pre-merged virtual `All` tab is prepended.
 
 ##### Notes:
 
@@ -558,10 +563,12 @@ GET    /animethemes/mp3/random?refresh={true|false}              -> AnimeThemesM
   - `seasonal`: (default false) if `batch=true`, filter processing to anime which started airing in the current season (with a one-month early buffer).
   - `queue`: (default false) only applies when `batch=true`; enqueues the batch MP3 run in Shoko's queue and returns immediately.
     - Single-folder generation (`batch=false`) always runs inline and returns the result for immediate playback.
+  - Response payloads use camelCase properties; skipped items include a normalized `skipReason` code (`exists`, `not-found`, `seasonal`, or `duplicate`).
 - `GetAnimeThemesMp3Cache` returns the dictionary of cached `Theme.mp3` folder paths mapped to their respective theme slugs.
 - `AuditAnimeThemesMp3` audits existing non-OP `Theme.mp3` files to check if an OP is available on AnimeThemes. It also repairs missing local cache slugs via ID3 tags.
 - `AnimeThemesMp3Stream` embeds ID3v2 tags in response headers.
   - Headers: `X-Theme-Title`, `X-Theme-Slug`, `X-Theme-Artist`, `X-Theme-Album` (URI-encoded).
+  - `X-Theme-Slug` is pre-shortened (`Opening` → `OP`, `Ending` → `ED`) while preserving variant suffixes.
 - `AnimeThemesMp3Random` uses a startup cache persisted in `mp3_animethemes.cache` in the plugin's `CachePath`.
   - `refresh`: (default false) set to true to force a re-scan of managed roots for existing themes.
 

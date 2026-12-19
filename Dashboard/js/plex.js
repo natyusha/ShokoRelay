@@ -5,13 +5,11 @@
 (() => {
   const { base, configUrl, element, fetchJson, showToast, toastOperation, openModal, setTooltip, unwrapConfig, saveSettings, getData, withButtonAction } = window._sr;
 
-  /** @type {string} The unique identifier for the current Plex PIN request. */
-  let plexPinId = "";
   /** @type {number|null} Reference to the active Plex authentication polling timer. */
   let plexPollTimer = null;
   /** @type {number|null} Reference to the active secondary Plex account polling timer. */
   let secondaryPollTimer = null;
-  /** @type {Array<{id: string, isPrimary: boolean, username: string, serverCount: number, libraryCount: number}>} Linked Plex accounts returned by /config. */
+  /** @type {Array<{id: string, isPrimary: boolean, username: string, summaryText: string}>} Linked Plex accounts returned by /config. */
   let plexAccounts = [];
 
   // #region Helpers
@@ -82,7 +80,6 @@
     }
 
     const activePinId = pinData.pinId;
-    if (isSecondary === false) plexPinId = activePinId;
     if (container) {
       onStart();
       let loginLink = element(linkId);

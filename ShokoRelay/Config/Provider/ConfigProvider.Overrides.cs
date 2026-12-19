@@ -2,7 +2,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
-using Newtonsoft.Json;
+using JsonPropertyAttribute = Newtonsoft.Json.JsonPropertyAttribute;
 
 namespace ShokoRelay.Config;
 

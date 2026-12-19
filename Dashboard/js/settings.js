@@ -115,25 +115,22 @@
    * @returns {void}
    */
   function initDetailsAnimation(details, content, duration = 300) {
-    let animation = null;
     if (details.id) {
       const saved = localStorage.getItem(`details-state-${details.id}`);
       if (saved !== null) details.open = saved === "true";
     }
     details.querySelector("summary")?.addEventListener("click", (event) => {
       event.preventDefault();
-      if (animation) animation.cancel();
       const isOpening = !details.open;
-      if (isOpening) details.open = true;
       if (details.id) localStorage.setItem(`details-state-${details.id}`, String(isOpening));
-      const startHeight = isOpening ? "0px" : content.offsetHeight + "px";
-      const endHeight = isOpening ? content.offsetHeight + "px" : "0px";
-      animation = content.animate({ height: [startHeight, endHeight] }, { duration, easing: "ease" });
-      animation.onfinish = animation.oncancel = () => {
-        if (!isOpening) details.open = false;
-        animation = null;
-        content.style.height = "";
-      };
+      window._sr.animateHeight(content, isOpening, duration, {
+        onStart: () => {
+          details.open = true;
+        },
+        onFinish: () => {
+          if (!isOpening) details.open = false;
+        },
+      });
     });
   }
 
@@ -456,11 +453,13 @@
     const schema = schemaResponse.data.properties || [];
     const rawConfig = configResponse.data || {};
     const config = window._sr.syncConfig(unwrapConfig(rawConfig));
-    window._sr.providerLinks = rawConfig.links || {};
-    window._sr.userMappingsData = rawConfig.userMappings || { raw: "", rows: [], assignedPlexUsers: [] };
-    window._sr.scheduleStatus = rawConfig.scheduleStatus || {};
-    window._sr.ffmpegStatus = rawConfig.ffmpeg || { available: true };
-    window._sr.vfsInitialized = rawConfig.vfsInitialized !== false;
+    window._sr.applyConfigSyncState({
+      links: rawConfig.links || {},
+      userMappings: rawConfig.userMappings || { raw: "", rows: [], assignedPlexUsers: [] },
+      scheduleStatus: rawConfig.scheduleStatus || {},
+      ffmpeg: rawConfig.ffmpeg || { available: true },
+      vfsInitialized: rawConfig.vfsInitialized !== false,
+    });
     const overridesBtn = element("vfs-overrides");
 
     element("config-form").innerHTML = "";

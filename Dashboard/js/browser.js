@@ -249,25 +249,6 @@
         refreshSeries(series.id);
       };
 
-      const hasTheme = (series.rootFiles || []).some((file) => file.name === "Theme.mp3");
-      const validSeasons = (series.seasons || []).filter((season) => season.name.toLowerCase().startsWith("season") || season.name.toLowerCase() === "specials");
-      const movieFiles = (series.seasons || []).filter((season) => season.name.startsWith("Movie ❯ ")).flatMap((season) => season.files || []);
-      const movieFile = movieFiles.find((file) => !file.name.includes("/") && !file.name.includes("\\")) || movieFiles.find((file) => !file.name.replace(/\\/g, "/").toLowerCase().startsWith("shorts/"));
-      const firstFile = series.rootFiles && series.rootFiles.length > 0 ? series.rootFiles[0] : validSeasons.flatMap((season) => season.files || [])[0] || movieFile || null;
-      let slug = "";
-      let upgrade = "";
-
-      if (hasTheme && firstFile && firstFile.source && window._sr.mp3Cache) {
-        const sourcePath = firstFile.source.replace(/\\/g, "/");
-        const directDir = sourcePath.substring(0, sourcePath.lastIndexOf("/"));
-        const seriesDir = getSeriesPhysicalDir(sourcePath);
-        const entry = window._sr.mp3Cache[directDir.toLowerCase()] || window._sr.mp3Cache[seriesDir.toLowerCase()];
-        if (entry) {
-          slug = entry.slug;
-          upgrade = entry.upgrade;
-        }
-      }
-
       const themeInfo = series.theme || { hasTheme: false, state: "missing", tooltip: "Theme.mp3 Missing (Click to Generate)", sourceDir: null };
       const theme = document.createElement("span");
       theme.className = `theme-btn ${themeInfo.hasTheme ? (themeInfo.state === "exists" ? "exists" : `exists ${themeInfo.state}`) : "missing"}`;

@@ -42,7 +42,7 @@
       element("overrides-save").onclick = async () => {
         const response = await fetchJson(base + "/vfs/overrides", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(overridesText.value) });
         if (!response.isOk) {
-          const errorMessage = response.data?.message || response.data?.Message || "Failed to save VFS overrides.";
+          const errorMessage = response.data?.message || "Failed to save VFS overrides.";
           showToast(`VFS Overrides Invalid:<br />${window._sr.esc(errorMessage).replace(/\r?\n/g, "<br />")}`, "error", 0, "vfs-overrides");
           return;
         }
@@ -133,8 +133,6 @@
     };
 
     if (!animate || wasHidden === !shouldShow) {
-      detectedUsersAnimation?.cancel();
-      detectedUsersAnimation = null;
       wrap.style.height = "";
       if (!shouldShow) {
         wrap.hidden = true;
@@ -146,32 +144,22 @@
       return;
     }
 
-    detectedUsersAnimation?.cancel();
-
     if (shouldShow) {
-      wrap.hidden = false;
-      populateChips();
-      const endHeight = `${wrap.offsetHeight}px`;
-      const animation = wrap.animate({ height: ["0px", endHeight] }, { duration: 250, easing: "ease" });
-      detectedUsersAnimation = animation;
-      animation.onfinish = animation.oncancel = () => {
-        if (detectedUsersAnimation !== animation) return;
-        detectedUsersAnimation = null;
-        wrap.style.height = "";
-      };
+      window._sr.animateHeight(wrap, true, 250, {
+        onStart: () => {
+          wrap.hidden = false;
+          populateChips();
+        },
+      });
     } else {
-      const startHeight = `${wrap.offsetHeight}px`;
-      const animation = wrap.animate({ height: [startHeight, "0px"] }, { duration: 250, easing: "ease" });
-      detectedUsersAnimation = animation;
-      animation.onfinish = animation.oncancel = () => {
-        if (detectedUsersAnimation !== animation) return;
-        detectedUsersAnimation = null;
-        wrap.style.height = "";
-        if (!isDetectedUsersVisible) {
-          wrap.hidden = true;
-          container.innerHTML = "";
-        }
-      };
+      window._sr.animateHeight(wrap, false, 250, {
+        onFinish: () => {
+          if (!isDetectedUsersVisible) {
+            wrap.hidden = true;
+            container.innerHTML = "";
+          }
+        },
+      });
     }
   }
 

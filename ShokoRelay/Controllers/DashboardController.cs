@@ -303,10 +303,10 @@ public class DashboardController(
                     vfsInitialized,
                     normalized = new
                     {
-                        config.Advanced.FolderExclusions,
-                        config.Advanced.ManagedFolderExclusions,
-                        config.Advanced.CollectionExclusions,
-                        config.TagOverrides,
+                        folderExclusions = config.Advanced.FolderExclusions,
+                        managedFolderExclusions = config.Advanced.ManagedFolderExclusions,
+                        collectionExclusions = config.Advanced.CollectionExclusions,
+                        tagOverrides = config.TagOverrides,
                     },
                 }
             );

@@ -517,6 +517,32 @@
   async function flushSaves() {
     await pendingSettingsSave;
   }
+  /**
+   * Animates a collapsible element's height open or closed using the Web Animations API, cancelling any overlapping animation on the same element.
+   * @param {HTMLElement} targetElement - The element whose height is animated.
+   * @param {boolean} isOpening - True to expand from 0px; false to collapse to 0px.
+   * @param {number} [duration=250] - Animation duration in milliseconds.
+   * @param {Object} [callbacks] - Optional lifecycle callbacks.
+   * @param {Function} [callbacks.onStart] - Invoked immediately before measuring the target height when opening.
+   * @param {Function} [callbacks.onFinish] - Invoked after completion or cancellation when this animation is still the latest.
+   * @returns {Animation} The started Web Animation instance.
+   */
+  const activeHeightAnimations = new WeakMap();
+  function animateHeight(targetElement, isOpening, duration = 250, { onStart, onFinish } = {}) {
+    activeHeightAnimations.get(targetElement)?.cancel();
+    if (isOpening) onStart?.();
+    const startHeight = isOpening ? "0px" : `${targetElement.offsetHeight}px`;
+    const endHeight = isOpening ? `${targetElement.offsetHeight}px` : "0px";
+    const animation = targetElement.animate({ height: [startHeight, endHeight] }, { duration, easing: "ease" });
+    activeHeightAnimations.set(targetElement, animation);
+    animation.onfinish = animation.oncancel = () => {
+      if (activeHeightAnimations.get(targetElement) !== animation) return;
+      activeHeightAnimations.delete(targetElement);
+      targetElement.style.height = "";
+      onFinish?.();
+    };
+    return animation;
+  }
   // #endregion
 
   // #region Global Object
@@ -544,6 +570,7 @@
     flushSaves,
     summarizeResult,
     renderCheckboxHtml,
+    animateHeight,
     actions: {},
     /**
      * Synchronizes links, user mappings, schedule override status, FFmpeg availability, normalized fields, and VFS state from a server /config response payload.
@@ -557,10 +584,10 @@
       if (data.vfsInitialized !== undefined) window._sr.vfsInitialized = !!data.vfsInitialized;
       if (data.normalized) {
         const pathMap = {
-          FolderExclusions: "Advanced.FolderExclusions",
-          ManagedFolderExclusions: "Advanced.ManagedFolderExclusions",
-          CollectionExclusions: "Advanced.CollectionExclusions",
-          TagOverrides: "TagOverrides",
+          folderExclusions: "Advanced.FolderExclusions",
+          managedFolderExclusions: "Advanced.ManagedFolderExclusions",
+          collectionExclusions: "Advanced.CollectionExclusions",
+          tagOverrides: "TagOverrides",
         };
         for (const [key, configPath] of Object.entries(pathMap)) {
           if (data.normalized[key] === undefined) continue;

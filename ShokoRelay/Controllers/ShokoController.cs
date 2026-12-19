@@ -245,6 +245,48 @@ public class ShokoController(
                 return (rootFiles, seasons);
             }
 
+            static List<object> ProjectSeasons(List<VfsBlueprintSeason> seasons, int seriesId)
+            {
+                var movieSeasons = seasons.Where(static season => season.Name.StartsWith("Movie ❯ ", StringComparison.Ordinal)).ToList();
+                var regularSeasons = seasons.Where(static season => !season.Name.StartsWith("Movie ❯ ", StringComparison.Ordinal)).ToList();
+                var projected = new List<object>(seasons.Count);
+
+                for (int movieIndex = 0; movieIndex < movieSeasons.Count; movieIndex++)
+                {
+                    var movieSeason = movieSeasons[movieIndex];
+                    string movieId = movieSeason.Name.Length > 8 ? movieSeason.Name[8..] : string.Empty;
+                    string? metadataKey = !string.IsNullOrEmpty(movieId) ? $"m{movieId}" : null;
+                    projected.Add(
+                        new
+                        {
+                            name = movieSeason.Name,
+                            displayName = movieSeasons.Count > 1 ? $"Movie {movieIndex + 1}" : "Movie",
+                            isMovie = true,
+                            seasonId = movieSeason.SeasonId,
+                            metadataKey,
+                            metadataLabel = metadataKey,
+                            files = movieSeason.Files,
+                        }
+                    );
+                }
+
+                foreach (var regularSeason in regularSeasons)
+                    projected.Add(
+                        new
+                        {
+                            name = regularSeason.Name,
+                            displayName = regularSeason.Name,
+                            isMovie = false,
+                            seasonId = regularSeason.SeasonId,
+                            metadataKey = regularSeason.SeasonId.HasValue ? $"{seriesId}s{regularSeason.SeasonId.Value}" : null,
+                            metadataLabel = regularSeason.SeasonId.HasValue ? $"m{seriesId}s{regularSeason.SeasonId.Value}" : null,
+                            files = regularSeason.Files,
+                        }
+                    );
+
+                return projected;
+            }
+
             // Normalize Managed Folder paths and effective VFS base paths to match blueprint keys consistently while filtering out VFS-disabled folders.
             var managedFolders = videoService
                 .GetAllManagedFolders()
@@ -314,7 +356,7 @@ public class ShokoController(
                             anidbId = first.AnidbId,
                             title = first.Title,
                             rootFiles,
-                            seasons,
+                            seasons = ProjectSeasons(seasons, first.SeriesId),
                             theme = BuildThemeInfo(rootFiles, seasons),
                         };
                     })
@@ -337,7 +379,7 @@ public class ShokoController(
                                 anidbId = item.first.AnidbId,
                                 title = item.first.Title,
                                 item.rootFiles,
-                                item.seasons,
+                                seasons = ProjectSeasons(item.seasons, item.first.SeriesId),
                                 theme = BuildThemeInfo(item.rootFiles, item.seasons),
                             })
                             .ToList(),
