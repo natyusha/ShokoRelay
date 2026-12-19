@@ -21,17 +21,18 @@
 ;asia,earth
 
 # TMDB genres/keywords which are too broad
-;animation,anime,censored,hentai,television programme,tv
+;animation,anime,censored,censorship,hentai,television programme,tv
 
 # TMDB keywords which violate the rules (mainly they are not english words) and will make it through the language filter
 # Many of these can also be merged below but it isn't reliable to do so as non english keywords are subject to removal on TMDB
-;animacion,chuanyue,dongfang,donghua,gufeng,guzhuang,seadex,sekai togou,serie de tv
+;animacion,chuanyue,dongfang,guzhuang,seadex,sekai togou,serie de tv
 
 
 ## Tag Merges ##
 
-# AniDB <- TMDB Mappings #                                                                                                           ## Generally uses the primary tag entry
+# AniDB <- AniList <- TMDB Mappings #                                                                                                ## Generally uses the primary tag entry
 3d cg animation,3d animation,cg animated
+4-koma manga,4-koma
 absurdist humour,absurd,absurdist
 action,accion
 afterlife,life after death,afterlife world                                                                                           ## AniDB separates 'afterlife world'
@@ -40,7 +41,8 @@ air combat,aerial combat
 alien invasion,alien attack
 all-boys school,boys' school
 all-girls school,girls' school
-amnesia,memory loss
+amnesia,memory loss,lost memories,amnesiac
+amusement park visit,amusement park
 android,humanoid robot
 anthropomorphism,anthropomorphic,anthropomorphic animal
 antiterrorism,counterterrorism
@@ -54,6 +56,7 @@ bad luck,misfortune
 bakumatsu - meiji period,bakumatsu,meiji period
 based on real events,based on true story
 bicycling,cycling,biking,bicycle,bike
+biographical film,biographical
 bisexual,bisexuality
 bishoujo,bishojo
 black humour,black humor,dark comedy
@@ -64,15 +67,17 @@ boxing,boxeo
 brainwashing,mind control,hypnosis,mesmerization
 bukkake,bukakke
 cafe,coffee shop
-cat person,cat people,cat girl,catgirl,cat boy,catboy                                                                                ## AniDB groups both genders
+cat person,cat people,cat girl,catgirl,cat boy,catboy,nekomimi                                                                       ## AniDB groups both genders
 cheating,cheat
 cheerleading,cheerleader                                                                                                             ## AniDB has a character tag called 'cheerleader'
 chinese production,donghua
 chinese zodiac,chinese zodiac signs
+clone,cloning
 combat,fight,fighting
 coming of age,growing up,becoming an adult
 communication with the dead,contacting spirits
 competitive beach volleyball,beach volleyball,beach volley
+cooking,gastronomy
 corrupt,corruption
 cosplaying,cosplay,cosplayer
 countryside,rural,rural area,rural town                                                                                              ## AniDB separates 'rural town'
@@ -84,72 +89,97 @@ cute girls doing cute things,cgdct
 cyberpunk,cyber
 daikaijuu,kaiju,giant monster
 daily life,slice of life
-dancing,dance
+dancing,dance,dance performance
 dark-skinned girl,dark skin girl
 dark,dark atmosphere,dark mood
 death game,deadly game,play or die
+death,dying and death
 deception,deceit
 deflowering,defloration
 deity,god,goddess                                                                                                                    ## AniDB groups both genders
 delinquent,delinquency,juvenile delinquent,juvenile delinquency,furyo
 demon,youkai,Oni,Ogre
+detective,private detective,private investigator
 devil,satan
-dildos - vibrators,dildo,dildos,vibrator
+dildos - vibrators,dildo,vibrator
+disaster,calamity,cataclysm
 dominatrix,femdom,female domination
 double-sided dildo,double dildo
 doujin,doujinshi
-dystopia,dystopian future
+dystopia,dystopian,dystopian future
+economics,economic theory
 elf,elves
 entertainment industry,show business
-environmentalism,environmental,environment
+environmentalism,environmental,environment,enviromental
+epidemic,pandemic
 espionage,espionnage
+exorcism,exorcist
+extrasensory perception,extrasensory perception (esp),espers,psychic,psychic power,psychic powers
 familiar spirit,familiar
 fate,destiny
 fellatio,blowjob,blow job
+female student,schoolgirl,student girl,high school girl,jk                                                                           ## AniDB has a character tag called 'student'
+filmmaking,film industry
 following one's dream,chasing dreams,dream pursuit
 footage reuse,recycled animation                                                                                                     ## AniDB has 'recycled animation' marked as '-- TO BE SPLIT AND DELETED'
 genetic modification,genetic engineering
-ghosts,phantom
+ghost,phantom
+gore,bloodbath,splatter
 grimoire,magic book
+guro,ero guro
 hairdresser,hairstylist
-healthcare and medicine,healthcare,medical
-heavy metal music,heavy metal
+healthcare and medicine,healthcare,medical,medicine
+heavy metal music,metal music,heavy metal
+hip-hop,hip-hop music
+hiroshima,hiroshima\u002C japan
+historical,history,historical fiction
 hokkaido,hokkaido\u002C japan
-homemaker,housewife,housewives
 horse riding,horseback riding,equestrian
+housewife,housewives                                                                                                                 ## AniDB has a character tag called 'homemaker'
 huge breasts,very large breasts
-human cannibalism,eating of humans
+human cannibalism,cannibalism,eating of humans
+human experimentation,human experiment
 human-android love,human android relationship
 human-animal relationship,animal human friendship,animal friendship
+idol,idol group,idol anime
+illness,disease
 immortality,immortal
 incest,inzest
 inconclusive romantic plot,unresolved romance                                                                                        ## Separate on AniDB but one is marked 'ending tags that need merging'
+insane,insanity,madness
 insecure,insecurity
 inter-dimensional travel,dimensional travel
 internet,internete
 introspection,introspective,self reflection
-isekai,another world,other world,otherworld
-isekai,chuyển sinh
+isekai,another world,other world,otherworld,portal fantasy,alternative world,chuyển sinh
 ishikawa,ishikawa\u002C japan
+jazz,jazz music
 journey,travel,traveling,voyage
-juujin,furry,beastmen
+juujin,furry,beastmen,human animal hybrid
+kanagawa,kanagawa\u002C japan
 kidnapping,kidnapped
 kitsune,fox spirit
 korean-japanese co-production,japanese-korean coproduction
 kumamoto,kumamoto\u002C japan
 kyoto,kyoto\u002C japan
 large breasts,big tits,big boobs,big breast
-loli,lolis,loli type
+law and order,law
+live-action imagery,live action and animation
+loli,loli type
 london,london\u002C england
 lonely,loneliness
 love between enemies,enemies to lovers
 mafia,yakuza,organized crime
+magic weapons,mystical weapon
 magic,witch,wizard,sorcery,sorcerer,sorceress,mage,magician,magie                                                                    ## AniDB groups both genders
-magical girl,magic girl
+magical creatures,mythical creature,fantasy creature
+magical girl,mahou shoujo,magic girl
 magical realism,magic realism
+manipulated memories,memory manipulation,false memory,memory erasure
+manipulation,manipulative
 mars,planet mars
 maze,labyrinth
-mecha,mechs
+mecha,mechs,giant robot,robot suits
 medium awareness,breaking the fourth wall
 melancholic,melancholy
 melodrama,melodramatic
@@ -158,57 +188,74 @@ mobile phone,cellphone,smartphone
 mountaineering,mountain climbing
 multi-segment episodes,multi-segment
 multiple personality disorder,multiple personality,double personality,split personality,dissociative identities
+musical band,band,music group
 nagasaki,nagasaki\u002C japan
 naive,naivety
 nazis,nazi
 netorare,netorare (ntr),ntr
 new york,new york city
 ninja,shinobi,female ninja,kunoichi                                                                                                  ## AniDB groups both genders
+non-linear,nonlinear timeline
 nostalgia,nostalgic
+nuclear weapons,atomic bomb
 obsessive,obsession                                                                                                                  ## AniDB has it marked as '-- DO NOT USE -- TO BE SPLIT AND DELETED'
 occult,occultism
+ocean,sea
 office lady,office lady (ol)
+older female younger male,older woman younger man relationship
 olympics,olympic games
 omiai,arranged marriage
 one thousand and one nights,arabian nights
 onmyoudou,onmyōji
 oral,oral sex
 osaka,osaka\u002C japan
+pacifism,pacifist
 pantsu,panties
 parallel world,parallel universe
 paramilitary,paramilitary organization
-parenting,parenthood
-parenting,raising children
+parenting,parenthood,raising children
 paris,paris\u002C france
 perverted,pervert,pervertion
-point of view,pov (point of view)
+point of view,pov,pov (point of view)
 police,cop,police officer
 politics,political
+polyamory,polyamorous
 post-apocalyptic,post-apocalyptic future,futuro postapocalíptico
 post-credits scene,aftercreditsstinger
-power suit,power armor
+power suit,power armor,exoskeleton
+predominantly adult cast,primarily adult cast
+predominantly female cast,primarily female cast
+predominantly male cast,primarily male cast
+pregnant,pregnancy,pregnant woman
 prosthesis,prosthetic limb
+psychoactive drugs,drugs,drug use
+psychokinesis,telekinesis
 psychological,psychology
 racism,racist
 recruiting teammates,recruit,recruitment
+redemption,redemption arc
 reincarnation,rebirth
 remote island,isolated island
 revenge,vengeance,revenge plot,revenge quest,revenge thriller
 rivalry,rival
+robot helper,robot companion
+romance,romantic
 rome,rome\u002C italy
-royal intrigue,court intrigue,court politics
+royal intrigue,court intrigue,court politics,palace intrigue,royal affairs
 rpg,role playing game (rpg)
 salaryman,office worker
 samurai,samourai
 school clubs,bukatsu
 science fiction,sci-fi,sci fi
 scissoring,tribadism
-secret identity,hidden identity
-secret organisation,secret organization
+scuba diving,underwater diving
+sea battles,naval warfare
+secret identity,hidden identity,assumed identity
+secret organisation,secret organization,secret society
 seiyuu,voice acting
 self-harm,self mutilation
 sengoku period,warring states period
-sex change,gender swap
+sex change,gender bending,gender swap
 sex slave,sex slavery
 sex,sexual intercourse
 sexual humour,sexual humor
@@ -218,65 +265,87 @@ shizuoka,shizuoka\u002C japan,numazu\u002C shizuoka\u002C japan
 short movie,short film
 shougi,shogi
 shoujo ai,girls' love (gl)
-shounen ai,boys' love (bl)
+shounen ai,boys' love,boys' love (bl)
 shy,shyness
 slapstick,slapstick comedy
+slavery,slave
 slime,slime monster
 small breasts,small tits,flat chest,flat,pettanko
-smoking,cigarette smoking,chain smoking
+smoker,smoking,cigarette smoking,chain smoking
 social class issues,social class,class system,class
+social media,social network
 social outcast,outcast
 south korean production,korean animation,aeni
 space,outer space
-spaceship,spacecraft
-special squads,special unit
+special squads,special unit,elite unit
 spellcasting,magic spell
-spy,secret agent
+spy,secret agent,special agent
 squirting,female ejaculation,female ejaculation (squirt)
 stomach stretch,stomach bulge
 strap-on dildo,strap-on
+street gang,gangs
+student government,student council
 summoning,summons,summoning spell
 sumo wrestling,sumo
 super deformed,chibi                                                                                                                 ## AniDB has a character tag called 'chibi'
 super power,special ability,special power,superhuman,superhuman abilities
 surreal,surrealism
-swordplay,swordsplay
+survival,survive,struggle to survive,struggle for survival
+swordplay,swordsplay,sword fight,sword duel,sword fighting
 table tennis,ping pong
 taishou period,taisho period
 tarot,tarot cards
 teacher x student,teacher student relationship,teacher-student love
 telepathy,mind reading
+the arts,art,arts
 the chosen one!,chosen one
 thievery,thief
 time stop,time freeze
+time travel,time warp,time displacement
 tokugawa period,edo period
 tokyo,tokyo\u002C japan
-tragedy,tragic
-treasure hunting,treasure hunt
+tragedy,tragic,tragic event
+treasure hunting,treasure hunt,treasure hunter
 unidentified flying object,ufo
 university,college
+unrequited love,one-sided love
 urination,peeing,pissing
 vampire hunter,vampire hunter (slayer)
 victorian period,victorian england,victorian era,victorian
+video game development,game development
+vigilante,vigilante justice
+vikings,vikings (norsemen)
 violence,violent
 virgin,loss of virginity,virginity
-virtual world,virtual reality,vr
+virtual world,virtual reality,vr,metaverse
 voyeurism,voyeur
+war,wartime
+wartime propaganda,military propanganda
 water scarcity,water shortage
 werewolf,wolfman
 wolf,wolves
-working life,work life,work-life balance,work
+working life,work life,work-life balance,work,workplace
 yokohama,yokohama\u002C kanagawa\u002C japan
+zombie,zombification
+
+# AniList <- TMDB Mappings #
+ancient china,gufeng
+exiled,banishment,exile
+food,gourmet,tasty food
+homeless,homelessness                                                                                                                ## AniDB has a character tag called 'homeless'
+lgbtq+ themes,lgbt
+lost civilization,lost civilisation
+motorcycle,motorbike                                                                                                                 ## AniDB has a vehicle   tag called 'motorcycle'
+outdoor activities,outdoors
+puppetry,puppeteer,puppet
+shrine maiden,miko                                                                                                                   ## AniDB has a character tag called 'shrine maiden'
 
 # TMDB <- TMDB Mappings #                                                                                                            ## Generally in order of popularity/usage
 all girl band,girl band
 alternate dimension,another dimension,other dimension
-ancient china,gufeng
 arms dealer,weapons dealer                                                                                                           ## AniDB has a character tag called 'arms dealer'
-banishment,exile
 big sister,older sister
 car racing,car race
-censored,censorship
 classmates,schoolmates
 con artist,con man                                                                                                                   ## AniDB has a character tag called 'charlatan'
 dead father,death of father
@@ -289,12 +358,15 @@ financial struggle,financial hardship
 forest,woods
 fugitive,on the run                                                                                                                  ## AniDB has a character tag called 'fugitive'
 gay theme,male homosexuality
+grim reaper,shinigami
+hacking,hacker
 horse racing,horse race
 hot spring,onsen                                                                                                                     ## AniDB has an episode tag called 'hot springs visit'
 human relationship,interpersonal relationships
 inspirational,inspiring                                                                                                              ## AniDB has a character tag called 'inspirational'
 kiss,kissing
 lesbian,female homosexuality
+mangaka,manga artist
 married life,marriage life
 medieval,medieval times
 megami tensei,megaten,shin megami tensei
@@ -312,18 +384,21 @@ philosophical,philosophy
 railroad,railway
 romcom,love comedy
 roommates,flatmates,shared house,cohabitation,living together                                                                        ## AniDB has a NSFW tag called 'under one roof'
+royalty,royal family
 sadism,sadist
-schoolgirl,student girl,female student,high school girl,jk                                                                           ## AniDB has a character tag called 'student'
 semen,cum
 shapeshifting,shapeshifter
+shibuya\u002C japan,shibuya\u002C tokyo
 shopkeeper,store owner                                                                                                               ## AniDB has a character tag called 'shopkeeper'
+shouwa period,shōwa era (1926-89)
+single parent,single parent family                                                                                                   ## AniDB has a character tag called 'single parent'
+spaceship,spacecraft,starship                                                                                                        ## AniDB has a vehicle   tag called 'spaceship'
+stalking,stalker
 streamer,live streamer
 street racing,street race
-struggle to survive,struggle for survival
 superhuman strength,super strength
 supernatural power,supernatural ability
 suspense,suspenseful                                                                                                                 ## AniDB has this as an alias for 'thriller'
-sword fight,sword duel
 teenager,teenage,adolescence,adolescent,youth                                                                                        ## AniDB has a character tag called 'adolescent'
 theatre company,theatrical troupe                                                                                                    ## AniDB has a creator tag called 'theatrical company'
 transsexual,transsexuality
@@ -336,3 +411,10 @@ work relationship,co-workers relationship
 workplace romance,office romance
 
 # Custom <- TMDB Mappings #                                                                                                          ## Generally to fix spelling/formatting
+fictional world,fictious world
+malaysia,malasia
+ninjutsu,ninjitsu
+qin dynasty\u002C china,qin dinasty\u002C china
+suspense,suspence
+thriller,thiller
+wakayama\u002C japan,wakayama japan
