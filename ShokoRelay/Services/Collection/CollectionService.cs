@@ -107,6 +107,7 @@ public partial class CollectionService(
                 logger.LogInformation("CollectionService: Scanning Plex data directory for old collection assets to prune...");
             }
 
+            var seriesThemePathCache = new Dictionary<int, string?>();
             var targetStages = progress?.Slice(5m, 90m).InStages([.. Enumerable.Repeat(1m, Math.Max(1, targets.Count))]);
             targetStages?.Report(0);
 
@@ -426,7 +427,9 @@ public partial class CollectionService(
                                         groupTitleKeys
                                     );
                                     if (string.IsNullOrEmpty(themePath) && Settings.CollectionThemes && effectivePrimarySeries != null)
-                                        themePath = PlexHelper.FindSeriesThemePath(effectivePrimarySeries, metadataService, fileSystem);
+                                        themePath = seriesThemePathCache.TryGetValue(effectivePrimarySeries.LocalID, out var cachedThemePath)
+                                            ? cachedThemePath
+                                            : seriesThemePathCache[effectivePrimarySeries.LocalID] = PlexHelper.FindSeriesThemePath(effectivePrimarySeries, metadataService, fileSystem);
 
                                     string? fallbackThemeUrl =
                                         string.IsNullOrEmpty(themePath) && Settings.CollectionThemes && Settings.PlexThemeMusic

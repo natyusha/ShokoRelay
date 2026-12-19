@@ -81,6 +81,15 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
     /// <summary>Serializes Shoko image manager write operations across parallel thumbnail and asset tasks.</summary>
     private readonly SemaphoreSlim _imageWriteLock = new(1, 1);
 
+    /// <summary>Cached MD5 hashes keyed by resolved physical file path with size and last-write ticks.</summary>
+    private ConcurrentDictionary<string, (long Size, long LastWriteTimeTicks, string Md5)>? _md5Cache;
+
+    /// <summary>Marks whether <see cref="_md5Cache"/> has unsaved changes.</summary>
+    private int _md5CacheDirty;
+
+    /// <summary>Absolute path to the persisted image MD5 stat cache file.</summary>
+    private static string ImageMd5CachePath => Path.Combine(CacheDirectory, ShokoRelayConstants.FileImageSyncCache);
+
     #endregion
 
     #region Public API
@@ -107,6 +116,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
             var stages = progress.InStages(7m, 1m, 2m);
             stages.Report(0);
 
+            EnsureMd5CacheLoaded();
             var syncDetails = Settings.TmdbThumbnails ? "" : " + Plex episode thumbnails";
             logger.LogInformation("ImageSyncService: Starting image synchronization (local collection/series artwork{Details})...", syncDetails);
 
@@ -155,9 +165,10 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
             // Sync Local Series Images (Posters, Backdrops, Logos)
             await SyncLocalSeriesImagesAsync(allSeries, errorsBag, uploadedBag, AddStats, cancellationToken, stages).ConfigureAwait(false);
 
-            stages.Complete();
             stopwatch.Stop();
             logger.LogInformation("ImageSyncService: Finished synchronization -> uploaded {UploadedCount} new images to Shoko in {Elapsed}ms", uploaded, stopwatch.ElapsedMilliseconds);
+            SaveMd5CacheIfDirty();
+            stages.Complete();
             return new ImageSyncResult(
                 processed,
                 uploaded,
@@ -193,7 +204,16 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
                     .GetAllImageCrossReferences(new ImageCrossReferenceFilteringOptions { XrefSource = ServiceRegistration.RelaySource })
                     .Concat(imageManager.GetAllImageCrossReferences(new ImageCrossReferenceFilteringOptions { XrefSource = ServiceRegistration.RelayPlexSource }))
                     .ToList();
-                return await PurgeCrossReferencesUnlockedAsync(xrefs).ConfigureAwait(false);
+                int purged = await PurgeCrossReferencesUnlockedAsync(xrefs).ConfigureAwait(false);
+                if (_md5Cache != null)
+                {
+                    _md5Cache.Clear();
+                    Interlocked.Exchange(ref _md5CacheDirty, 1);
+                    SaveMd5CacheIfDirty();
+                }
+                else if (File.Exists(ImageMd5CachePath))
+                    File.Delete(ImageMd5CachePath);
+                return purged;
             }
             finally
             {
@@ -233,15 +253,24 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
         CancellationToken cancellationToken = default
     )
     {
-        // Resolve a file's physical target (bypassing symlinks)
+        // Resolve a file's physical target (bypassing symlinks) and capture stat metadata for MD5 caching
         bool exists = false;
+        long fileSize = 0;
+        long fileTicks = 0;
         if (!string.IsNullOrEmpty(foundFile))
             try
             {
-                if (fileSystem.GetFileStat(foundFile) is not null)
+                if (fileSystem.GetFileStat(foundFile) is { } initialStat)
                 {
-                    foundFile = fileSystem.ResolveSymbolicLink(foundFile) ?? foundFile;
-                    exists = true;
+                    string resolved = fileSystem.ResolveSymbolicLink(foundFile) ?? foundFile;
+                    var effectiveStat = string.Equals(resolved, foundFile, VfsShared.PathComparison) ? initialStat : fileSystem.GetFileStat(resolved);
+                    if (effectiveStat != null)
+                    {
+                        foundFile = resolved;
+                        fileSize = effectiveStat.Size;
+                        fileTicks = effectiveStat.LastWriteTime.Ticks;
+                        exists = true;
+                    }
                 }
             }
             catch { }
@@ -269,8 +298,19 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
         }
 
         string md5;
-        using (var fileStream = VfsShared.OpenReadShared(foundFile!, fileSystem))
-            md5 = Convert.ToHexString(MD5.HashData(fileStream));
+        if (_md5Cache != null && fileTicks > 0 && _md5Cache.TryGetValue(foundFile!, out var cachedMd5) && cachedMd5.Size == fileSize && cachedMd5.LastWriteTimeTicks == fileTicks)
+            md5 = cachedMd5.Md5;
+        else
+        {
+            using (var fileStream = VfsShared.OpenReadShared(foundFile!, fileSystem))
+                md5 = Convert.ToHexString(MD5.HashData(fileStream));
+
+            if (_md5Cache != null && fileTicks > 0)
+            {
+                _md5Cache[foundFile!] = (fileSize, fileTicks, md5);
+                Interlocked.Exchange(ref _md5CacheDirty, 1);
+            }
+        }
 
         var matchingXref = existingXrefs.FirstOrDefault(xref => string.Equals(xref.GetImage()?.ResourceID, md5, StringComparison.OrdinalIgnoreCase));
         if (matchingXref != null)
@@ -516,6 +556,42 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
             }
         );
         imageManager.SetPreferredImageForEntity(addedXref);
+    }
+
+    /// <summary>Loads the persisted image MD5 stat cache from disk once per service lifetime.</summary>
+    private void EnsureMd5CacheLoaded()
+    {
+        if (_md5Cache != null)
+            return;
+
+        var cache = new ConcurrentDictionary<string, (long Size, long LastWriteTimeTicks, string Md5)>(VfsShared.PathComparer);
+        if (File.Exists(ImageMd5CachePath))
+            try
+            {
+                foreach (var line in VfsShared.ReadLinesShared(ImageMd5CachePath))
+                {
+                    var parts = line.Split('|', 4);
+                    if (parts.Length == 4 && long.TryParse(parts[1], out long size) && long.TryParse(parts[2], out long ticks) && parts[3].Length > 0)
+                        cache[parts[0]] = (size, ticks, parts[3]);
+                }
+            }
+            catch { }
+
+        _md5Cache = cache;
+        Interlocked.Exchange(ref _md5CacheDirty, 0);
+    }
+
+    /// <summary>Atomically persists <see cref="_md5Cache"/> when entries were added or cleared during the run.</summary>
+    private void SaveMd5CacheIfDirty()
+    {
+        if (_md5Cache == null || Interlocked.Exchange(ref _md5CacheDirty, 0) == 0)
+            return;
+
+        try
+        {
+            VfsShared.WriteLinesAtomic(ImageMd5CachePath, _md5Cache.Select(static pair => $"{pair.Key}|{pair.Value.Size}|{pair.Value.LastWriteTimeTicks}|{pair.Value.Md5}"));
+        }
+        catch { }
     }
 
     #endregion

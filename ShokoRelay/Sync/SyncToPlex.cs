@@ -238,13 +238,18 @@ public class SyncToPlex(
                                 scrobbled = true;
                             }
 
-                            string? preferredOrderingId = episode.Series != null ? MapHelper.GetPreferredTmdbOrderingId(episode.Series, preferredOrderingIdCache) : null;
-
-                            var coords = PlexMapping.GetPlexCoordinates(episode, preferredOrderingId, metadataService: metadataService);
+                            // Resolves Plex coordinates lazily only when an item is actually scrobbled or rated
+                            PlexMapping.PlexCoords ResolveCoords() =>
+                                PlexMapping.GetPlexCoordinates(
+                                    episode,
+                                    episode.Series != null ? MapHelper.GetPreferredTmdbOrderingId(episode.Series, preferredOrderingIdCache) : null,
+                                    metadataService: metadataService
+                                );
                             string typeLabel = target.LibraryType == PlexLibraryType.Movie ? "movie" : "episode";
 
                             if (scrobbled)
                             {
+                                var coords = ResolveCoords();
                                 result = SyncHelper.IncMarkedWatched(result, result.PerUser, userName);
                                 logger.LogInformation(
                                     "WatchedSyncService: {Prefix}Plex 🡸 Shoko: {User} marked {Type} -> {Title} [{SeriesId}] - S{Season:D2}E{Episode:D2} (RatingKey: {RatingKey}) on {Server}",
@@ -303,6 +308,8 @@ public class SyncToPlex(
                                         rated = true;
                                         result = SyncHelper.IncVotesUpdated(result);
                                         if (!scrobbled)
+                                        {
+                                            var coords = ResolveCoords();
                                             logger.LogInformation(
                                                 "WatchedSyncService: {Prefix}Plex 🡸 Shoko: {User} rated {Type} -> {Title} [{SeriesId}] - S{Season:D2}E{Episode:D2} ({Rating:F1}) (RatingKey: {RatingKey}) on {Server}",
                                                 logPrefix,
@@ -316,6 +323,7 @@ public class SyncToPlex(
                                                 plexItem.RatingKey,
                                                 target.ServerName
                                             );
+                                        }
                                     }
                                 }
                             }

@@ -46,7 +46,7 @@ public readonly record struct CollectionMetadataUpdateResult(bool Success, bool 
 /// <param name="Fields">List of metadata field names updated.</param>
 public sealed record CollectionLockItemDetail(string Library, string Server, string Collection, int RatingKey, List<string> Fields);
 
-/// <summary>Result returned by <see cref="PlexCollections.SetCollectionLocksAsync"/>.</summary>
+/// <summary>Result returned by <see cref="CollectionService.SetCollectionLocksAsync"/>.</summary>
 /// <param name="Locked">Whether the operation locked or unlocked fields.</param>
 /// <param name="DryRun">Whether the operation was executed as a dry run.</param>
 /// <param name="Fields">Normalized field names targeted by the operation.</param>
@@ -183,32 +183,22 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
         if (!IsEnabled || collectionId <= 0 || string.IsNullOrWhiteSpace(themeUrl) || target == null)
             return false;
 
-        try
+        var status = await SendCollectionRequestAsync(
+                HttpMethod.Put,
+                $"/library/metadata/{collectionId}/theme?url={Uri.EscapeDataString(themeUrl)}",
+                $"Set theme URL for {collectionId}",
+                target,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        if (IsSuccessStatus(status))
         {
-            using var request = plexClient.CreateRequest(HttpMethod.Put, $"/library/metadata/{collectionId}/theme?url={Uri.EscapeDataString(themeUrl)}", target);
-            using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            if (response.IsSuccessStatusCode)
-            {
-                await SetCollectionFieldLocksAsync(collectionId, ["theme"], locked: false, target, cancellationToken).ConfigureAwait(false);
-                return true;
-            }
+            await SetCollectionFieldLocksAsync(collectionId, ["theme"], locked: false, target, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
 
-            logger.LogDebug("PlexCollections: Set theme URL returned {StatusCode} for collection {CollectionId} -> {Url}", response.StatusCode, collectionId, themeUrl);
-        }
-        catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
-        {
-            logger.LogWarning(
-                "PlexCollections: Set theme URL failed for collection {CollectionId} on {ServerUrl}/{SectionId} -> {Message}",
-                collectionId,
-                target.ServerUrl,
-                target.SectionId,
-                PlexClient.FormatNetworkError(exception)
-            );
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            logger.LogWarning(exception, "PlexCollections: Set theme URL failed for collection {CollectionId} on {ServerUrl}/{SectionId}", collectionId, target.ServerUrl, target.SectionId);
-        }
+        if (status.HasValue)
+            logger.LogDebug("PlexCollections: Set theme URL returned {StatusCode} for collection {CollectionId} -> {Url}", status.Value, collectionId, themeUrl);
         return false;
     }
 
@@ -223,40 +213,19 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
         if (!IsEnabled || collectionId <= 0 || string.IsNullOrWhiteSpace(element) || target == null)
             return false;
 
-        try
-        {
-            using var deleteRequest = plexClient.CreateRequest(HttpMethod.Delete, $"/library/metadata/{collectionId}/{element}", target);
-            using var deleteResponse = await httpClient.SendAsync(deleteRequest, cancellationToken).ConfigureAwait(false);
-            if (deleteResponse.IsSuccessStatusCode)
-                return true;
+        var status = await SendCollectionRequestAsync(HttpMethod.Delete, $"/library/metadata/{collectionId}/{element}", $"Delete {element} for {collectionId}", target, cancellationToken).ConfigureAwait(false);
+        if (IsSuccessStatus(status))
+            return true;
 
-            if (deleteResponse.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
-                return false;
-
+        if (status is not (null or HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed))
             logger.LogDebug(
                 "PlexCollections: Delete {Element} returned {StatusCode} for collection {CollectionId} on {ServerUrl}/{SectionId}",
                 element,
-                deleteResponse.StatusCode,
+                status.Value,
                 collectionId,
                 target.ServerUrl,
                 target.SectionId
             );
-        }
-        catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
-        {
-            logger.LogWarning(
-                "PlexCollections: Delete {Element} failed for collection {CollectionId} on {ServerUrl}/{SectionId} -> {Message}",
-                element,
-                collectionId,
-                target.ServerUrl,
-                target.SectionId,
-                PlexClient.FormatNetworkError(exception)
-            );
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            logger.LogWarning(exception, "PlexCollections: Delete {Element} failed for collection {CollectionId} on {ServerUrl}/{SectionId}", element, collectionId, target.ServerUrl, target.SectionId);
-        }
         return false;
     }
 
@@ -270,45 +239,28 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
         if (!IsEnabled || collectionId <= 0 || target == null)
             return false;
 
-        try
+        var status = await SendCollectionRequestAsync(HttpMethod.Delete, $"/library/metadata/{collectionId}/theme", $"Delete theme for {collectionId}", target, cancellationToken).ConfigureAwait(false);
+        if (IsSuccessStatus(status))
         {
-            using var deleteRequest = plexClient.CreateRequest(HttpMethod.Delete, $"/library/metadata/{collectionId}/theme", target);
-            using var deleteResponse = await httpClient.SendAsync(deleteRequest, cancellationToken).ConfigureAwait(false);
-            if (deleteResponse.IsSuccessStatusCode)
-            {
-                await SetCollectionFieldLocksAsync(collectionId, ["theme"], locked: false, target, cancellationToken).ConfigureAwait(false);
-                return true;
-            }
+            await SetCollectionFieldLocksAsync(collectionId, ["theme"], locked: false, target, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
 
-            // Fallback for older PMS versions that do not support DELETE /library/metadata/{ids}/theme
-            if (
-                deleteResponse.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed
-                && await plexClient.SendActionAsync(HttpMethod.Put, $"/library/metadata/{collectionId}?theme=&theme.locked=0", target, $"Clear theme for {collectionId}", cancellationToken).ConfigureAwait(false)
-            )
-                return true;
+        // Fallback for older PMS versions that do not support DELETE /library/metadata/{ids}/theme
+        if (
+            status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed
+            && await plexClient.SendActionAsync(HttpMethod.Put, $"/library/metadata/{collectionId}?theme=&theme.locked=0", target, $"Clear theme for {collectionId}", cancellationToken).ConfigureAwait(false)
+        )
+            return true;
 
+        if (status.HasValue)
             logger.LogWarning(
                 "PlexCollections: Delete theme failed with status {StatusCode} for collection {CollectionId} on {ServerUrl}/{SectionId}",
-                deleteResponse.StatusCode,
+                status.Value,
                 collectionId,
                 target.ServerUrl,
                 target.SectionId
             );
-        }
-        catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
-        {
-            logger.LogWarning(
-                "PlexCollections: Delete theme failed for collection {CollectionId} on {ServerUrl}/{SectionId} -> {Message}",
-                collectionId,
-                target.ServerUrl,
-                target.SectionId,
-                PlexClient.FormatNetworkError(exception)
-            );
-        }
-        catch (Exception exception) when (exception is not OperationCanceledException)
-        {
-            logger.LogWarning(exception, "PlexCollections: Delete theme failed for collection {CollectionId} on {ServerUrl}/{SectionId}", collectionId, target.ServerUrl, target.SectionId);
-        }
         return false;
     }
 
@@ -323,45 +275,76 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
     private async Task<bool> UploadCollectionAssetAsync(int collectionId, string filePath, string subEndpoint, string contentType, PlexLibraryTarget target, CancellationToken cancellationToken = default)
     {
         string action = $"Upload {subEndpoint} for {collectionId}";
+        if (!fileSystem.FileExists(filePath))
+        {
+            logger.LogWarning("PlexCollections: {Action} failed because the file does not exist at {FilePath}", action, filePath);
+            return false;
+        }
+
+        using var fileStream = VfsShared.OpenReadShared(filePath, fileSystem);
+        var content = new StreamContent(fileStream);
+        content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+        return IsSuccessStatus(
+            await SendCollectionRequestAsync(HttpMethod.Post, $"/library/metadata/{collectionId}/{subEndpoint}", action, target, cancellationToken, content, logBodyOnFailure: true).ConfigureAwait(false)
+        );
+    }
+
+    /// <summary>Executes a Plex collection HTTP request with uniform network and error handling.</summary>
+    /// <param name="method">HTTP method.</param>
+    /// <param name="path">Relative Plex API path.</param>
+    /// <param name="action">Human-readable action label for log messages.</param>
+    /// <param name="target">The target Plex library.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="content">Optional HTTP request body content.</param>
+    /// <param name="logBodyOnFailure">Whether to read and include a truncated response body in failure warnings.</param>
+    /// <returns>The HTTP status code returned by Plex, or <c>null</c> if the request threw an exception.</returns>
+    private async Task<HttpStatusCode?> SendCollectionRequestAsync(
+        HttpMethod method,
+        string path,
+        string action,
+        PlexLibraryTarget target,
+        CancellationToken cancellationToken,
+        HttpContent? content = null,
+        bool logBodyOnFailure = false
+    )
+    {
         try
         {
-            if (!fileSystem.FileExists(filePath))
-            {
-                logger.LogWarning("PlexCollections: {Action} failed because the file does not exist at {FilePath}", action, filePath);
-                return false;
-            }
-
-            using var fileStream = VfsShared.OpenReadShared(filePath, fileSystem);
-            using var request = plexClient.CreateRequest(HttpMethod.Post, $"/library/metadata/{collectionId}/{subEndpoint}", target);
-
-            var content = new StreamContent(fileStream);
-            content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+            using var request = plexClient.CreateRequest(method, path, target);
             request.Content = content;
-
             using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (response.IsSuccessStatusCode)
-                return true;
+                return response.StatusCode;
 
-            var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            logger.LogWarning(
-                "PlexCollections: {Action} failed with status {StatusCode} on {ServerUrl}/{SectionId} -> Response {Response}",
-                action,
-                response.StatusCode,
-                target.ServerUrl,
-                target.SectionId,
-                body?.Length > 1024 ? body[..1024] + "..." : body
-            );
+            if (logBodyOnFailure)
+            {
+                var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                logger.LogWarning(
+                    "PlexCollections: {Action} failed with status {StatusCode} on {ServerUrl}/{SectionId} -> Response {Response}",
+                    action,
+                    response.StatusCode,
+                    target.ServerUrl,
+                    target.SectionId,
+                    body?.Length > 1024 ? body[..1024] + "..." : body
+                );
+            }
+            return response.StatusCode;
         }
         catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
         {
-            logger.LogWarning("PlexCollections: {Action} failed on {ServerUrl}:{SectionId} -> {Message}", action, target.ServerUrl, target.SectionId, PlexClient.FormatNetworkError(exception));
+            logger.LogWarning("PlexCollections: {Action} failed on {ServerUrl}/{SectionId} -> {Message}", action, target.ServerUrl, target.SectionId, PlexClient.FormatNetworkError(exception));
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            logger.LogWarning(exception, "PlexCollections: {Action} failed for {ServerUrl}:{SectionId}", action, target.ServerUrl, target.SectionId);
+            logger.LogWarning(exception, "PlexCollections: {Action} failed on {ServerUrl}/{SectionId}", action, target.ServerUrl, target.SectionId);
         }
-        return false;
+        return null;
     }
+
+    /// <summary>Returns <c>true</c> when <paramref name="status"/> is a 2xx HTTP success status code.</summary>
+    /// <param name="status">The nullable HTTP status code to evaluate.</param>
+    /// <returns><c>true</c> for 200–299; otherwise, <c>false</c>.</returns>
+    private static bool IsSuccessStatus(HttpStatusCode? status) => status is { } code && (int)code is >= 200 and < 300;
 
     #endregion
 
@@ -553,14 +536,6 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
         }
     }
 
-    /// <summary>Queries Plex for the set of currently locked metadata field names on a single collection.</summary>
-    /// <param name="collectionId">Plex collection rating key.</param>
-    /// <param name="target">The target Plex library.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A case-insensitive set of locked field names, or <c>null</c> if the lookup failed.</returns>
-    public async Task<HashSet<string>?> GetCollectionLockedFieldsAsync(int collectionId, PlexLibraryTarget target, CancellationToken cancellationToken = default) =>
-        (await GetCollectionMetadataAsync(collectionId, target, cancellationToken).ConfigureAwait(false))?.GetLockedFieldNames();
-
     /// <summary>Batch-fetches full <see cref="PlexMetadataItem"/> entries (including locks and theme state) for a set of Plex collections.</summary>
     /// <param name="collectionIds">Collection rating keys to inspect.</param>
     /// <param name="target">The target Plex library.</param>
@@ -611,7 +586,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
     public async Task<Dictionary<int, HashSet<string>>> GetLockedFieldsMapAsync(IEnumerable<int> collectionIds, PlexLibraryTarget target, CancellationToken cancellationToken = default) =>
         (await GetCollectionMetadataMapAsync(collectionIds, target, cancellationToken).ConfigureAwait(false)).ToDictionary(static pair => pair.Key, static pair => pair.Value.GetLockedFieldNames());
 
-    /// <summary>Updates unlocked title, sort title, summary, and content rating fields of a collection without locking them or overwriting locked user edits.</summary>
+    /// <summary>Updates unlocked title, sort title, summary, and content rating fields of a collection without locking them, overwriting locked user edits, or sending unchanged values.</summary>
     /// <param name="collectionId">Collection ID.</param>
     /// <param name="title">New title, or <c>null</c> to leave unchanged.</param>
     /// <param name="titleSort">New sort title, or <c>null</c> to leave unchanged.</param>
@@ -620,6 +595,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="lockedFields">Optional pre-fetched set of locked field names for this collection.</param>
     /// <param name="contentRating">New content rating (empty string clears), or <c>null</c> to leave unchanged.</param>
+    /// <param name="currentMetadata">Optional pre-fetched collection metadata used to skip unchanged fields.</param>
     /// <returns>A <see cref="CollectionMetadataUpdateResult"/> describing success, update execution, and skipped locked field count.</returns>
     public async Task<CollectionMetadataUpdateResult> UpdateCollectionMetadataAsync(
         int collectionId,
@@ -629,10 +605,15 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
         PlexLibraryTarget target,
         CancellationToken cancellationToken = default,
         IReadOnlySet<string>? lockedFields = null,
-        string? contentRating = null
+        string? contentRating = null,
+        PlexMetadataItem? currentMetadata = null
     )
     {
-        var effectiveLockedFields = lockedFields ?? await GetCollectionLockedFieldsAsync(collectionId, target, cancellationToken).ConfigureAwait(false);
+        var effectiveMetadata = currentMetadata;
+        if (effectiveMetadata == null && lockedFields == null)
+            effectiveMetadata = await GetCollectionMetadataAsync(collectionId, target, cancellationToken).ConfigureAwait(false);
+
+        var effectiveLockedFields = lockedFields ?? effectiveMetadata?.GetLockedFieldNames();
         if (effectiveLockedFields == null)
         {
             logger.LogWarning(
@@ -647,10 +628,13 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
         var queryParams = new List<string>(4);
         int lockedFieldsSkipped = 0;
 
-        // Appends a field update query parameter unless it is locked in Plex, counting skipped locks
-        void AddField(string fieldName, string? fieldValue)
+        // Appends a field update query parameter only when it differs from Plex's current value and is unlocked
+        void AddField(string fieldName, string? fieldValue, string? currentValue, bool treatNullAsEmpty = false)
         {
             if (fieldValue == null)
+                return;
+
+            if (effectiveMetadata != null && string.Equals(fieldValue, treatNullAsEmpty ? (currentValue ?? string.Empty) : currentValue, StringComparison.Ordinal))
                 return;
 
             if (!effectiveLockedFields.Contains(fieldName))
@@ -659,10 +643,10 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
                 lockedFieldsSkipped++;
         }
 
-        AddField("title", title);
-        AddField("titleSort", titleSort);
-        AddField("summary", summary);
-        AddField("contentRating", contentRating);
+        AddField("title", title, effectiveMetadata?.Title);
+        AddField("titleSort", titleSort, effectiveMetadata?.TitleSort);
+        AddField("summary", summary, effectiveMetadata?.Summary, treatNullAsEmpty: true);
+        AddField("contentRating", contentRating, effectiveMetadata?.ContentRating, treatNullAsEmpty: true);
 
         if (queryParams.Count == 0)
         {
@@ -698,139 +682,6 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
             $"{(locked ? "Lock" : "Unlock")} metadata fields ({string.Join(", ", fields)}) for {collectionId}",
             cancellationToken
         );
-    }
-
-    /// <summary>Resolves all Plex collection titles (group, primary movie, and NFO overrides) matching the supplied Shoko series filter.</summary>
-    /// <param name="filterSeries">Shoko series filter entries.</param>
-    /// <param name="isMovieTarget">Whether the target library is a standalone movie library.</param>
-    /// <param name="plexMetadata">Plex metadata mapper used to resolve series collection titles.</param>
-    /// <param name="metadataService">Metadata service used for collection NFO resolution.</param>
-    /// <returns>A case-insensitive set of matching collection titles.</returns>
-    public HashSet<string> ResolveFilteredCollectionTitles(IReadOnlyList<IShokoSeries> filterSeries, bool isMovieTarget, PlexMetadata plexMetadata, IMetadataService metadataService)
-    {
-        var allowedTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var series in filterSeries)
-        {
-            string? collectionName = plexMetadata.GetCollectionName(series, isMovie: isMovieTarget);
-            if (!string.IsNullOrWhiteSpace(collectionName))
-                allowedTitles.Add(collectionName);
-            if (series.TopLevelGroup is { } group)
-            {
-                if (TextHelper.ResolveCollectionTitleFallback(group) is { Length: > 0 } resolvedTitle)
-                    allowedTitles.Add(resolvedTitle);
-
-                var primarySeries = TextHelper.ResolvePrimarySeries(group) ?? series;
-                if (PlexHelper.LoadCollectionNfo(primarySeries, collectionName ?? string.Empty, group.LocalID, metadataService, fileSystem: fileSystem, logger: logger).Data?.Title is { Length: > 0 } nfoTitle)
-                    allowedTitles.Add(nfoTitle);
-            }
-        }
-        return allowedTitles;
-    }
-
-    /// <summary>Sets or clears Plex lock flags on the selected metadata fields across matching collections.</summary>
-    /// <param name="locked"><c>true</c> to lock fields; <c>false</c> to unlock them.</param>
-    /// <param name="selectedFields">Normalized collection metadata field names to update.</param>
-    /// <param name="targets">Target Plex libraries to inspect.</param>
-    /// <param name="filterSeries">Optional Shoko series filter restricting updates to matching collections.</param>
-    /// <param name="configProvider">Configuration provider used for per-target agent override scopes.</param>
-    /// <param name="plexMetadata">Plex metadata mapper used to resolve series collection titles.</param>
-    /// <param name="metadataService">Metadata service used for collection NFO resolution.</param>
-    /// <param name="dryRun">When <c>true</c>, previews lock changes without modifying Plex.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A <see cref="CollectionLocksResult"/> summarizing processed, updated, and skipped collections.</returns>
-    public async Task<CollectionLocksResult> SetCollectionLocksAsync(
-        bool locked,
-        IReadOnlyList<string> selectedFields,
-        IReadOnlyList<PlexLibraryTarget> targets,
-        IReadOnlyList<IShokoSeries> filterSeries,
-        ConfigProvider configProvider,
-        PlexMetadata plexMetadata,
-        IMetadataService metadataService,
-        bool dryRun = false,
-        CancellationToken cancellationToken = default
-    )
-    {
-        var (processed, updated, skipped, errors) = (0, 0, 0, 0);
-        var items = new List<CollectionLockItemDetail>();
-        var errorsList = new List<string>();
-        string logPrefix = dryRun ? "[DRYRUN] " : string.Empty;
-        string actionVerb = locked ? "Locking" : "Unlocking";
-
-        foreach (var target in targets)
-        {
-            using var overrideScope = configProvider.BeginAgentOverrideScope(target.Agent);
-            List<PlexMetadataItem> collections;
-            try
-            {
-                collections = await plexClient.GetSectionCollectionsAsync(target, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
-            {
-                string errorDetail = PlexClient.FormatNetworkError(exception);
-                errors++;
-                errorsList.Add($"[{target.Title}] {errorDetail}");
-                logger.LogWarning("PlexCollections: Failed to query collections in '{Title}' on {ServerName} -> {Error}", target.Title, target.ServerName, errorDetail);
-                continue;
-            }
-
-            if (filterSeries.Count > 0)
-            {
-                var allowedTitles = ResolveFilteredCollectionTitles(filterSeries, target.LibraryType == PlexLibraryType.Movie, plexMetadata, metadataService);
-                collections = [.. collections.Where(collection => !string.IsNullOrWhiteSpace(collection.Title) && allowedTitles.Contains(collection.Title))];
-            }
-
-            var collectionEntries = collections
-                .Select(collection => (Parsed: int.TryParse(collection.RatingKey, out int ratingKey), RatingKey: ratingKey, Item: collection))
-                .Where(entry => entry.Parsed && entry.RatingKey > 0)
-                .ToList();
-
-            if (collectionEntries.Count == 0)
-                continue;
-
-            var lockedFieldsByCollection = await GetLockedFieldsMapAsync(collectionEntries.Select(entry => entry.RatingKey), target, cancellationToken).ConfigureAwait(false);
-
-            foreach (var (_, ratingKey, collectionItem) in collectionEntries)
-            {
-                processed++;
-                string collectionTitle = collectionItem.Title ?? "Unknown";
-
-                if (!lockedFieldsByCollection.TryGetValue(ratingKey, out var currentLockedFields))
-                {
-                    errors++;
-                    errorsList.Add($"[{target.Title}] Failed to read lock state for '{collectionTitle}' (RatingKey: {ratingKey})");
-                    continue;
-                }
-
-                var fieldsToChange = selectedFields.Where(field => locked ? !currentLockedFields.Contains(field) : currentLockedFields.Contains(field)).ToList();
-                if (fieldsToChange.Count == 0)
-                {
-                    skipped++;
-                    continue;
-                }
-
-                if (dryRun || await SetCollectionFieldLocksAsync(ratingKey, fieldsToChange, locked, target, cancellationToken).ConfigureAwait(false))
-                {
-                    updated++;
-                    items.Add(new CollectionLockItemDetail(target.Title, target.ServerName, collectionTitle, ratingKey, fieldsToChange));
-                    logger.LogInformation(
-                        "PlexCollections: {Prefix}{Action} [{Fields}] on collection '{Title}' (RatingKey: {RatingKey}) in '{Library}'",
-                        logPrefix,
-                        actionVerb,
-                        string.Join(", ", fieldsToChange),
-                        collectionTitle,
-                        ratingKey,
-                        target.Title
-                    );
-                }
-                else
-                {
-                    errors++;
-                    errorsList.Add($"[{target.Title}] Failed to {(locked ? "lock" : "unlock")} fields for '{collectionTitle}' (RatingKey: {ratingKey})");
-                }
-            }
-        }
-
-        return new CollectionLocksResult(locked, dryRun, selectedFields, processed, updated, skipped, errors, items, errorsList);
     }
 
     #endregion

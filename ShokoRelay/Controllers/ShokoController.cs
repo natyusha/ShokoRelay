@@ -152,6 +152,11 @@ public class ShokoController(
         var mp3CacheVersion = animeThemesMp3Generator.CacheVersion;
         var lastWrite = IoFile.GetLastWriteTimeUtc(VfsShared.BlueprintFilePath);
         var version = VfsShared.BlueprintVersion;
+        string currentEtag = $"\"vfs-{version}-{mp3CacheVersion}-{lastWrite.Ticks}\"";
+        Response.Headers.ETag = currentEtag;
+        if (!refresh && Request.Headers.IfNoneMatch.Any(tag => string.Equals(tag, currentEtag, StringComparison.Ordinal)))
+            return StatusCode(304);
+
         lock (s_treeCacheLock)
             if (s_cachedTreeJson != null && s_lastBlueprintWriteUtc == lastWrite && s_lastBlueprintVersion == version && s_lastMp3CacheVersion == mp3CacheVersion)
                 return Content(s_cachedTreeJson, "application/json");

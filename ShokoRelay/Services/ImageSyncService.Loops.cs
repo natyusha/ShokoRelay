@@ -316,8 +316,31 @@ public partial class ImageSyncService
                 if (groupSeries.Count == 0)
                     continue;
 
+                var primarySeries = TextHelper.ResolvePrimarySeries(group) ?? groupSeries[0];
+                string baseName = TextHelper.ResolveCollectionTitleFallback(group) ?? string.Empty;
+                var (_, nfoData) = PlexHelper.LoadCollectionNfo(
+                    primarySeries,
+                    baseName,
+                    group.LocalID,
+                    metadataService,
+                    fileSystem: fileSystem,
+                    seriesRootsCache: seriesRootsCache,
+                    directoryFilesCache: directoryFilesCache
+                );
                 string? groupPosterFile = groupSeries
-                    .Select(series => PlexHelper.FindCollectionImagePathByGroup(series, group.LocalID, "", metadataService, fileSystem, seriesRootsCache, directoryFilesCache))
+                    .Select(series =>
+                        PlexHelper.FindCollectionImagePath(
+                            series,
+                            baseName,
+                            group.LocalID,
+                            [""],
+                            metadataService,
+                            fileSystem: fileSystem,
+                            seriesRootsCache: seriesRootsCache,
+                            directoryFilesCache: directoryFilesCache,
+                            alternateName: nfoData?.Title
+                        )
+                    )
                     .FirstOrDefault(path => !string.IsNullOrEmpty(path));
                 var (fileExists, wasUploaded, wasSkipped, hasError, purgedCount) = await ProcessLocalAssetAsync(
                         groupPosterFile,

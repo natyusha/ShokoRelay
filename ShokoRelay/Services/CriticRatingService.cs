@@ -116,19 +116,20 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
         progress?.Report(0);
         try
         {
-            var errorsList = new List<string>();
-            var appliedChanges = new List<RatingChange>();
-            var preferredOrderingIdCache = new Dictionary<int, string?>();
+            var errorsBag = new ConcurrentBag<string>();
+            var appliedChangesBag = new ConcurrentBag<RatingChange>();
+            var preferredOrderingIdCache = new ConcurrentDictionary<int, string?>();
             var counters = new RatingCounters();
             var perLibrary = new List<RatingLibrarySummary>();
 
             if (!plexClient.IsEnabled)
-                return new ApplyRatingsResult(0, 0, 0, 0, 0, errorsList, appliedChanges, stopwatch.Elapsed, dryRun);
+                return new ApplyRatingsResult(0, 0, 0, 0, 0, [], [], stopwatch.Elapsed, dryRun);
 
             var allowedSet = allowedSeriesIds != null ? new HashSet<int>(allowedSeriesIds.Select(id => OverrideHelper.GetPrimary(id, metadataService))) : null;
             if (allowedSet is { Count: 0 })
-                return new ApplyRatingsResult(0, 0, 0, 0, 0, errorsList, appliedChanges, stopwatch.Elapsed, dryRun);
+                return new ApplyRatingsResult(0, 0, 0, 0, 0, [], [], stopwatch.Elapsed, dryRun);
 
+            var plexParallelOptions = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Settings.Advanced.Parallelism, 1, 4), CancellationToken = cancellationToken };
             var targets = plexClient.GetConfiguredTargets();
             var targetStages = progress.InStages([.. Enumerable.Repeat(1m, Math.Max(1, targets.Count))]);
             targetStages.Report(0);
@@ -137,6 +138,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
             {
                 using var overrideScope = configProvider.BeginAgentOverrideScope(target.Agent);
                 var targetCounters = new RatingCounters();
+                int targetUnreachable = 0;
                 try
                 {
                     if (allowedSet != null)
@@ -167,8 +169,8 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                                                 allowedSet,
                                                 preferredOrderingIdCache,
                                                 targetCounters,
-                                                appliedChanges,
-                                                errorsList,
+                                                appliedChangesBag,
+                                                errorsBag,
                                                 dryRun,
                                                 cancellationToken
                                             )
@@ -191,7 +193,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                                             .GetMetadataItemsAsync(target, $"/library/metadata/{ratingKey}?X-Plex-Container-Start=0&X-Plex-Container-Size=1", cancellationToken)
                                             .ConfigureAwait(false)
                                     )
-                                        await ProcessShowRatingAsync(showItem, target, allowedSet, targetCounters, appliedChanges, errorsList, dryRun, cancellationToken).ConfigureAwait(false);
+                                        await ProcessShowRatingAsync(showItem, target, allowedSet, targetCounters, appliedChangesBag, errorsBag, dryRun, cancellationToken).ConfigureAwait(false);
 
                                     foreach (
                                         var episodeItem in await plexClient
@@ -205,8 +207,8 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                                                 allowedSet,
                                                 preferredOrderingIdCache,
                                                 targetCounters,
-                                                appliedChanges,
-                                                errorsList,
+                                                appliedChangesBag,
+                                                errorsBag,
                                                 dryRun,
                                                 cancellationToken
                                             )
@@ -226,41 +228,57 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                         var itemProgress = targetStages.Throttle().ForItems(Math.Max(1, showItems.Count + episodeItems.Count));
                         itemProgress.Report(0);
 
-                        foreach (var showItem in showItems)
-                        {
-                            try
+                        await Parallel
+                            .ForEachAsync(showItems, plexParallelOptions, async (showItem, itemToken) =>
                             {
-                                await ProcessShowRatingAsync(showItem, target, allowedSet, targetCounters, appliedChanges, errorsList, dryRun, cancellationToken).ConfigureAwait(false);
-                            }
-                            finally
-                            {
-                                itemProgress.Increment();
-                            }
-                        }
+                                try
+                                {
+                                    if (Volatile.Read(ref targetUnreachable) == 0)
+                                        await ProcessShowRatingAsync(showItem, target, allowedSet, targetCounters, appliedChangesBag, errorsBag, dryRun, itemToken).ConfigureAwait(false);
+                                }
+                                catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, itemToken))
+                                {
+                                    if (Interlocked.Exchange(ref targetUnreachable, 1) == 0)
+                                        throw;
+                                }
+                                finally
+                                {
+                                    itemProgress.Increment();
+                                }
+                            })
+                            .ConfigureAwait(false);
 
-                        foreach (var episodeItem in episodeItems)
-                        {
-                            try
+                        await Parallel
+                            .ForEachAsync(episodeItems, plexParallelOptions, async (episodeItem, itemToken) =>
                             {
-                                await ProcessEpisodeOrMovieRatingAsync(
-                                        episodeItem,
-                                        target,
-                                        isMovie: false,
-                                        allowedSet,
-                                        preferredOrderingIdCache,
-                                        targetCounters,
-                                        appliedChanges,
-                                        errorsList,
-                                        dryRun,
-                                        cancellationToken
-                                    )
-                                    .ConfigureAwait(false);
-                            }
-                            finally
-                            {
-                                itemProgress.Increment();
-                            }
-                        }
+                                try
+                                {
+                                    if (Volatile.Read(ref targetUnreachable) == 0)
+                                        await ProcessEpisodeOrMovieRatingAsync(
+                                                episodeItem,
+                                                target,
+                                                isMovie: false,
+                                                allowedSet,
+                                                preferredOrderingIdCache,
+                                                targetCounters,
+                                                appliedChangesBag,
+                                                errorsBag,
+                                                dryRun,
+                                                itemToken
+                                            )
+                                            .ConfigureAwait(false);
+                                }
+                                catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, itemToken))
+                                {
+                                    if (Interlocked.Exchange(ref targetUnreachable, 1) == 0)
+                                        throw;
+                                }
+                                finally
+                                {
+                                    itemProgress.Increment();
+                                }
+                            })
+                            .ConfigureAwait(false);
                     }
                     else
                     {
@@ -268,36 +286,44 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                         var itemProgress = targetStages.Throttle().ForItems(Math.Max(1, movieItems.Count));
                         itemProgress.Report(0);
 
-                        foreach (var movieItem in movieItems)
-                        {
-                            try
+                        await Parallel
+                            .ForEachAsync(movieItems, plexParallelOptions, async (movieItem, itemToken) =>
                             {
-                                await ProcessEpisodeOrMovieRatingAsync(
-                                        movieItem,
-                                        target,
-                                        isMovie: true,
-                                        allowedSet,
-                                        preferredOrderingIdCache,
-                                        targetCounters,
-                                        appliedChanges,
-                                        errorsList,
-                                        dryRun,
-                                        cancellationToken
-                                    )
-                                    .ConfigureAwait(false);
-                            }
-                            finally
-                            {
-                                itemProgress.Increment();
-                            }
-                        }
+                                try
+                                {
+                                    if (Volatile.Read(ref targetUnreachable) == 0)
+                                        await ProcessEpisodeOrMovieRatingAsync(
+                                                movieItem,
+                                                target,
+                                                isMovie: true,
+                                                allowedSet,
+                                                preferredOrderingIdCache,
+                                                targetCounters,
+                                                appliedChangesBag,
+                                                errorsBag,
+                                                dryRun,
+                                                itemToken
+                                            )
+                                            .ConfigureAwait(false);
+                                }
+                                catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, itemToken))
+                                {
+                                    if (Interlocked.Exchange(ref targetUnreachable, 1) == 0)
+                                        throw;
+                                }
+                                finally
+                                {
+                                    itemProgress.Increment();
+                                }
+                            })
+                            .ConfigureAwait(false);
                     }
                 }
                 catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
                 {
                     string errorDetail = PlexClient.FormatNetworkError(exception);
-                    targetCounters.Errors++;
-                    errorsList.Add($"[{target.Title}] {errorDetail}");
+                    Interlocked.Increment(ref targetCounters.Errors);
+                    errorsBag.Add($"[{target.Title}] {errorDetail}");
                     logger.LogWarning("CriticRatingService: Failed to scan library '{Title}' on {ServerName} -> {Error}", target.Title, target.ServerName, errorDetail);
                 }
 
@@ -340,8 +366,8 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                 counters.ProcessedEpisodes,
                 counters.UpdatedEpisodes,
                 counters.Errors,
-                errorsList,
-                appliedChanges,
+                [.. errorsBag],
+                [.. appliedChangesBag],
                 stopwatch.Elapsed,
                 dryRun,
                 counters.ProcessedMovies,
@@ -423,8 +449,8 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
         PlexLibraryTarget target,
         HashSet<int>? allowedSet,
         RatingCounters counters,
-        List<RatingChange> appliedChanges,
-        List<string> errorsList,
+        ConcurrentBag<RatingChange> appliedChanges,
+        ConcurrentBag<string> errorsList,
         bool dryRun,
         CancellationToken cancellationToken
     )
@@ -436,11 +462,11 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
         if (!shokoId.HasValue || (allowedSet != null && !allowedSet.Contains(shokoId.Value)))
             return;
 
-        counters.ProcessedShows++;
+        Interlocked.Increment(ref counters.ProcessedShows);
         var series = metadataService.GetShokoSeriesByID(shokoId.Value);
         if (series == null)
         {
-            counters.Errors++;
+            Interlocked.Increment(ref counters.Errors);
             errorsList.Add($"Series {shokoId.Value} not found for RatingKey {item.RatingKey}");
             return;
         }
@@ -461,23 +487,24 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
         if (!NeedsRatingUpdate(item.Rating, rating))
         {
             if (rating == null || Settings.CriticRatingMode == CriticRatingMode.None)
-                counters.SkippedNoSourceRating++;
+                Interlocked.Increment(ref counters.SkippedNoSourceRating);
             else
-                counters.SkippedUnchanged++;
+                Interlocked.Increment(ref counters.SkippedUnchanged);
 
-            logger.LogTrace(
-                "CriticRatingService: Skipped series -> {Title} [{LocalId}] (RatingKey: {RatingKey}) because rating {Rating} matches Plex",
-                series.GetDisplayTitle(),
-                series.LocalID,
-                item.RatingKey,
-                item.Rating?.ToString("F2") ?? "n/a"
-            );
+            if (logger.IsEnabled(LogLevel.Trace))
+                logger.LogTrace(
+                    "CriticRatingService: Skipped series -> {Title} [{LocalId}] (RatingKey: {RatingKey}) because rating {Rating} matches Plex",
+                    series.GetDisplayTitle(),
+                    series.LocalID,
+                    item.RatingKey,
+                    item.Rating?.ToString("F2") ?? "n/a"
+                );
             return;
         }
 
         if (dryRun || await ApplyRatingAsync(item.RatingKey!, rating, target, cancellationToken).ConfigureAwait(false))
         {
-            counters.UpdatedShows++;
+            Interlocked.Increment(ref counters.UpdatedShows);
             appliedChanges.Add(new RatingChange($"{series.GetDisplayTitle() ?? "Unknown"} [{series.LocalID}]", "Series", item.RatingKey!, item.Rating, rating));
             logger.LogInformation(
                 "CriticRatingService: {Prefix}Updated series -> {Title} [{LocalId}] to {Rating}",
@@ -489,7 +516,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
         }
         else
         {
-            counters.Errors++;
+            Interlocked.Increment(ref counters.Errors);
             errorsList.Add($"CriticRatingService: Failed update for series -> {series.GetDisplayTitle()} [{shokoId.Value}]");
         }
     }
@@ -510,10 +537,10 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
         PlexLibraryTarget target,
         bool isMovie,
         HashSet<int>? allowedSet,
-        Dictionary<int, string?> preferredOrderingIdCache,
+        ConcurrentDictionary<int, string?> preferredOrderingIdCache,
         RatingCounters counters,
-        List<RatingChange> appliedChanges,
-        List<string> errorsList,
+        ConcurrentBag<RatingChange> appliedChanges,
+        ConcurrentBag<string> errorsList,
         bool dryRun,
         CancellationToken cancellationToken
     )
@@ -539,9 +566,9 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
             MetadataSource.TryGet("anilist", out var anilistSource) && episode.Series?.GetLinkedSeries(anilistSource).FirstOrDefault() is { Rating: > 0 } anilistSeries ? anilistSeries.Rating : null;
 
         if (isMovie)
-            counters.ProcessedMovies++;
+            Interlocked.Increment(ref counters.ProcessedMovies);
         else
-            counters.ProcessedEpisodes++;
+            Interlocked.Increment(ref counters.ProcessedEpisodes);
 
         bool isMovieOverride =
             !isMovie
@@ -565,28 +592,42 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                 _ => null,
             };
 
-        string? preferredOrderingId = episode.Series != null ? MapHelper.GetPreferredTmdbOrderingId(episode.Series, preferredOrderingIdCache) : null;
-        var coords = PlexMapping.GetPlexCoordinates(episode, preferredOrderingId, metadataService: metadataService);
         string kindLabel = isMovie ? "movie" : "episode";
-        var episodeLogName = $"{episode.Series?.GetDisplayTitle()} [{episode.ShokoSeriesID}] - S{coords.Season:D2}E{coords.Episode:D2} (RatingKey: {item.RatingKey})";
-
         if (!NeedsRatingUpdate(item.Rating, rating))
         {
             if (rating == null || Settings.CriticRatingMode == CriticRatingMode.None)
-                counters.SkippedNoSourceRating++;
+                Interlocked.Increment(ref counters.SkippedNoSourceRating);
             else
-                counters.SkippedUnchanged++;
+                Interlocked.Increment(ref counters.SkippedUnchanged);
 
-            logger.LogTrace("CriticRatingService: Skipped {Kind} -> {LogName} because rating {Rating} matches Plex", kindLabel, episodeLogName, item.Rating?.ToString("F2") ?? "n/a");
+            if (logger.IsEnabled(LogLevel.Trace))
+            {
+                string? skippedOrderingId = episode.Series != null ? MapHelper.GetPreferredTmdbOrderingId(episode.Series, preferredOrderingIdCache) : null;
+                var skippedCoords = PlexMapping.GetPlexCoordinates(episode, skippedOrderingId, metadataService: metadataService);
+                logger.LogTrace(
+                    "CriticRatingService: Skipped {Kind} -> {Title} [{SeriesId}] - S{Season:D2}E{Episode:D2} (RatingKey: {RatingKey}) because rating {Rating} matches Plex",
+                    kindLabel,
+                    episode.Series?.GetDisplayTitle(),
+                    episode.ShokoSeriesID,
+                    skippedCoords.Season,
+                    skippedCoords.Episode,
+                    item.RatingKey,
+                    item.Rating?.ToString("F2") ?? "n/a"
+                );
+            }
             return;
         }
+
+        string? preferredOrderingId = episode.Series != null ? MapHelper.GetPreferredTmdbOrderingId(episode.Series, preferredOrderingIdCache) : null;
+        var coords = PlexMapping.GetPlexCoordinates(episode, preferredOrderingId, metadataService: metadataService);
+        var episodeLogName = $"{episode.Series?.GetDisplayTitle()} [{episode.ShokoSeriesID}] - S{coords.Season:D2}E{coords.Episode:D2} (RatingKey: {item.RatingKey})";
 
         if (dryRun || await ApplyRatingAsync(item.RatingKey!, rating, target, cancellationToken).ConfigureAwait(false))
         {
             if (isMovie)
-                counters.UpdatedMovies++;
+                Interlocked.Increment(ref counters.UpdatedMovies);
             else
-                counters.UpdatedEpisodes++;
+                Interlocked.Increment(ref counters.UpdatedEpisodes);
             appliedChanges.Add(
                 new RatingChange($"{episode.Series?.GetDisplayTitle()} [{episode.ShokoSeriesID}] - S{coords.Season:D2}E{coords.Episode:D2}", isMovie ? "Movie" : "Episode", item.RatingKey!, item.Rating, rating)
             );
@@ -594,7 +635,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
         }
         else
         {
-            counters.Errors++;
+            Interlocked.Increment(ref counters.Errors);
             errorsList.Add($"CriticRatingService: Failed update for {kindLabel} -> {episodeLogName}");
         }
     }

@@ -38,7 +38,6 @@ public sealed record PlexDiscoveryResult(
 /// <param name="metadataService">Shoko metadata service.</param>
 /// <param name="plexClient">Plex client.</param>
 /// <param name="plexAuth">Plex authentication service.</param>
-/// <param name="plexCollections">Plex collection service.</param>
 /// <param name="collectionService">Collection build and asset service.</param>
 /// <param name="plexMetadata">Plex metadata mapper.</param>
 /// <param name="fileSystem">Shoko file system service.</param>
@@ -52,7 +51,6 @@ public class PlexController(
     IMetadataService metadataService,
     PlexClient plexClient,
     PlexAuth plexAuth,
-    PlexCollections plexCollections,
     CollectionService collectionService,
     PlexMetadata plexMetadata,
     IFileSystem fileSystem,
@@ -430,9 +428,7 @@ public class PlexController(
         await SyncHelper.SyncLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var result = await plexCollections
-                .SetCollectionLocksAsync(locked, selectedFields, targets, filterSeries, ConfigProvider, plexMetadata, MetadataService, dryRun, cancellationToken)
-                .ConfigureAwait(false);
+            var result = await collectionService.SetCollectionLocksAsync(locked, selectedFields, targets, filterSeries, dryRun, cancellationToken).ConfigureAwait(false);
             return Ok(new RelayResponse<CollectionLocksResult>(Data: result));
         }
         finally

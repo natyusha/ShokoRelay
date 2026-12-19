@@ -175,6 +175,9 @@ public sealed class VfsBuildSession(IVideoService? videoService = null)
     /// <summary>Caches directory enumeration results for attachment folders to minimize disk I/O.</summary>
     public ConcurrentDictionary<string, Lazy<string[]>> AttachmentDirCache { get; } = new(VfsShared.PathComparer);
 
+    /// <summary>Caches allowed video file listings per physical directory for local extras scanning on flat folders.</summary>
+    public ConcurrentDictionary<string, Lazy<string[]>> SourceVideoFileCache { get; } = new(VfsShared.PathComparer);
+
     /// <summary>Caches directory enumeration results for series-level metadata files like posters and backdrops.</summary>
     public ConcurrentDictionary<string, Lazy<string[]>> MetadataFileCache { get; } = new(VfsShared.PathComparer);
 

@@ -25,6 +25,10 @@
   let displayRoots = [];
   /** @type {string} The name of the currently selected VFS root tab. */
   let activeTabName = localStorage.getItem(TABS_KEY) || "All";
+  /** @type {string} Last ETag returned by /vfs/tree for cheap 304 live-update checks. */
+  let lastTreeEtag = "";
+  /** @type {boolean} Prevents overlapping background tree checks. */
+  let isCheckingTree = false;
   const initialQuery = new URLSearchParams(window.location.search);
   /** @type {number|null} Optional Shoko Series ID requested via query string to auto-expand and scroll to on initial load. */
   let pendingJumpSeriesId = Number.parseInt(initialQuery.get("seriesId") || "", 10) || null;
@@ -136,9 +140,8 @@
    * @returns {void}
    */
   function renderSeriesContents(series, unorderedList, forceRender = false) {
-    const movieSeasons = (series.seasons || []).filter((season) => season.name.startsWith("Movie ❯ "));
-    const regularSeasons = (series.seasons || []).filter((season) => !season.name.startsWith("Movie ❯ "));
-    let movieCount = 0;
+    const movieSeasons = (series.seasons || []).filter((season) => season.isMovie);
+    const regularSeasons = (series.seasons || []).filter((season) => !season.isMovie);
 
     /**
      * Renders a single season or movie branch into the series list.
@@ -148,23 +151,12 @@
     const renderSeason = (season) => {
       const seasonListItem = document.createElement("li");
       const seasonList = document.createElement("ul");
-      const isMovie = season.name.startsWith("Movie ❯ ");
-      const movieId = isMovie ? season.name.split(" ❯ ")[1] : null;
-
-      let displayName = season.name;
-      if (isMovie) {
-        movieCount++;
-        displayName = movieSeasons.length > 1 ? `Movie ${movieCount}` : `Movie`;
-      }
-
-      const seasonLink = isMovie
-        ? `<a href="${base}/metadata/m${movieId}?includeChildren=1" class="vfs-link small" target="_blank" rel="noopener noreferrer">[m${movieId}]</a>`
-        : season.seasonId !== null && season.seasonId !== undefined
-          ? `<a href="${base}/metadata/${series.id}s${season.seasonId}?includeChildren=1" class="vfs-link small" target="_blank" rel="noopener noreferrer">[m${series.id}s${season.seasonId}]</a>`
-          : "";
+      const seasonLink = season.metadataKey
+        ? `<a href="${base}/metadata/${season.metadataKey}?includeChildren=1" class="vfs-link small" target="_blank" rel="noopener noreferrer">[${season.metadataLabel || season.metadataKey}]</a>`
+        : "";
 
       const seasonDetails = window._sr.createLazyDetails(
-        displayName,
+        season.displayName || season.name,
         seasonList,
         (container) => {
           renderSeasonContents(season, container);
@@ -337,8 +329,7 @@
         activeTabName = root.name;
         localStorage.setItem(TABS_KEY, root.name);
         renderTabs();
-        showLoadingSpinner();
-        setTimeout(renderActiveRoot, 300);
+        renderActiveRoot();
       };
       rootTabs.appendChild(button);
     });
@@ -397,21 +388,42 @@
    * Fetches the latest VFS blueprint (including pre-built All tab and Theme.mp3 status) from the server and renders the tabs and tree view.
    * @param {boolean} [showLoading=true] - If true, displays the loading spinner before fetching.
    * @param {boolean} [refresh=false] - If true, asks the server to re-resolve series titles from current settings before returning the tree.
+   * @param {boolean} [conditional=false] - If true, sends If-None-Match and skips re-rendering on 304 Not Modified.
    * @returns {Promise<void>}
    */
-  async function loadVfsTree(showLoading = true, refresh = false) {
-    if (showLoading) showLoadingSpinner();
+  async function loadVfsTree(showLoading = true, refresh = false, conditional = false) {
+    if (conditional && isCheckingTree) return;
+    isCheckingTree = true;
+    try {
+      if (showLoading) showLoadingSpinner();
 
-    const treeEndpoint = refresh ? `${base}/vfs/tree?refresh=true` : `${base}/vfs/tree`;
-    const treeResponse = await fetchJson(treeEndpoint);
+      const treeEndpoint = refresh ? `${base}/vfs/tree?refresh=true` : `${base}/vfs/tree`;
+      const headers = conditional && lastTreeEtag ? { "If-None-Match": lastTreeEtag } : {};
+      const rawResponse = await fetch(treeEndpoint, { headers });
+      if (rawResponse.status === 304) return;
+      if (!rawResponse.ok) {
+        if (!conditional && vfsTree) vfsTree.innerHTML = '<div class="placeholder">Failed to load VFS blueprint.</div>';
+        return;
+      }
 
-    if (treeResponse.isOk) {
-      const roots = getData(treeResponse)?.roots || [];
+      lastTreeEtag = rawResponse.headers.get("ETag") || "";
+      const treePayload = await rawResponse.json();
+      const roots = treePayload?.roots || [];
+      const openSeriesIds = conditional ? new Set([...(vfsTree?.querySelectorAll("details[open][data-series-id]") || [])].map((details) => details.dataset.seriesId)) : null;
+
       displayRoots = roots;
       if (roots.length === 0 && vfsTree)
         vfsTree.innerHTML = '<div class="placeholder">No VFS directories found. Click the "Generate" button under the "Shoko: VFS" section on the dashboard to build your virtual folders.</div>';
       renderTabs();
       renderActiveRoot();
+
+      if (openSeriesIds?.size) {
+        openSeriesIds.forEach((seriesId) => {
+          const details = vfsTree?.querySelector(`details[data-series-id="${seriesId}"]`);
+          if (details) details.open = true;
+        });
+      }
+
       if (pendingJumpSeriesId || pendingJumpAnidbId) {
         const targetSeriesId = pendingJumpSeriesId;
         const targetAnidbId = pendingJumpAnidbId;
@@ -419,8 +431,10 @@
         pendingJumpAnidbId = null;
         locateSeriesInTree(targetSeriesId, targetAnidbId);
       }
-    } else if (vfsTree) {
-      vfsTree.innerHTML = '<div class="placeholder">Failed to load VFS blueprint.</div>';
+    } catch {
+      if (!conditional && vfsTree) vfsTree.innerHTML = '<div class="placeholder">Failed to load VFS blueprint.</div>';
+    } finally {
+      isCheckingTree = false;
     }
   }
   // #endregion
@@ -432,6 +446,12 @@
   (async () => {
     await window._sr.authReady;
     await loadVfsTree(true);
+    setInterval(() => {
+      if (document.visibilityState === "visible") loadVfsTree(false, false, true);
+    }, 5000);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") loadVfsTree(false, false, true);
+    });
   })();
   // #endregion
 })();

@@ -84,6 +84,14 @@ public class PlexMetadataItem
     [JsonPropertyName("title")]
     public string? Title { get; set; }
 
+    /// <summary>The sort title of the item.</summary>
+    [JsonPropertyName("titleSort")]
+    public string? TitleSort { get; set; }
+
+    /// <summary>The summary description of the item.</summary>
+    [JsonPropertyName("summary")]
+    public string? Summary { get; set; }
+
     /// <summary>The ID of the library section containing this item.</summary>
     [JsonPropertyName("librarySectionID")]
     public int? LibrarySectionId { get; set; }

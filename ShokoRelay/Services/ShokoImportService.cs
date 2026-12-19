@@ -71,48 +71,59 @@ public class ShokoImportService(IVideoService videoService, IVideoReleaseService
         {
             var all = videoService.GetAllVideoFiles() ?? [];
             var ignoredNames = VfsShared.GetIgnoredFolderNames(Settings);
-            var managedFolderStatus = new Dictionary<int, bool>();
+            var managedFolderStatus = new ConcurrentDictionary<int, Lazy<bool>>();
+            var skippedOfflineBag = new ConcurrentBag<string>();
+            var ignoredMatchedBag = new ConcurrentBag<string>();
+            var toDeleteBag = new ConcurrentBag<IVideoFile>();
 
-            bool IsFolderOnline(IManagedFolder? folder)
-            {
-                if (folder == null || string.IsNullOrWhiteSpace(folder.Path))
-                    return false;
-                if (!managedFolderStatus.TryGetValue(folder.ID, out bool online))
-                {
-                    try
+            // Evaluates each managed folder's mount health once across parallel workers
+            bool IsFolderOnline(IManagedFolder? folder) =>
+                folder != null
+                && !string.IsNullOrWhiteSpace(folder.Path)
+                && managedFolderStatus
+                    .GetOrAdd(folder.ID, _ => new Lazy<bool>(() =>
                     {
-                        // Ensure unmounted mount points never risk purging valid database records
-                        online = folder.AvailableFreeSpace != -1 && fileSystem.DirectoryExists(folder.Path) && !fileSystem.IsDirectoryEmpty(folder.Path);
-                    }
-                    catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
-                    {
-                        online = false;
-                    }
-                    if (!online)
-                    {
-                        logger.LogWarning("ShokoImportService: Managed folder '{FolderName}' [{FolderId}] is offline/unmounted -> Skipping missing file checks for its contents.", folder.Name, folder.ID);
-                        skippedOfflineFolders?.Add($"'{folder.Name}' [{folder.ID}] ({folder.Path})");
-                    }
-                    managedFolderStatus[folder.ID] = online;
-                }
-                return online;
-            }
+                        bool online;
+                        try
+                        {
+                            // Ensure unmounted mount points never risk purging valid database records
+                            online = folder.AvailableFreeSpace != -1 && fileSystem.DirectoryExists(folder.Path) && !fileSystem.IsDirectoryEmpty(folder.Path);
+                        }
+                        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
+                        {
+                            online = false;
+                        }
+                        if (!online)
+                        {
+                            logger.LogWarning("ShokoImportService: Managed folder '{FolderName}' [{FolderId}] is offline/unmounted -> Skipping missing file checks for its contents.", folder.Name, folder.ID);
+                            skippedOfflineBag.Add($"'{folder.Name}' [{folder.ID}] ({folder.Path})");
+                        }
+                        return online;
+                    }))
+                    .Value;
 
             // A file is considered "missing" if its managed folder is online and it doesn't exist on disk OR if its path is blocked by Relay ignore rules
-            var toDelete = new List<IVideoFile>();
-            foreach (var videoFile in all)
+            Parallel.ForEach(all, DefaultParallelOptions(cancellationToken), videoFile =>
             {
                 if (!IsFolderOnline(videoFile.ManagedFolder))
-                    continue;
+                    return;
 
                 if (!fileSystem.FileExists(videoFile.Path))
-                    toDelete.Add(videoFile);
+                    toDeleteBag.Add(videoFile);
                 else if (VfsShared.IsPathIgnored(videoFile.Path, videoService, Settings, ignoredNames, relativeTo: videoFile.ManagedFolder.Path, fileSystem: fileSystem))
                 {
-                    toDelete.Add(videoFile);
-                    ignoredMatchedPaths?.Add(videoFile.Path);
+                    toDeleteBag.Add(videoFile);
+                    ignoredMatchedBag.Add(videoFile.Path);
                 }
-            }
+            });
+
+            if (skippedOfflineFolders != null)
+                foreach (var offlineFolder in skippedOfflineBag)
+                    skippedOfflineFolders.Add(offlineFolder);
+            if (ignoredMatchedPaths != null)
+                foreach (var ignoredPath in ignoredMatchedBag)
+                    ignoredMatchedPaths.Add(ignoredPath);
+            var toDelete = toDeleteBag.ToList();
 
             if (!dryRun && toDelete.Count > 0)
             {

@@ -348,63 +348,75 @@ public class SyncToShoko(
                             }
                         }
 
-                        string? preferredOrderingId = episode.Series != null ? MapHelper.GetPreferredTmdbOrderingId(episode.Series, preferredOrderingIdCache) : null;
-
-                        var coords = PlexMapping.GetPlexCoordinates(episode, preferredOrderingId, metadataService: metadataService);
                         string typeLabel = target.LibraryType == PlexLibraryType.Movie ? "movie" : "episode";
-
-                        if (wouldMark)
-                        {
-                            if (!dryRun)
-                            {
-                                await userDataService
-                                    .SetEpisodeWatchedStatus(episode, targetShokoUser, true, watchedAt, videoReason: VideoUserDataSaveReason.UserInteraction, noVideoPropagation: false, updateStatsNow: false)
-                                    .ConfigureAwait(false);
-
-                                if (episode.Series is { } parentSeries)
-                                    seriesToUpdateStats.TryAdd(parentSeries.LocalID, parentSeries);
-                            }
-                            appliedWatchedIds.Add((targetShokoUser.LocalID, episode.LocalID));
-                            result = SyncHelper.IncMarkedWatched(result, result.PerUser, userName);
-                            logger.LogInformation(
-                                "WatchedSyncService: {Prefix}Plex 🡺 Shoko: {User} marked {Type} -> {Title} [{SeriesId}] - S{Season:D2}E{Episode:D2}{FirstPlay} (RatingKey: {RatingKey})",
-                                logPrefix,
-                                userName,
-                                typeLabel,
-                                episode.Series?.GetDisplayTitle(),
-                                episode.ShokoSeriesID,
-                                coords.Season,
-                                coords.Episode,
-                                usedEarlierWatchDate && watchedAt.HasValue ? $" (First Play: {watchedAt.Value.ToLocalTime():yyyy-MM-dd})" : "",
-                                item.RatingKey
-                            );
-                        }
-                        else if (wouldUpdateProgress)
-                        {
-                            if (!dryRun)
-                            {
-                                var update = new VideoUserDataUpdate { ProgressPosition = TimeSpan.FromMilliseconds(item.ViewOffset!.Value), LastUpdatedAt = DateTime.UtcNow };
-                                foreach (var video in episode.Videos!)
-                                    await userDataService.SaveVideoUserData(video, targetShokoUser, update, VideoUserDataSaveReason.PlaybackProgress).ConfigureAwait(false);
-                            }
-                            appliedProgressIds.Add((targetShokoUser.LocalID, episode.LocalID));
-                            result = SyncHelper.IncProgressUpdated(result, result.PerUser, userName);
-                            logger.LogInformation(
-                                "WatchedSyncService: {Prefix}Plex 🡺 Shoko: {User} updated progress for {Type} -> {Title} [{SeriesId}] - S{Season:D2}E{Episode:D2} (RatingKey: {RatingKey}) to {Offset}",
-                                logPrefix,
-                                userName,
-                                typeLabel,
-                                episode.Series?.GetDisplayTitle(),
-                                episode.ShokoSeriesID,
-                                coords.Season,
-                                coords.Episode,
-                                item.RatingKey,
-                                TimeSpan.FromMilliseconds(item.ViewOffset!.Value)
-                            );
-                        }
-
                         bool rated = false;
                         double? appliedRating = null;
+                        PlexMapping.PlexCoords? resolvedCoords = null;
+                        if (wouldMark || wouldUpdateProgress)
+                        {
+                            string? preferredOrderingId = episode.Series != null ? MapHelper.GetPreferredTmdbOrderingId(episode.Series, preferredOrderingIdCache) : null;
+                            var coords = PlexMapping.GetPlexCoordinates(episode, preferredOrderingId, metadataService: metadataService);
+                            resolvedCoords = coords;
+
+                            if (wouldMark)
+                            {
+                                if (!dryRun)
+                                {
+                                    await userDataService
+                                        .SetEpisodeWatchedStatus(
+                                            episode,
+                                            targetShokoUser,
+                                            true,
+                                            watchedAt,
+                                            videoReason: VideoUserDataSaveReason.UserInteraction,
+                                            noVideoPropagation: false,
+                                            updateStatsNow: false
+                                        )
+                                        .ConfigureAwait(false);
+
+                                    if (episode.Series is { } parentSeries)
+                                        seriesToUpdateStats.TryAdd(parentSeries.LocalID, parentSeries);
+                                }
+                                appliedWatchedIds.Add((targetShokoUser.LocalID, episode.LocalID));
+                                result = SyncHelper.IncMarkedWatched(result, result.PerUser, userName);
+                                logger.LogInformation(
+                                    "WatchedSyncService: {Prefix}Plex 🡺 Shoko: {User} marked {Type} -> {Title} [{SeriesId}] - S{Season:D2}E{Episode:D2}{FirstPlay} (RatingKey: {RatingKey})",
+                                    logPrefix,
+                                    userName,
+                                    typeLabel,
+                                    episode.Series?.GetDisplayTitle(),
+                                    episode.ShokoSeriesID,
+                                    coords.Season,
+                                    coords.Episode,
+                                    usedEarlierWatchDate && watchedAt.HasValue ? $" (First Play: {watchedAt.Value.ToLocalTime():yyyy-MM-dd})" : "",
+                                    item.RatingKey
+                                );
+                            }
+                            else
+                            {
+                                if (!dryRun)
+                                {
+                                    var update = new VideoUserDataUpdate { ProgressPosition = TimeSpan.FromMilliseconds(item.ViewOffset!.Value), LastUpdatedAt = DateTime.UtcNow };
+                                    foreach (var video in episode.Videos!)
+                                        await userDataService.SaveVideoUserData(video, targetShokoUser, update, VideoUserDataSaveReason.PlaybackProgress).ConfigureAwait(false);
+                                }
+                                appliedProgressIds.Add((targetShokoUser.LocalID, episode.LocalID));
+                                result = SyncHelper.IncProgressUpdated(result, result.PerUser, userName);
+                                logger.LogInformation(
+                                    "WatchedSyncService: {Prefix}Plex 🡺 Shoko: {User} updated progress for {Type} -> {Title} [{SeriesId}] - S{Season:D2}E{Episode:D2} (RatingKey: {RatingKey}) to {Offset}",
+                                    logPrefix,
+                                    userName,
+                                    typeLabel,
+                                    episode.Series?.GetDisplayTitle(),
+                                    episode.ShokoSeriesID,
+                                    coords.Season,
+                                    coords.Episode,
+                                    item.RatingKey,
+                                    TimeSpan.FromMilliseconds(item.ViewOffset!.Value)
+                                );
+                            }
+                        }
+
                         if (actualVotes && item.UserRating is > 0 && appliedRatedIds.Add((targetShokoUser.LocalID, episode.LocalID)))
                         {
                             result = SyncHelper.IncVotesFound(result);
@@ -429,8 +441,15 @@ public class SyncToShoko(
                                 : !isWatchedInPlex && hasProgressInPlex ? "Progress Unchanged"
                                 : "Already Processed";
                             result = SyncHelper.IncSkipped(result, result.PerUser, userName, skipReason);
+                            continue;
                         }
 
+                        var changeCoords = resolvedCoords
+                            ?? PlexMapping.GetPlexCoordinates(
+                                episode,
+                                episode.Series != null ? MapHelper.GetPreferredTmdbOrderingId(episode.Series, preferredOrderingIdCache) : null,
+                                metadataService: metadataService
+                            );
                         SyncHelper.AddPerUserChange(
                             result.PerUserChanges,
                             userName,
@@ -440,20 +459,18 @@ public class SyncToShoko(
                                 libraryName: target.Title,
                                 episode.LocalID,
                                 $"{episode.Series?.GetDisplayTitle()} [{episode.ShokoSeriesID}]",
-                                item.ParentIndex ?? coords.Season,
-                                item.Index ?? coords.Episode,
+                                item.ParentIndex ?? changeCoords.Season,
+                                item.Index ?? changeCoords.Episode,
                                 item.RatingKey,
                                 item.Guid ?? (target.LibraryType == PlexLibraryType.Movie ? episode.GetPlexMovieGuid() : episode.GetPlexGuid()),
                                 null,
                                 watchedAt,
-                                wouldMark || wouldUpdateProgress || rated,
+                                true,
                                 alreadyWatched,
                                 wouldUpdateProgress ? "progress_updated"
                                     : wouldMark && rated ? "marked_and_rated"
                                     : wouldMark ? null
-                                    : rated ? "rating_updated"
-                                    : alreadyWatched ? "already_watched"
-                                    : "no_files",
+                                    : "rating_updated",
                                 plexUserRating: appliedRating,
                                 shokoUserRating: episodeUserData?.UserRating,
                                 usedEarlierWatchDate: wouldMark && usedEarlierWatchDate

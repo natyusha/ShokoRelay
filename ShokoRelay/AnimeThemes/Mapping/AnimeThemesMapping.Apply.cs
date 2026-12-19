@@ -260,6 +260,7 @@ public partial class AnimeThemesMapping
                 {
                     var cacheLines = state.CacheEntries.Select(entry => $"{entry.VfsPath.Replace('\\', '/')}|{entry.VideoId}|{entry.Bitmask}");
                     await VfsShared.WriteLinesAtomicAsync(cachePath, cacheLines, cancellationToken).ConfigureAwait(false);
+                    Interlocked.Increment(ref s_webmCacheVersion);
                 }
                 else
                 {
@@ -298,6 +299,7 @@ public partial class AnimeThemesMapping
 
                     newCacheLines.AddRange(state.CacheEntries.Select(entry => $"{entry.VfsPath.Replace('\\', '/')}|{entry.VideoId}|{entry.Bitmask}"));
                     await VfsShared.WriteLinesAtomicAsync(cachePath, newCacheLines, cancellationToken).ConfigureAwait(false);
+                    Interlocked.Increment(ref s_webmCacheVersion);
                 }
             }
             catch (Exception exception)

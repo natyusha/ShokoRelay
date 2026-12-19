@@ -34,6 +34,10 @@
   let activeModalClose = null;
   /** @type {Object[]} The pre-sorted list of WebM themes from the server. */
   let webmTreeData = [];
+  /** @type {string} Last ETag returned by /animethemes/webm/tree for cheap 304 live-update checks. */
+  let lastWebmTreeEtag = "";
+  /** @type {boolean} Prevents overlapping background WebM tree checks. */
+  let isCheckingWebmTree = false;
   /** @type {string} The relative VFS path of the currently playing theme. */
   let currentWebmPath = "";
   /** @type {Set<number>} Set of video IDs marked as favourite. */
@@ -302,6 +306,33 @@
       const isCurrentVideo = webmTreeData.find((item) => item.path === currentWebmPath)?.videoId === videoId;
       if (playerNowPlayingFav && isCurrentVideo) playerNowPlayingFav.classList.toggle("favourited", isFav);
       if (uiFilter?.value.toLowerCase().includes("favs")) renderTree(getFilteredItems());
+    }
+  }
+
+  /**
+   * Silently checks for updated WebM themes or favourites using If-None-Match, re-rendering only when the server returns new data.
+   * @returns {Promise<void>}
+   */
+  async function checkWebmTreeUpdate() {
+    if (isCheckingWebmTree || !lastWebmTreeEtag) return;
+    isCheckingWebmTree = true;
+    try {
+      const response = await fetch(base + "/animethemes/webm/tree", { headers: { "If-None-Match": lastWebmTreeEtag } });
+      if (response.status === 304 || !response.ok) return;
+
+      lastWebmTreeEtag = response.headers.get("ETag") || "";
+      const treePayload = await response.json();
+      const openFolders = new Set([...(playerTree?.querySelectorAll("details[open]") || [])].map((details) => details.dataset.name).filter(Boolean));
+      favourites = new Set(treePayload?.favourites || []);
+      webmTreeData = treePayload?.items || [];
+      renderTree(getFilteredItems());
+      openFolders.forEach((folderName) => {
+        const details = playerTree?.querySelector(`details[data-name="${CSS.escape(folderName)}"]`);
+        if (details) details.open = true;
+      });
+    } catch {
+    } finally {
+      isCheckingWebmTree = false;
     }
   }
 
@@ -787,9 +818,10 @@
       syncFavouriteControls();
       if (playerTree) playerTree.innerHTML = '<div class="placeholder"><svg class="loading-spinner"><use href="img/icons.svg#loading"></use></svg><div>Loading video tree...</div></div>';
       const canReadConfig = canModifyServerState();
-      const [treeResponse, configResponse] = await Promise.all([fetchJson(base + "/animethemes/webm/tree"), canReadConfig ? fetchJson(configUrl) : Promise.resolve({ isOk: false })]);
-      const treePayload = getData(treeResponse);
-      if (treeResponse.isOk) {
+      const [treeRawResponse, configResponse] = await Promise.all([fetch(base + "/animethemes/webm/tree"), canReadConfig ? fetchJson(configUrl) : Promise.resolve({ isOk: false })]);
+      const treePayload = treeRawResponse.ok ? await treeRawResponse.json().catch(() => null) : null;
+      if (treeRawResponse.ok && treePayload) {
+        lastWebmTreeEtag = treeRawResponse.headers.get("ETag") || "";
         favourites = new Set(treePayload?.favourites || []);
         webmTreeData = treePayload?.items || [];
         renderTree(getFilteredItems());
@@ -808,6 +840,12 @@
         updatePlaybackTooltip(playerModeBtn);
       }
       syncVolumeUI();
+      setInterval(() => {
+        if (document.visibilityState === "visible") checkWebmTreeUpdate();
+      }, 5000);
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") checkWebmTreeUpdate();
+      });
     })();
   }
   // #endregion

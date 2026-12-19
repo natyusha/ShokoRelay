@@ -1,6 +1,139 @@
-using System.Diagnostics;
-
 namespace ShokoRelay.Services;
+
+#region Data Models
+
+/// <summary>Per-library counters captured during a collection build operation.</summary>
+/// <param name="ServerId">Parent Plex server identifier.</param>
+/// <param name="ServerName">Parent Plex server display name.</param>
+/// <param name="TargetTitle">Title of the Plex target section.</param>
+/// <param name="SectionId">Plex section ID.</param>
+/// <param name="IsMovie">Whether the target library is a movie library.</param>
+/// <param name="Processed">Number of distinct series processed in this library.</param>
+/// <param name="TotalCollections">Total number of collections evaluated in this library.</param>
+/// <param name="Created">Number of collections assigned in this library.</param>
+/// <param name="Uploaded">Number of collection images uploaded in this library.</param>
+/// <param name="AlreadyUploaded">Number of collection images already cached and skipped in this library.</param>
+/// <param name="DeletedEmptyCollections">Number of empty collections deleted in this library.</param>
+/// <param name="Errors">Count of errors encountered in this library.</param>
+/// <param name="ThemesUploaded">Number of local collection themes uploaded in this library.</param>
+/// <param name="ThemesAlreadyUploaded">Number of local collection themes already cached and skipped in this library.</param>
+/// <param name="ThemeUrlsAttempted">Number of external Plex theme URLs attempted in this library.</param>
+/// <param name="ThemeUrlsAlreadyApplied">Number of external Plex theme URLs already cached and skipped in this library.</param>
+public sealed record CollectionLibrarySummary(
+    string ServerId,
+    string ServerName,
+    string TargetTitle,
+    int SectionId,
+    bool IsMovie,
+    int Processed,
+    int TotalCollections,
+    int Created,
+    int Uploaded,
+    int AlreadyUploaded,
+    int DeletedEmptyCollections,
+    int Errors,
+    int ThemesUploaded = 0,
+    int ThemesAlreadyUploaded = 0,
+    int ThemeUrlsAttempted = 0,
+    int ThemeUrlsAlreadyApplied = 0
+);
+
+/// <summary>Result returned by <see cref="CollectionService.BuildCollectionsAsync"/>.</summary>
+/// <param name="Processed">Number of series processed.</param>
+/// <param name="TotalCollections">Total number of collections evaluated across target libraries.</param>
+/// <param name="Created">Number of collections successfully assigned.</param>
+/// <param name="Uploaded">Number of posters uploaded.</param>
+/// <param name="AlreadyUploaded">Number of collection images already set and skipped from re-uploading.</param>
+/// <param name="Skipped">Number of items skipped.</param>
+/// <param name="Errors">Count of errors encountered.</param>
+/// <param name="DeletedEmptyCollections">Number of empty collections removed.</param>
+/// <param name="CreatedCollections">List of metadata objects for created collections.</param>
+/// <param name="UploadedDetails">List of specific uploaded asset details.</param>
+/// <param name="DeletedCollections">List of deleted empty collection details.</param>
+/// <param name="ErrorsList">List of specific error messages.</param>
+/// <param name="TotalElapsed">The total time elapsed during the task.</param>
+/// <param name="DryRun">Whether the run was executed as a dry run without modifying Plex.</param>
+/// <param name="PerLibrary">Per-library execution summaries.</param>
+/// <param name="CollectionsCreated">Number of brand-new collections created in Plex during this run.</param>
+/// <param name="MetadataUpdated">Number of collections whose unlocked metadata was written to Plex.</param>
+/// <param name="LockedFieldsSkipped">Number of locked collection metadata fields skipped to preserve user edits.</param>
+/// <param name="UploadedByType">Uploaded artwork counts keyed by artwork type label.</param>
+/// <param name="AlreadyUploadedByType">Skipped cached artwork counts keyed by artwork type label.</param>
+/// <param name="CollectionsWithLockedFields">Number of collections containing at least one locked metadata field skipped during updates.</param>
+/// <param name="ThemesUploaded">Number of local collection theme songs uploaded.</param>
+/// <param name="ThemesAlreadyUploaded">Number of local collection theme songs already cached and skipped from re-uploading.</param>
+/// <param name="ThemeUrlsAttempted">Number of external Plex theme URLs attempted.</param>
+/// <param name="ThemeUrlsAlreadyApplied">Number of external Plex theme URLs already cached and skipped from re-applying.</param>
+public sealed record BuildCollectionsResult(
+    int Processed,
+    int TotalCollections,
+    int Created,
+    int Uploaded,
+    int AlreadyUploaded,
+    int Skipped,
+    int Errors,
+    int DeletedEmptyCollections,
+    List<CollectionAssignmentDetail> CreatedCollections,
+    List<CollectionUploadDetail> UploadedDetails,
+    List<CollectionDeletionDetail> DeletedCollections,
+    List<string> ErrorsList,
+    TimeSpan TotalElapsed,
+    bool DryRun = false,
+    List<CollectionLibrarySummary>? PerLibrary = null,
+    int CollectionsCreated = 0,
+    int MetadataUpdated = 0,
+    int LockedFieldsSkipped = 0,
+    Dictionary<string, int>? UploadedByType = null,
+    Dictionary<string, int>? AlreadyUploadedByType = null,
+    int CollectionsWithLockedFields = 0,
+    int ThemesUploaded = 0,
+    int ThemesAlreadyUploaded = 0,
+    int ThemeUrlsAttempted = 0,
+    int ThemeUrlsAlreadyApplied = 0
+)
+{
+    /// <summary>Per-library execution summaries.</summary>
+    public List<CollectionLibrarySummary> PerLibrary { get; init; } = PerLibrary ?? [];
+
+    /// <summary>Uploaded artwork counts keyed by artwork type label.</summary>
+    public Dictionary<string, int> UploadedByType { get; init; } = UploadedByType ?? new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Skipped cached artwork counts keyed by artwork type label.</summary>
+    public Dictionary<string, int> AlreadyUploadedByType { get; init; } = AlreadyUploadedByType ?? new(StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>Details of an uploaded collection asset removal operation.</summary>
+/// <param name="TargetTitle">Title of the Plex target section.</param>
+/// <param name="IsMovie">Whether the target library is a movie library.</param>
+/// <param name="Label">Asset label (poster, backdrop, logo, square art, theme).</param>
+/// <param name="CollectionName">Name of the collection.</param>
+/// <param name="RatingKey">Plex collection rating key.</param>
+/// <param name="FilesDeleted">Number of uploaded files removed from disk for this asset type.</param>
+public sealed record CollectionAssetDeletionDetail(string TargetTitle, bool IsMovie, string Label, string CollectionName, int RatingKey, int FilesDeleted);
+
+/// <summary>Result returned by <see cref="CollectionService.ClearCollectionAssetsAsync"/>.</summary>
+/// <param name="DryRun">Whether the run was executed as a dry run without deleting files or modifying Plex.</param>
+/// <param name="Processed">Number of collections inspected.</param>
+/// <param name="ImagesDeleted">Number of uploaded collection image files removed from disk.</param>
+/// <param name="ThemesDeleted">Number of uploaded collection theme audio files removed from disk.</param>
+/// <param name="CacheEntriesRemoved">Number of entries removed from <c>collections_shokorelay.cache</c>.</param>
+/// <param name="Errors">Count of errors encountered.</param>
+/// <param name="DeletedDetails">Detailed list of cleared asset operations.</param>
+/// <param name="ErrorsList">List of error messages encountered.</param>
+/// <param name="TotalElapsed">Total elapsed time for the operation.</param>
+public sealed record ClearCollectionAssetsResult(
+    bool DryRun,
+    int Processed,
+    int ImagesDeleted,
+    int ThemesDeleted,
+    int CacheEntriesRemoved,
+    int Errors,
+    List<CollectionAssetDeletionDetail> DeletedDetails,
+    List<string> ErrorsList,
+    TimeSpan TotalElapsed
+);
+
+#endregion
 
 public partial class CollectionService
 {
@@ -237,7 +370,7 @@ public partial class CollectionService
         if (!dryRun && collectionId > 0 && hasMetadataUpdate)
         {
             var metadataOutcome = await plexCollections
-                .UpdateCollectionMetadataAsync(collectionId, updateTitle, updateSortTitle, updateSummary, target, cancellationToken, lockedFields, updateContentRating)
+                .UpdateCollectionMetadataAsync(collectionId, updateTitle, updateSortTitle, updateSummary, target, cancellationToken, lockedFields, updateContentRating, fullMetadata)
                 .ConfigureAwait(false);
             metadataUpdated = metadataOutcome.Updated;
             if (metadataOutcome.LockedFieldsSkipped > 0)
@@ -553,169 +686,6 @@ public partial class CollectionService
         uploadedDetails.Add(new CollectionUploadDetail(target.Title, isMovieTarget, label, collectionName, collectionId));
         logger.LogInformation("CollectionService: {Prefix}{LogContext} {Label} for collection -> {Collection}", dryRun ? "[DRYRUN] " : "", logContext, label, collectionName);
         return AssetUploadOutcome.Uploaded;
-    }
-
-    #endregion
-
-    #region Asset Cleanup
-
-    /// <summary>Removes all uploaded Plex collection images and themes from disk, clears their Plex metadata elements, and removes matching entries from <c>collections_shokorelay.cache</c>.</summary>
-    /// <param name="targets">Target Plex libraries to inspect.</param>
-    /// <param name="filterSeries">Optional Shoko series filter restricting removal to matching collections.</param>
-    /// <param name="isUnfilteredGlobal">When <c>true</c>, also removes any remaining orphaned keys from <c>collections_shokorelay.cache</c>.</param>
-    /// <param name="dryRun">When <c>true</c>, previews deletions without removing files, modifying Plex, or saving the cache.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A <see cref="ClearCollectionAssetsResult"/> summarizing files deleted and cache entries removed.</returns>
-    public async Task<ClearCollectionAssetsResult> ClearCollectionAssetsAsync(
-        IReadOnlyList<PlexLibraryTarget> targets,
-        IReadOnlyList<IShokoSeries> filterSeries,
-        bool isUnfilteredGlobal,
-        bool dryRun = false,
-        CancellationToken cancellationToken = default
-    )
-    {
-        var stopwatch = Stopwatch.StartNew();
-        await _buildLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        string logPrefix = dryRun ? "[DRYRUN] " : string.Empty;
-        logger.LogInformation("CollectionService: {Prefix}Clearing uploaded Plex collection images and themes...", logPrefix);
-        try
-        {
-            var (processed, imagesDeleted, themesDeleted, cacheEntriesRemoved, errors) = (0, 0, 0, 0, 0);
-            var deletedDetails = new List<CollectionAssetDeletionDetail>();
-            var errorsList = new List<string>();
-            string cachePath = Path.Combine(configProvider.CacheDirectory, ShokoRelayConstants.FilePlexCollectionsCache);
-            var cache = LoadUploadCache(cachePath);
-            bool cacheModified = false;
-
-            foreach (var target in targets)
-            {
-                using var overrideScope = configProvider.BeginAgentOverrideScope(target.Agent);
-                bool isMovieTarget = target.LibraryType == PlexLibraryType.Movie;
-                List<PlexMetadataItem> collections;
-                try
-                {
-                    collections = await plexClient.GetSectionCollectionsAsync(target, cancellationToken).ConfigureAwait(false) ?? [];
-                }
-                catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
-                {
-                    string errorDetail = PlexClient.FormatNetworkError(exception);
-                    errors++;
-                    errorsList.Add($"[{target.Title}] {errorDetail}");
-                    logger.LogWarning("CollectionService: Failed to query collections in '{Title}' on {ServerName} -> {Error}", target.Title, target.ServerName, errorDetail);
-                    continue;
-                }
-
-                if (filterSeries.Count > 0)
-                {
-                    var allowedTitles = plexCollections.ResolveFilteredCollectionTitles(filterSeries, isMovieTarget, plexMetadata, metadataService);
-                    collections = [.. collections.Where(collection => !string.IsNullOrWhiteSpace(collection.Title) && allowedTitles.Contains(collection.Title))];
-                }
-
-                foreach (var collection in collections)
-                {
-                    if (!int.TryParse(collection.RatingKey, out int collectionId) || collectionId <= 0)
-                        continue;
-
-                    processed++;
-                    string collectionTitle = collection.Title ?? "Unknown";
-                    bool isSmart = PlexHelper.IsPlexTrue(collection.Smart);
-                    string keyId = isSmart ? $"{PlexConstants.SmartCollectionPrefix}{collectionId}" : collectionId.ToString();
-                    string? metaDir = collection.GetMetadataDirectory();
-
-                    foreach (var assetConfig in PlexConstants.CollectionMetadataConfigs)
-                    {
-                        int filesRemovedForType = 0;
-                        if (!string.IsNullOrEmpty(metaDir))
-                        {
-                            string uploadsPath = Path.Combine(Settings.Advanced.PlexMetadataPath, metaDir, "Uploads", assetConfig.UploadFolder);
-                            if (fileSystem.DirectoryExists(uploadsPath))
-                                try
-                                {
-                                    foreach (var filePath in fileSystem.GetFilePaths(uploadsPath, cancellationToken: cancellationToken))
-                                    {
-                                        if (!dryRun)
-                                            fileSystem.DeleteFile(filePath);
-                                        filesRemovedForType++;
-                                    }
-                                }
-                                catch (Exception exception) when (exception is not OperationCanceledException)
-                                {
-                                    errors++;
-                                    errorsList.Add($"[{target.Title}] Failed to delete {assetConfig.UploadFolder} for '{collectionTitle}': {exception.Message}");
-                                    logger.LogWarning(exception, "CollectionService: Failed to delete {Folder} for collection '{Title}'", assetConfig.UploadFolder, collectionTitle);
-                                }
-                        }
-
-                        string cacheKey = $"{target.SectionId}|{keyId}|{assetConfig.Prefix}";
-                        bool hasCacheEntry = cache.ContainsKey(cacheKey);
-                        if (hasCacheEntry)
-                        {
-                            cacheEntriesRemoved++;
-                            if (!dryRun)
-                            {
-                                cache.Remove(cacheKey);
-                                cacheModified = true;
-                            }
-                        }
-
-                        if (filesRemovedForType == 0 && !hasCacheEntry)
-                            continue;
-
-                        bool isTheme = assetConfig.Prefix == "themes";
-                        if (isTheme)
-                            themesDeleted += filesRemovedForType;
-                        else
-                            imagesDeleted += filesRemovedForType;
-
-                        if (!dryRun)
-                            if (isTheme)
-                                await plexCollections.DeleteCollectionThemeAsync(collectionId, target, cancellationToken).ConfigureAwait(false);
-                            else
-                                await plexCollections.DeleteCollectionArtworkAsync(collectionId, assetConfig.PlexElement, target, cancellationToken).ConfigureAwait(false);
-
-                        deletedDetails.Add(new CollectionAssetDeletionDetail(target.Title, isMovieTarget, assetConfig.Label, collectionTitle, collectionId, filesRemovedForType));
-                        logger.LogInformation("CollectionService: {Prefix}Removed {Label} ({Count} file(s)) for collection -> {Collection}", logPrefix, assetConfig.Label, filesRemovedForType, collectionTitle);
-                    }
-                }
-            }
-
-            if (isUnfilteredGlobal && errors == 0 && cache.Count > 0)
-            {
-                cacheEntriesRemoved += cache.Count;
-                if (!dryRun)
-                {
-                    cache.Clear();
-                    cacheModified = true;
-                }
-            }
-
-            if (!dryRun && cacheModified)
-                try
-                {
-                    VfsShared.WriteLinesAtomic(cachePath, cache.Select(static pair => $"{pair.Key}|{pair.Value}"));
-                }
-                catch (Exception exception)
-                {
-                    errors++;
-                    errorsList.Add($"Failed to write upload cache: {exception.Message}");
-                    logger.LogWarning(exception, "CollectionService: Failed to update {FileName}", ShokoRelayConstants.FilePlexCollectionsCache);
-                }
-
-            stopwatch.Stop();
-            logger.LogInformation(
-                "CollectionService: {Prefix}Cleared collection assets in {Elapsed}ms -> Images={Images}, Themes={Themes}, CacheEntries={Cache}",
-                logPrefix,
-                stopwatch.ElapsedMilliseconds,
-                imagesDeleted,
-                themesDeleted,
-                cacheEntriesRemoved
-            );
-            return new ClearCollectionAssetsResult(dryRun, processed, imagesDeleted, themesDeleted, cacheEntriesRemoved, errors, deletedDetails, errorsList, stopwatch.Elapsed);
-        }
-        finally
-        {
-            _buildLock.Release();
-        }
     }
 
     #endregion

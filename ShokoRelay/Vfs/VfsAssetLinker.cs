@@ -301,7 +301,8 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
         foreach (var sourceDir in sourceDirs)
         {
             // Show and Season-Level Extras (Subdirectory pattern matching)
-            foreach (var subDir in fileSystem.GetDirectoryPaths(sourceDir!))
+            var subDirs = session.AttachmentDirCache.GetOrAdd(sourceDir!, dir => new Lazy<string[]>(() => fileSystem.GetDirectoryPaths(dir))).Value;
+            foreach (var subDir in subDirs)
             {
                 var match = VfsHelper.LocalExtraDirRegex().Match(Path.GetFileName(subDir));
                 if (!match.Success)
@@ -315,8 +316,9 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
 
                 string plexDirName = PlexConstants.LocalExtraDirs.First(dirName => string.Equals(dirName, type, StringComparison.OrdinalIgnoreCase));
                 string seasonFolder = hasSeason ? VfsHelper.SanitizeName(PlexMapping.GetSeasonFolder(parsedSeason)) : "";
+                var extraFiles = session.SourceVideoFileCache.GetOrAdd(subDir, dir => new Lazy<string[]>(() => [.. fileSystem.GetFilePaths(dir).Where(videoService.IsAllowedVideoExtension)])).Value;
 
-                foreach (var file in fileSystem.GetFilePaths(subDir).Where(videoService.IsAllowedVideoExtension))
+                foreach (var file in extraFiles)
                 {
                     if (session.KnownRecognizedVideoPaths.Contains(file))
                         continue;
@@ -333,7 +335,8 @@ public class VfsAssetLinker(IVideoService videoService, IFileSystem fileSystem, 
             }
 
             // Episode-Level Inline Extras
-            foreach (var file in fileSystem.GetFilePaths(sourceDir!).Where(videoService.IsAllowedVideoExtension))
+            var sourceVideos = session.SourceVideoFileCache.GetOrAdd(sourceDir!, dir => new Lazy<string[]>(() => [.. fileSystem.GetFilePaths(dir).Where(videoService.IsAllowedVideoExtension)])).Value;
+            foreach (var file in sourceVideos)
             {
                 string name = Path.GetFileNameWithoutExtension(file);
                 if (videoBaseNames.Contains(name) || session.KnownRecognizedVideoPaths.Contains(file))

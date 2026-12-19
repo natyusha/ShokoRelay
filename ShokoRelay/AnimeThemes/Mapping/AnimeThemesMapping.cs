@@ -29,6 +29,18 @@ public partial class AnimeThemesMapping(
     /// <summary>Semaphore preventing concurrent AnimeThemes mapping build runs without blocking VFS operations.</summary>
     public readonly SemaphoreSlim MapBuildLock = new(1, 1);
 
+    /// <summary>Monotonically incremented counter tracking mapping CSV updates for instant player cache invalidation.</summary>
+    private static long s_mappingVersion;
+
+    /// <summary>Monotonically incremented counter tracking WebM cache updates for instant player cache invalidation.</summary>
+    private static long s_webmCacheVersion;
+
+    /// <summary>Gets the current monotonic mapping CSV version.</summary>
+    public static long MappingVersion => Volatile.Read(ref s_mappingVersion);
+
+    /// <summary>Gets the current monotonic WebM cache version.</summary>
+    public static long WebmCacheVersion => Volatile.Read(ref s_webmCacheVersion);
+
     #endregion
 
     #region Public API
@@ -68,6 +80,7 @@ public partial class AnimeThemesMapping(
             try
             {
                 await VfsShared.WriteTextAtomicAsync(Path.Combine(configProvider.ConfigDirectory, ShokoRelayConstants.FileAtMapping), content, cancellationToken).ConfigureAwait(false);
+                Interlocked.Increment(ref s_mappingVersion);
             }
             finally
             {
@@ -608,6 +621,7 @@ public partial class AnimeThemesMapping(
     {
         var finalEntries = entries.DistinctBy(static entry => entry.FilePath).OrderBy(static entry => GetYearForSort(entry.FilePath)).ThenBy(static entry => entry.FilePath).ToList();
         await VfsShared.WriteTextAtomicAsync(mapPath, SerializeMapping(comments, finalEntries), cancellationToken).ConfigureAwait(false);
+        Interlocked.Increment(ref s_mappingVersion);
         return finalEntries;
     }
 

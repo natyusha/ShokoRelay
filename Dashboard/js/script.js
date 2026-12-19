@@ -675,7 +675,7 @@
 
   // #region Feature Logic
   /**
-   * Initializes the custom hover tooltip overlay for elements with title attributes.
+   * Initializes the custom hover tooltip overlay using document-level event delegation to avoid MutationObserver and per-node listener overhead on large trees.
    * @returns {void}
    */
   function initTooltips() {
@@ -690,6 +690,7 @@
     const content = tooltipElement.querySelector(".rt-content");
     let showTimer;
     let hideTimer;
+    let activeTarget = null;
 
     /**
      * Displays the hover tooltip positioned relative to the target element.
@@ -741,6 +742,7 @@
      * @returns {void}
      */
     const hide = () => {
+      activeTarget = null;
       clearTimeout(showTimer);
       clearTimeout(hideTimer);
       tooltipElement.classList.remove("tooltip-show");
@@ -754,45 +756,28 @@
       }, 150);
     };
 
-    window.addEventListener("blur", hide);
-    document.addEventListener("mouseleave", hide);
-
-    /**
-     * Attaches custom tooltip handlers to an element carrying a title attribute.
-     * @param {HTMLElement} target - The element to inspect and bind.
-     * @returns {void}
-     */
-    const attach = (target) => {
+    document.addEventListener("mouseover", (event) => {
+      const target = event.target?.closest?.("[title], [data-tooltip-text], [data-tooltip]");
+      if (!target) return;
       if (target.title) {
         target.dataset.tooltipText = target.title;
         target.removeAttribute("title");
-        if (!target.dataset.tooltipAttached) {
-          target.dataset.tooltipAttached = "true";
-          target.addEventListener("mouseenter", () => {
-            showTimer = setTimeout(() => {
-              if (target.matches(":hover")) show(target);
-            }, 100);
-          });
-          target.addEventListener("mouseleave", hide);
-          target.addEventListener("mousedown", hide);
-          target.addEventListener("focusin", hide);
-          target.addEventListener("input", hide);
-        }
       }
-    };
-
-    document.querySelectorAll("[title]").forEach(attach);
-    new MutationObserver((mutations) => {
-      mutations.forEach((mutation) => {
-        mutation.addedNodes.forEach((node) => {
-          if (node.nodeType === 1) {
-            attach(node);
-            node.querySelectorAll("[title]").forEach(attach);
-          }
-        });
-        if (mutation.type === "attributes" && mutation.attributeName === "title" && mutation.target.nodeType === 1) attach(mutation.target);
-      });
-    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["title"] });
+      if (target === activeTarget) return;
+      activeTarget = target;
+      clearTimeout(showTimer);
+      showTimer = setTimeout(() => {
+        if (target === activeTarget && target.matches(":hover")) show(target);
+      }, 100);
+    });
+    document.addEventListener("mouseout", (event) => {
+      if (activeTarget && (!event.relatedTarget || !activeTarget.contains(event.relatedTarget))) hide();
+    });
+    document.addEventListener("mousedown", hide);
+    document.addEventListener("focusin", hide);
+    document.addEventListener("input", hide);
+    document.addEventListener("mouseleave", hide);
+    window.addEventListener("blur", hide);
   }
   // #endregion
 

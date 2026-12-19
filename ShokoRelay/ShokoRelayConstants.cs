@@ -73,6 +73,9 @@ public static partial class ShokoRelayConstants
     /// <summary>Filename for the Plex collection artwork upload cache.</summary>
     public const string FilePlexCollectionsCache = "collections_shokorelay.cache";
 
+    /// <summary>Filename for the local image MD5 stat cache used by image sync.</summary>
+    public const string FileImageSyncCache = "images_shokorelay.cache";
+
     /// <summary>Filename for the VFS series overrides CSV.</summary>
     public const string FileVfsOverrides = "anidb_vfs_overrides.csv";
 
