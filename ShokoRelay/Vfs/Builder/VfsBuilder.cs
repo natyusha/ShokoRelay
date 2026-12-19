@@ -456,7 +456,8 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
             }
         }
 
-        CleanupOrphanedFilesAndFolders(state.ResolvedVfsSeriesPaths, state.ExpectedFiles, session);
+        if (!state.SkipCheck)
+            CleanupOrphanedFilesAndFolders(state.ResolvedVfsSeriesPaths, state.ExpectedFiles, session);
 
         return (state.Created, state.Skipped, state.SkippedDetails, state.Errors, state.Planned, state.VideoLinks, state.SidecarLinks, state.ExtraLinks, state.Hardlinks, state.Symlinks, state.PerRootLinks);
     }

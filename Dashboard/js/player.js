@@ -343,6 +343,7 @@
    */
   function renderTree(items) {
     if (!playerTree) return;
+    window._sr.hideTooltip?.(playerTree);
     playerTree.innerHTML = "";
     if (!items.length) {
       const emptyMsg = 'No webm themes found. Click the "Generate" button under the "AnimeThemes: VFS" section of the dashboard to build your virtual folders.';

@@ -138,7 +138,6 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
             {
                 using var overrideScope = configProvider.BeginAgentOverrideScope(target.Agent);
                 var targetCounters = new RatingCounters();
-                int targetUnreachable = 0;
                 try
                 {
                     if (allowedSet != null)
@@ -233,13 +232,7 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                             {
                                 try
                                 {
-                                    if (Volatile.Read(ref targetUnreachable) == 0)
-                                        await ProcessShowRatingAsync(showItem, target, allowedSet, targetCounters, appliedChangesBag, errorsBag, dryRun, itemToken).ConfigureAwait(false);
-                                }
-                                catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, itemToken))
-                                {
-                                    if (Interlocked.Exchange(ref targetUnreachable, 1) == 0)
-                                        throw;
+                                    await ProcessShowRatingAsync(showItem, target, allowedSet, targetCounters, appliedChangesBag, errorsBag, dryRun, itemToken).ConfigureAwait(false);
                                 }
                                 finally
                                 {
@@ -253,25 +246,19 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                             {
                                 try
                                 {
-                                    if (Volatile.Read(ref targetUnreachable) == 0)
-                                        await ProcessEpisodeOrMovieRatingAsync(
-                                                episodeItem,
-                                                target,
-                                                isMovie: false,
-                                                allowedSet,
-                                                preferredOrderingIdCache,
-                                                targetCounters,
-                                                appliedChangesBag,
-                                                errorsBag,
-                                                dryRun,
-                                                itemToken
-                                            )
-                                            .ConfigureAwait(false);
-                                }
-                                catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, itemToken))
-                                {
-                                    if (Interlocked.Exchange(ref targetUnreachable, 1) == 0)
-                                        throw;
+                                    await ProcessEpisodeOrMovieRatingAsync(
+                                            episodeItem,
+                                            target,
+                                            isMovie: false,
+                                            allowedSet,
+                                            preferredOrderingIdCache,
+                                            targetCounters,
+                                            appliedChangesBag,
+                                            errorsBag,
+                                            dryRun,
+                                            itemToken
+                                        )
+                                        .ConfigureAwait(false);
                                 }
                                 finally
                                 {
@@ -291,25 +278,19 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
                             {
                                 try
                                 {
-                                    if (Volatile.Read(ref targetUnreachable) == 0)
-                                        await ProcessEpisodeOrMovieRatingAsync(
-                                                movieItem,
-                                                target,
-                                                isMovie: true,
-                                                allowedSet,
-                                                preferredOrderingIdCache,
-                                                targetCounters,
-                                                appliedChangesBag,
-                                                errorsBag,
-                                                dryRun,
-                                                itemToken
-                                            )
-                                            .ConfigureAwait(false);
-                                }
-                                catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, itemToken))
-                                {
-                                    if (Interlocked.Exchange(ref targetUnreachable, 1) == 0)
-                                        throw;
+                                    await ProcessEpisodeOrMovieRatingAsync(
+                                            movieItem,
+                                            target,
+                                            isMovie: true,
+                                            allowedSet,
+                                            preferredOrderingIdCache,
+                                            targetCounters,
+                                            appliedChangesBag,
+                                            errorsBag,
+                                            dryRun,
+                                            itemToken
+                                        )
+                                        .ConfigureAwait(false);
                                 }
                                 finally
                                 {
@@ -530,8 +511,8 @@ public class CriticRatingService(PlexClient plexClient, IMetadataService metadat
     /// <param name="counters">Shared execution counters.</param>
     /// <param name="appliedChanges">Collection recording applied rating changes.</param>
     /// <param name="errorsList">Collection recording error messages.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="dryRun">If true, previews rating changes without modifying Plex.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
     private async Task ProcessEpisodeOrMovieRatingAsync(
         PlexMetadataItem item,
         PlexLibraryTarget target,

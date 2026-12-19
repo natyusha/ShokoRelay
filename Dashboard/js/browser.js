@@ -209,6 +209,7 @@
 
     const items = getFilteredItems();
     if (vfsCount) vfsCount.textContent = `${items.length} Series`;
+    window._sr.hideTooltip?.(vfsTree);
     vfsTree.innerHTML = "";
     if (!items.length) {
       vfsTree.innerHTML = `<div class="placeholder">${uiFilter?.value ? "No matching folders" : "This root is empty"}</div>`;

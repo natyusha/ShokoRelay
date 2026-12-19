@@ -700,7 +700,7 @@
     const show = (target) => {
       clearTimeout(hideTimer);
       const text = target.dataset.tooltipText || target.getAttribute("data-tooltip") || target.getAttribute("title");
-      if (target.disabled || !text || target === document.activeElement || target.matches("input:focus, textarea:focus, select:focus") || target.querySelector(":focus")) return;
+      if (!target.isConnected || target.disabled || !text || target === document.activeElement || target.matches("input:focus, textarea:focus, select:focus") || target.querySelector(":focus")) return;
       if (target.dataset.tooltipOverflowOnly === "true" && target.scrollWidth <= target.clientWidth) return;
       const isTruncated = target.dataset.tooltipTruncate === "true";
       const viewportWidth = document.documentElement.clientWidth;
@@ -778,6 +778,16 @@
     document.addEventListener("input", hide);
     document.addEventListener("mouseleave", hide);
     window.addEventListener("blur", hide);
+
+    /**
+     * Hides the hover tooltip when it targets a node inside the given container (or unconditionally if omitted).
+     * @param {HTMLElement} [container] - Optional container element about to be re-rendered.
+     * @returns {void}
+     */
+    window._sr.hideTooltip = (container) => {
+      if (!activeTarget) return;
+      if (!container || container.contains(activeTarget)) hide();
+    };
   }
   // #endregion
 

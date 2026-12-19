@@ -252,6 +252,7 @@ GET    /plex/automation/run?queue={true|false}                   -> RunPlexAutom
   - `dryRun`: (default false) if true, previews collection assignments, image/theme uploads, and empty deletions without modifying Plex.
   - Artwork and theme audio are uploaded via direct file streaming to avoid loopback network restrictions on private IP addresses.
   - This will also scan Plex for smart collection names allowing their metadata, artwork, and themes to be set.
+  - Collection `contentRating` defaults to the highest (most restrictive) rating among the collection's contained series unless overridden by `<mpaa>` in a collection `.nfo`.
   - Collections matching keywords configured in `Advanced.CollectionExclusions` are protected from item unassignment and deletion.
 - `SetPlexCollectionLocks` sets or removes Plex lock states on collection metadata fields (`title`, `titleSort`, `summary`, `contentRating`, `theme`) without modifying their current values.
   - `locked`: (default false) set to false to unlock fields so Shoko Relay can manage them, or true to lock them.
@@ -329,6 +330,7 @@ GET    /vfs/tree?refresh={true|false}                            -> GetVfsTree
   - `refresh`: (default false) set to true to re-resolve series display titles from current provider settings and update the blueprint cache.
   - Each series includes a pre-resolved `theme` object (`hasTheme`, `slug`, `upgrade`, `state`, `tooltip`, `sourceDir`), and each season includes pre-computed `displayName`, `isMovie`, `metadataKey`, and `metadataLabel` fields.
   - When more than one root tab exists, a pre-merged virtual `All` tab is prepended.
+  - Returns an `ETag` header and responds with `304 Not Modified` when `If-None-Match` matches (ignored when `refresh=true`).
 
 ##### Notes:
 
@@ -526,6 +528,7 @@ POST   /animethemes/webm/download                                -> DownloadAnim
   - Employs single-pass in-memory dictionary caching of physical files to avoid redundant disk I/O on large mapping catalogs.
   - Differentiates deterministically between TV and Movie VFS structures.
   - When `Advanced.RequireAuth` is set to `Allow Player Access`, this unauthenticated response includes full server filesystem paths (`path`) for streaming.
+  - Returns an `ETag` header and responds with `304 Not Modified` when `If-None-Match` matches.
 - `AnimeThemesWebmStream` supports HTTP range requests for seekable browser playback.
   - Enforces `.webm` extension validation to prevent arbitrary file streaming.
 - `GetAnimeThemesFavourites` returns a list of `videoId` favourites from `favs_animethemes.csv` in the plugin's configuration directory.
