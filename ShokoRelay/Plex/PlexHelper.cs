@@ -73,19 +73,24 @@ public static partial class PlexHelper
 
     #region Path & String Utils
 
+    /// <summary>Cached collection theme configuration entry from <see cref="PlexConstants.CollectionMetadataConfigs"/>.</summary>
+    private static readonly PlexConstants.CollectionMetadataConfig s_collectionThemeConfig = PlexConstants.CollectionMetadataConfigs.First(static config => config.Prefix == "themes");
+
     /// <summary>All known hyphenated suffixes for local collection images ordered longest-first for base name extraction.</summary>
     private static readonly string[] s_collectionImageSuffixes =
     [
         .. PlexConstants.CollectionImageConfigs.SelectMany(static config => config.Suffixes).Where(static suffix => !string.IsNullOrEmpty(suffix)).OrderByDescending(static suffix => suffix.Length),
     ];
 
-    /// <summary>Allowed filename suffixes for local collection theme audio files in lookup priority order.</summary>
-    public static readonly string[] CollectionThemeSuffixes = ["-theme", ""];
-
     /// <summary>Normalizes directory separators to forward slashes and trims trailing slashes for Plex-compatible path comparison.</summary>
     /// <param name="path">The filesystem path to normalize.</param>
     /// <returns>A normalized path string.</returns>
     public static string NormalizePathForPlex(string? path) => string.IsNullOrWhiteSpace(path) ? string.Empty : path.Replace('\\', '/').TrimEnd('/');
+
+    /// <summary>Builds a Plex theme music URL from a linked TMDB series' TVDB cross-source ID when available.</summary>
+    /// <param name="tmdbSeries">The linked TMDB series metadata, or <c>null</c>.</param>
+    /// <returns>The <c>tvthemes.plexapp.com</c> MP3 URL, or <c>null</c> if no TVDB ID is present.</returns>
+    public static string? GetTvdbThemeUrl(ISeries? tmdbSeries) => tmdbSeries?.GetCrossSourceID("tvdb", MetadataEntityType.Series) is { Length: > 0 } tvdbId ? $"https://tvthemes.plexapp.com/{tvdbId}.mp3" : null;
 
     /// <summary>Determines whether a file extension belongs to a supported <c>!CollectionMetadata</c> asset (artwork, <c>.mp3</c>, or <c>.nfo</c>).</summary>
     /// <param name="extension">The file extension including its leading dot.</param>
@@ -101,8 +106,11 @@ public static partial class PlexHelper
     public static string StripCollectionMetadataSuffix(string baseName, string? extension) =>
         string.Equals(extension, ".nfo", StringComparison.OrdinalIgnoreCase) ? baseName.Trim()
         : string.Equals(extension, ".mp3", StringComparison.OrdinalIgnoreCase)
-            ? baseName.EndsWith("-theme", StringComparison.OrdinalIgnoreCase) ? baseName[..^6].Trim()
-                : baseName.Trim()
+            ? (
+                s_collectionThemeConfig.Suffixes.FirstOrDefault(suffix => !string.IsNullOrEmpty(suffix) && baseName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) is { } themeSuffix
+                    ? baseName[..^themeSuffix.Length].Trim()
+                    : baseName.Trim()
+            )
         : StripCollectionImageSuffix(baseName);
 
     /// <summary>Strips any known collection artwork suffix (such as <c>-poster</c> or <c>-logo</c>) from a filename base.</summary>
@@ -502,7 +510,7 @@ public static partial class PlexHelper
             series,
             collectionName,
             collectionId,
-            CollectionThemeSuffixes,
+            s_collectionThemeConfig.Suffixes,
             static extension => extension.Equals(".mp3", StringComparison.OrdinalIgnoreCase),
             metadataService,
             globalRoots,

@@ -125,7 +125,7 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
             string? primaryArt = primarySeries.GetPreferredImageUrl(ImageEntityType.Backdrop, currentSettings.TmdbImageLanguage)
                 ?? tmdbMovie?.GetPreferredImageUrl(ImageEntityType.Backdrop, currentSettings.TmdbImageLanguage);
             var studios = CastHelper.GetStudioTags(primarySeries, metadataService);
-            string? tvdbThemeUrl = currentSettings.PlexThemeMusic && tmdbSeries?.GetCrossSourceID("tvdb", MetadataEntityType.Series) is { } tvdb ? $"https://tvthemes.plexapp.com/{tvdb}.mp3" : null;
+            string? tvdbThemeUrl = currentSettings.PlexThemeMusic ? PlexHelper.GetTvdbThemeUrl(tmdbSeries) : null;
             double? anilistRating = ResolveAniListRating(primarySeries);
             string? groupCollectionName = primarySeries.TopLevelGroupID > 0 ? GetGroupCollectionName(primarySeries.TopLevelGroupID) : null;
             return new SeriesContext(

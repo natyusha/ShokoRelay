@@ -6,16 +6,6 @@ public partial class CollectionService
 {
     #region Setup
 
-    /// <summary>Mappings between Plex metadata bundle <c>Uploads/</c> folders, cache prefixes, Plex delete element names, and report labels.</summary>
-    private static readonly (string UploadFolder, string CachePrefix, string PlexElement, string Label)[] s_collectionAssetMappings =
-    [
-        ("posters", "posters", "poster", "poster"),
-        ("art", "arts", "art", "backdrop"),
-        ("clearLogos", "clearLogos", "clearLogo", "logo"),
-        ("squareArt", "squareArts", "squareArt", "square art"),
-        ("themes", "themes", "theme", "theme"),
-    ];
-
     /// <summary>Result state of a single collection asset upload evaluation.</summary>
     private enum AssetUploadOutcome
     {
@@ -32,6 +22,11 @@ public partial class CollectionService
     #endregion
 
     #region Meta & Cache Helpers
+
+    /// <summary>Formats an NFO collection title override as a Plex sort title using the configured sort-title setting.</summary>
+    /// <param name="nfoTitle">The NFO title override, or <c>null</c>.</param>
+    /// <returns>The formatted sort title, or <c>null</c> when no override title is set.</returns>
+    private static string? FormatNfoSortTitle(string? nfoTitle) => !string.IsNullOrWhiteSpace(nfoTitle) ? (Settings.UseShokoSortTitles ? TextHelper.FormatShokoSortTitle(nfoTitle) : nfoTitle) : null;
 
     /// <summary>Resolves and uploads all configured artwork types for a standard or smart Plex collection.</summary>
     /// <param name="target">Target Plex library.</param>
@@ -75,47 +70,35 @@ public partial class CollectionService
     )
     {
         bool isMovieTarget = target.LibraryType == PlexLibraryType.Movie;
-        foreach (var (prefix, suffix, suffixes, label, defaultFallback) in PlexConstants.CollectionImageConfigs)
+        foreach (var assetConfig in PlexConstants.CollectionImageConfigs)
         {
-            if (posted != null && !posted.Add($"{postedKey}\0{prefix}"))
+            if (posted != null && !posted.Add($"{postedKey}\0{assetConfig.Prefix}"))
                 continue;
 
-            string? imagePath = isSmart
-                ? PlexHelper.FindCollectionImagePath(
-                    null,
-                    collectionName,
-                    collectionId,
-                    suffixes,
-                    metadataService,
-                    globalRoots,
-                    fileSystem,
-                    directoryFilesCache: directoryFilesCache,
-                    alternateName: alternateName,
-                    groupTitleKeys: groupTitleKeys
-                )
-                : GetCollectionImage(
-                    series!,
-                    collectionName,
-                    collectionId,
-                    suffix,
-                    suffixes,
-                    defaultFallback && Settings.CollectionImages,
-                    allowGroupPreferred: defaultFallback,
-                    seriesRootsCache: seriesRootsCache,
-                    directoryFilesCache: directoryFilesCache,
-                    alternateName: alternateName,
-                    groupTitleKeys: groupTitleKeys
-                );
+            string? imagePath = GetCollectionImage(
+                isSmart ? null : series,
+                collectionName,
+                collectionId,
+                assetConfig.Suffixes,
+                assetConfig.ImageType,
+                allowPrimarySeriesFallback: !isSmart && assetConfig.DefaultFallback && Settings.CollectionImages,
+                allowGroupPreferred: !isSmart && assetConfig.DefaultFallback,
+                globalRoots: globalRoots,
+                seriesRootsCache: seriesRootsCache,
+                directoryFilesCache: directoryFilesCache,
+                alternateName: alternateName,
+                groupTitleKeys: groupTitleKeys
+            );
 
-            bool plexHasPoster = prefix != "posters" || (plexCollection?.Thumb != null && !plexCollection.Thumb.Contains("/composite/", StringComparison.OrdinalIgnoreCase));
-            string cacheKey = isSmart ? $"{target.SectionId}|{PlexConstants.SmartCollectionPrefix}{collectionId}|{prefix}" : $"{target.SectionId}|{collectionId}|{prefix}";
+            bool plexHasPoster = assetConfig.Prefix != "posters" || (plexCollection?.Thumb != null && !plexCollection.Thumb.Contains("/composite/", StringComparison.OrdinalIgnoreCase));
+            string cacheKey = isSmart ? $"{target.SectionId}|{PlexConstants.SmartCollectionPrefix}{collectionId}|{assetConfig.Prefix}" : $"{target.SectionId}|{collectionId}|{assetConfig.Prefix}";
             var outcome = await TryUploadCollectionAssetAsync(
                     target,
                     collectionId,
                     isSmart && !string.IsNullOrEmpty(alternateName) ? alternateName : collectionName,
                     imagePath,
-                    prefix,
-                    isSmart ? $"custom {label}" : label,
+                    assetConfig.Prefix,
+                    isSmart ? $"custom {assetConfig.Label}" : assetConfig.Label,
                     cacheKey,
                     plexHasPoster,
                     isMovieTarget,
@@ -126,7 +109,7 @@ public partial class CollectionService
                     dryRun
                 )
                 .ConfigureAwait(false);
-            recordOutcome(outcome, label);
+            recordOutcome(outcome, assetConfig.Label);
         }
     }
 
@@ -153,86 +136,110 @@ public partial class CollectionService
         return cache;
     }
 
+    /// <summary>Parses a cache key formatted as <c>{sectionId}|{collectionId or sc+collectionId}|{prefix}</c>.</summary>
+    /// <param name="cacheKey">The raw cache key string.</param>
+    /// <param name="sectionId">Outputs the parsed Plex section identifier.</param>
+    /// <param name="collectionId">Outputs the parsed collection rating key stripped of any smart collection prefix.</param>
+    /// <returns><c>true</c> if the key matched the expected format; otherwise, <c>false</c>.</returns>
+    private static bool TryParseCacheKey(string cacheKey, out int sectionId, out string collectionId)
+    {
+        sectionId = 0;
+        collectionId = string.Empty;
+        var parts = cacheKey.Split('|');
+        if (parts.Length != 3 || !int.TryParse(parts[0], out sectionId))
+            return false;
+
+        collectionId = parts[1].StartsWith(PlexConstants.SmartCollectionPrefix, StringComparison.OrdinalIgnoreCase) ? parts[1][PlexConstants.SmartCollectionPrefix.Length..] : parts[1];
+        return true;
+    }
+
+    /// <summary>Removes cache entries matching the supplied filter predicate.</summary>
+    /// <param name="cache">The upload cache dictionary.</param>
+    /// <param name="shouldRemove">Predicate receiving parsed <c>(sectionId, collectionId)</c> pairs and returning <c>true</c> to remove the entry.</param>
+    /// <returns><c>true</c> if any entries were removed; otherwise, <c>false</c>.</returns>
+    private static bool RemoveCacheKeys(Dictionary<string, string> cache, Func<int, string, bool> shouldRemove)
+    {
+        var staleKeys = cache.Keys.Where(cacheKey => TryParseCacheKey(cacheKey, out int sectionId, out string collectionId) && shouldRemove(sectionId, collectionId)).ToList();
+        foreach (var key in staleKeys)
+            cache.Remove(key);
+        return staleKeys.Count > 0;
+    }
+
     /// <summary>Removes cache entries belonging to Plex library sections no longer configured.</summary>
     /// <param name="cache">The upload cache dictionary.</param>
     /// <param name="targets">Active Plex library targets.</param>
     /// <returns><c>true</c> if any entries were removed; otherwise, <c>false</c>.</returns>
     private static bool PruneStaleSectionCacheKeys(Dictionary<string, string> cache, IReadOnlyList<PlexLibraryTarget> targets)
     {
-        var validSectionIds = new HashSet<string>(targets.Select(target => target.SectionId.ToString()));
-        var staleKeys = cache.Keys.Where(cacheKey => cacheKey.IndexOf('|') is int index && index > 0 && !validSectionIds.Contains(cacheKey[..index])).ToList();
-        foreach (var key in staleKeys)
-            cache.Remove(key);
-        return staleKeys.Count > 0;
+        var validSectionIds = targets.Select(static target => target.SectionId).ToHashSet();
+        return RemoveCacheKeys(cache, (sectionId, _) => !validSectionIds.Contains(sectionId));
     }
 
-    /// <summary>Prunes stale collection artwork files inside Plex's local metadata directory, keeping only the newest upload per type.</summary>
-    /// <param name="targets">Configured Plex library targets.</param>
+    /// <summary>Prunes stale collection artwork and theme files inside Plex's local metadata directory for a single target library, keeping only the newest upload per type.</summary>
+    /// <param name="target">Target Plex library.</param>
+    /// <param name="collections">Pre-fetched collection items for the target library.</param>
+    /// <param name="preloadedMetadata">Optional pre-fetched full collection metadata keyed by rating key.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A task representing the pruning operation.</returns>
-    private async Task PrunePlexCollectionImagesAsync(IReadOnlyList<PlexLibraryTarget> targets, CancellationToken cancellationToken)
+    /// <returns>The count of stale asset files deleted.</returns>
+    private async Task<int> PrunePlexCollectionAssetsAsync(
+        PlexLibraryTarget target,
+        IReadOnlyList<PlexMetadataItem> collections,
+        Dictionary<int, PlexMetadataItem>? preloadedMetadata,
+        CancellationToken cancellationToken
+    )
     {
-        logger.LogInformation("CollectionService: Scanning Plex data directory for old collection images to prune...");
+        if (collections.Count == 0)
+            return 0;
+
         int deletedCount = 0;
-        var subFolders = new[] { "posters", "art", "clearLogos", "squareArt", "themes" }; // 'Art' / 'squareArt' are NOT plural like the upload endpoints
-
-        foreach (var target in targets)
+        Dictionary<int, PlexMetadataItem>? fullCollections = preloadedMetadata;
+        if (fullCollections == null)
         {
-            List<PlexMetadataItem> collections;
-            try
-            {
-                collections = await plexClient.GetSectionCollectionsAsync(target, cancellationToken).ConfigureAwait(false) ?? [];
-            }
-            catch (Exception exception) when (PlexClient.IsNetworkOrTimeoutError(exception, cancellationToken))
-            {
-                logger.LogWarning("CollectionService: Skipping image prune for library '{Title}' on {ServerName} -> {Error}", target.Title, target.ServerName, PlexClient.FormatNetworkError(exception));
-                continue;
-            }
-
             List<int> themeLookupIds = [];
             foreach (var collection in collections)
                 if (int.TryParse(collection.RatingKey, out int collectionId) && string.IsNullOrEmpty(collection.Theme))
                     themeLookupIds.Add(collectionId);
-            Dictionary<int, PlexMetadataItem>? fullCollections =
-                themeLookupIds.Count > 0 ? await plexCollections.GetCollectionMetadataMapAsync(themeLookupIds, target, cancellationToken).ConfigureAwait(false) : null;
+            if (themeLookupIds.Count > 0)
+                fullCollections = await plexCollections.GetCollectionMetadataMapAsync(themeLookupIds, target, cancellationToken).ConfigureAwait(false);
+        }
 
-            foreach (var collection in collections)
+        foreach (var collection in collections)
+        {
+            var metaDir = collection.GetMetadataDirectory();
+            if (string.IsNullOrEmpty(metaDir))
+                continue;
+
+            string? resolvedTheme =
+                !string.IsNullOrEmpty(collection.Theme) ? collection.Theme
+                : int.TryParse(collection.RatingKey, out int collectionId) && fullCollections != null && fullCollections.TryGetValue(collectionId, out var fullItem) ? fullItem.Theme
+                : null;
+
+            foreach (var assetConfig in PlexConstants.CollectionMetadataConfigs)
             {
-                var metaDir = collection.GetMetadataDirectory();
-                if (string.IsNullOrEmpty(metaDir))
+                string uploadsPath = Path.Combine(Settings.Advanced.PlexMetadataPath, metaDir, "Uploads", assetConfig.UploadFolder);
+                if (!fileSystem.DirectoryExists(uploadsPath))
                     continue;
 
-                string? resolvedTheme =
-                    !string.IsNullOrEmpty(collection.Theme) ? collection.Theme
-                    : int.TryParse(collection.RatingKey, out int collectionId) && fullCollections != null && fullCollections.TryGetValue(collectionId, out var fullItem) ? fullItem.Theme
-                    : null;
-
-                foreach (var folder in subFolders)
+                try
                 {
-                    string imagesPath = Path.Combine(Settings.Advanced.PlexMetadataPath, metaDir, "Uploads", folder);
-                    if (!fileSystem.DirectoryExists(imagesPath))
-                        continue;
-
-                    try
-                    {
-                        var files = fileSystem.GetFileEntries(imagesPath, cancellationToken: cancellationToken).OrderBy(entry => entry.FileStat?.LastWriteTime ?? DateTime.MinValue).ToList();
-                        var filesToDelete = folder == "themes" && string.IsNullOrEmpty(resolvedTheme) ? files : (files.Count > 1 ? files.SkipLast(1) : []);
-                        foreach (var file in filesToDelete)
-                            try
-                            {
-                                fileSystem.DeleteFile(file.Path);
-                                deletedCount++;
-                            }
-                            catch { }
-                    }
-                    catch (Exception exception)
-                    {
-                        logger.LogWarning(exception, "CollectionService: Failed to prune {Folder} for collection '{Title}'", folder, collection.Title);
-                    }
+                    var files = fileSystem.GetFileEntries(uploadsPath, cancellationToken: cancellationToken).OrderBy(entry => entry.FileStat?.LastWriteTime ?? DateTime.MinValue).ToList();
+                    var filesToDelete = assetConfig.Prefix == "themes" && string.IsNullOrEmpty(resolvedTheme) ? files : (files.Count > 1 ? files.SkipLast(1) : []);
+                    foreach (var file in filesToDelete)
+                        try
+                        {
+                            fileSystem.DeleteFile(file.Path);
+                            deletedCount++;
+                        }
+                        catch { }
+                }
+                catch (Exception exception)
+                {
+                    logger.LogWarning(exception, "CollectionService: Failed to prune {Folder} for collection '{Title}'", assetConfig.UploadFolder, collection.Title);
                 }
             }
         }
-        logger.LogInformation("CollectionService: Finished pruning. Deleted {DeletedCount} stale collection images.", deletedCount);
+
+        return deletedCount;
     }
 
     /// <summary>Removes cache entries for collections that no longer exist in the target Plex section.</summary>
@@ -240,75 +247,55 @@ public partial class CollectionService
     /// <param name="sectionId">The Plex section identifier.</param>
     /// <param name="collectionRatingKeyMap">Active collections in the section keyed by rating key.</param>
     /// <returns><c>true</c> if any entries were removed; otherwise, <c>false</c>.</returns>
-    private static bool PruneStaleCollectionCacheKeys(Dictionary<string, string> cache, int sectionId, Dictionary<string, PlexMetadataItem> collectionRatingKeyMap)
-    {
-        string targetPrefix = $"{sectionId}|";
-        var staleKeys = cache
-            .Keys.Where(cacheKey =>
-                cacheKey.StartsWith(targetPrefix, StringComparison.Ordinal)
-                && cacheKey.Split('|') is { Length: 3 } parts
-                && !collectionRatingKeyMap.ContainsKey(
-                    parts[1].StartsWith(PlexConstants.SmartCollectionPrefix, StringComparison.OrdinalIgnoreCase) ? parts[1][PlexConstants.SmartCollectionPrefix.Length..] : parts[1]
-                )
-            )
-            .ToList();
+    private static bool PruneStaleCollectionCacheKeys(Dictionary<string, string> cache, int sectionId, Dictionary<string, PlexMetadataItem> collectionRatingKeyMap) =>
+        RemoveCacheKeys(cache, (keySectionId, collectionId) => keySectionId == sectionId && !collectionRatingKeyMap.ContainsKey(collectionId));
 
-        foreach (var key in staleKeys)
-            cache.Remove(key);
-        return staleKeys.Count > 0;
-    }
-
-    /// <summary>Build a filesystem path for a collection image (poster, logo, or backdrop).</summary>
-    /// <param name="series">The Shoko series metadata.</param>
+    /// <summary>Build a filesystem path for a collection image (poster, logo, backdrop, or square art).</summary>
+    /// <param name="series">Optional Shoko series metadata for fallback lookup, or <c>null</c> for smart collections.</param>
     /// <param name="collectionName">Collection name.</param>
     /// <param name="collectionId">Collection ID.</param>
-    /// <param name="suffix">Optional image type suffix (e.g. -logo, -backdrop, -square).</param>
     /// <param name="suffixes">The prioritized array of all allowed local filename suffixes.</param>
+    /// <param name="imageType">The matching Shoko <see cref="ImageEntityType"/> for fallback lookups, or <c>null</c>.</param>
     /// <param name="allowPrimarySeriesFallback">Whether to use primary series poster as fallback.</param>
     /// <param name="allowGroupPreferred">Whether to use a preferred image explicitly configured on the Shoko group before falling back to the primary series.</param>
+    /// <param name="globalRoots">Optional pre-resolved list of active VFS root directories.</param>
     /// <param name="seriesRootsCache">Optional per-run cache mapping series IDs to their resolved import roots.</param>
     /// <param name="directoryFilesCache">Optional per-run cache mapping collection metadata directories to their file paths.</param>
     /// <param name="alternateName">Optional alternate collection title.</param>
     /// <param name="groupTitleKeys">Optional pre-computed set of normalized Shoko group titles.</param>
     /// <returns>Local filesystem path string or null.</returns>
     private string? GetCollectionImage(
-        IShokoSeries series,
+        IShokoSeries? series,
         string collectionName,
         int collectionId,
-        string suffix,
         string[] suffixes,
+        ImageEntityType? imageType,
         bool allowPrimarySeriesFallback = true,
         bool allowGroupPreferred = true,
+        IReadOnlyList<string>? globalRoots = null,
         IDictionary<int, IReadOnlyList<string>>? seriesRootsCache = null,
         IDictionary<string, string[]>? directoryFilesCache = null,
         string? alternateName = null,
         IReadOnlySet<string>? groupTitleKeys = null
     )
     {
-        if (series == null)
-            return null;
         var posterPath = PlexHelper.FindCollectionImagePath(
             series,
             collectionName,
             collectionId,
             suffixes,
             metadataService,
-            fileSystem: fileSystem,
-            seriesRootsCache: seriesRootsCache,
-            directoryFilesCache: directoryFilesCache,
-            alternateName: alternateName,
-            groupTitleKeys: groupTitleKeys
+            globalRoots,
+            fileSystem,
+            seriesRootsCache,
+            directoryFilesCache,
+            alternateName,
+            groupTitleKeys
         );
         if (!string.IsNullOrWhiteSpace(posterPath))
             return posterPath;
 
-        ImageEntityType? imageType =
-            suffix is "-logo" or "-clearlogo" ? ImageEntityType.Logo
-            : suffix is "-art" or "-backdrop" or "-background" or "-fanart" ? ImageEntityType.Backdrop
-            : suffix is "" or "-folder" or "-poster" or "-show" ? ImageEntityType.Primary
-            : null;
-
-        if (!imageType.HasValue || (!allowGroupPreferred && !allowPrimarySeriesFallback))
+        if (series == null || !imageType.HasValue || (!allowGroupPreferred && !allowPrimarySeriesFallback))
             return null;
 
         var group = metadataService.GetShokoGroupByID(series.TopLevelGroupID);
@@ -449,7 +436,8 @@ public partial class CollectionService
         int lockedFieldsSkipped = 0;
         bool hadLockedField = false;
         bool cacheModified = false;
-        bool hasMetadataUpdate = updateTitle != null || updateSortTitle != null || updateSummary != null || updateContentRating != null;
+        bool hasStaleContentRating = updateContentRating == null && (!string.IsNullOrEmpty(preloadedFullMetadata?.ContentRating) || !string.IsNullOrEmpty(plexCollection?.ContentRating));
+        bool hasMetadataUpdate = updateTitle != null || updateSortTitle != null || updateSummary != null || updateContentRating != null || hasStaleContentRating;
         bool needsThemeCheck = !string.IsNullOrEmpty(themePath) || !string.IsNullOrEmpty(fallbackThemeUrl) || cache.ContainsKey(themeCacheKey);
 
         PlexMetadataItem? fullMetadata = preloadedFullMetadata;
@@ -633,12 +621,12 @@ public partial class CollectionService
                     string keyId = isSmart ? $"{PlexConstants.SmartCollectionPrefix}{collectionId}" : collectionId.ToString();
                     string? metaDir = collection.GetMetadataDirectory();
 
-                    foreach (var (uploadFolder, cachePrefix, plexElement, label) in s_collectionAssetMappings)
+                    foreach (var assetConfig in PlexConstants.CollectionMetadataConfigs)
                     {
                         int filesRemovedForType = 0;
                         if (!string.IsNullOrEmpty(metaDir))
                         {
-                            string uploadsPath = Path.Combine(Settings.Advanced.PlexMetadataPath, metaDir, "Uploads", uploadFolder);
+                            string uploadsPath = Path.Combine(Settings.Advanced.PlexMetadataPath, metaDir, "Uploads", assetConfig.UploadFolder);
                             if (fileSystem.DirectoryExists(uploadsPath))
                                 try
                                 {
@@ -652,12 +640,12 @@ public partial class CollectionService
                                 catch (Exception exception) when (exception is not OperationCanceledException)
                                 {
                                     errors++;
-                                    errorsList.Add($"[{target.Title}] Failed to delete {uploadFolder} for '{collectionTitle}': {exception.Message}");
-                                    logger.LogWarning(exception, "CollectionService: Failed to delete {Folder} for collection '{Title}'", uploadFolder, collectionTitle);
+                                    errorsList.Add($"[{target.Title}] Failed to delete {assetConfig.UploadFolder} for '{collectionTitle}': {exception.Message}");
+                                    logger.LogWarning(exception, "CollectionService: Failed to delete {Folder} for collection '{Title}'", assetConfig.UploadFolder, collectionTitle);
                                 }
                         }
 
-                        string cacheKey = $"{target.SectionId}|{keyId}|{cachePrefix}";
+                        string cacheKey = $"{target.SectionId}|{keyId}|{assetConfig.Prefix}";
                         bool hasCacheEntry = cache.ContainsKey(cacheKey);
                         if (hasCacheEntry)
                         {
@@ -672,19 +660,20 @@ public partial class CollectionService
                         if (filesRemovedForType == 0 && !hasCacheEntry)
                             continue;
 
-                        if (uploadFolder == "themes")
+                        bool isTheme = assetConfig.Prefix == "themes";
+                        if (isTheme)
                             themesDeleted += filesRemovedForType;
                         else
                             imagesDeleted += filesRemovedForType;
 
                         if (!dryRun)
-                            if (uploadFolder == "themes")
+                            if (isTheme)
                                 await plexCollections.DeleteCollectionThemeAsync(collectionId, target, cancellationToken).ConfigureAwait(false);
                             else
-                                await plexCollections.DeleteCollectionArtworkAsync(collectionId, plexElement, target, cancellationToken).ConfigureAwait(false);
+                                await plexCollections.DeleteCollectionArtworkAsync(collectionId, assetConfig.PlexElement, target, cancellationToken).ConfigureAwait(false);
 
-                        deletedDetails.Add(new CollectionAssetDeletionDetail(target.Title, isMovieTarget, label, collectionTitle, collectionId, filesRemovedForType));
-                        logger.LogInformation("CollectionService: {Prefix}Removed {Label} ({Count} file(s)) for collection -> {Collection}", logPrefix, label, filesRemovedForType, collectionTitle);
+                        deletedDetails.Add(new CollectionAssetDeletionDetail(target.Title, isMovieTarget, assetConfig.Label, collectionTitle, collectionId, filesRemovedForType));
+                        logger.LogInformation("CollectionService: {Prefix}Removed {Label} ({Count} file(s)) for collection -> {Collection}", logPrefix, assetConfig.Label, filesRemovedForType, collectionTitle);
                     }
                 }
             }

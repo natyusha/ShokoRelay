@@ -160,22 +160,38 @@ public static class PlexConstants
 
     #region Collection Assets
 
-    /// <summary>Represents a configuration for a specific collection artwork type.</summary>
-    /// <param name="Prefix">The Plex metadata sub-endpoint (e.g. posters, arts, clearLogos, squareArts).</param>
-    /// <param name="Suffix">The representative hyphenated suffix used in the URL.</param>
+    /// <summary>Represents a configuration for a specific collection metadata asset type (artwork or theme audio).</summary>
+    /// <param name="Prefix">The Plex metadata upload sub-endpoint and cache key prefix (e.g. posters, arts, clearLogos, squareArts, themes).</param>
+    /// <param name="UploadFolder">The Plex metadata bundle <c>Uploads/</c> subfolder name (e.g. posters, art, clearLogos, squareArt, themes).</param>
+    /// <param name="PlexElement">The Plex metadata element name used for deletion (e.g. poster, art, clearLogo, squareArt, theme).</param>
+    /// <param name="Suffix">The representative hyphenated suffix used in URLs.</param>
     /// <param name="Suffixes">The prioritized array of all allowed local filename suffixes.</param>
-    /// <param name="Label">The diagnostic label for logging.</param>
+    /// <param name="Label">The diagnostic label for logging and reports.</param>
     /// <param name="DefaultFallback">Whether Shoko fallback images are allowed for this type.</param>
-    public sealed record CollectionImageConfig(string Prefix, string Suffix, string[] Suffixes, string Label, bool DefaultFallback);
+    /// <param name="ImageType">The matching Shoko <see cref="ImageEntityType"/> for artwork fallback lookups, or <c>null</c> when not applicable.</param>
+    public sealed record CollectionMetadataConfig(
+        string Prefix,
+        string UploadFolder,
+        string PlexElement,
+        string Suffix,
+        string[] Suffixes,
+        string Label,
+        bool DefaultFallback,
+        ImageEntityType? ImageType = null
+    );
 
-    /// <summary>The global prioritized list of supported collection artwork configurations.</summary>
-    public static readonly IReadOnlyList<CollectionImageConfig> CollectionImageConfigs =
+    /// <summary>The global prioritized list of supported collection artwork and theme metadata asset configurations.</summary>
+    public static readonly IReadOnlyList<CollectionMetadataConfig> CollectionMetadataConfigs =
     [
-        new("posters", "", ["-folder", "-poster", "-show", ""], "poster", true),
-        new("arts", "-backdrop", ["-art", "-backdrop", "-background", "-fanart"], "backdrop", true),
-        new("clearLogos", "-logo", ["-clearlogo", "-logo"], "logo", true),
-        new("squareArts", "-square", ["-square", "-squareArt", "-backgroundSquare"], "square art", false),
+        new("posters", "posters", "poster", "", ["-folder", "-poster", "-show", ""], "poster", true, ImageEntityType.Primary),
+        new("arts", "art", "art", "-backdrop", ["-art", "-backdrop", "-background", "-fanart"], "backdrop", true, ImageEntityType.Backdrop),
+        new("clearLogos", "clearLogos", "clearLogo", "-logo", ["-clearlogo", "-logo"], "logo", true, ImageEntityType.Logo),
+        new("squareArts", "squareArt", "squareArt", "-square", ["-square", "-squareArt", "-backgroundSquare"], "square art", false),
+        new("themes", "themes", "theme", "-theme", ["-theme", ""], "theme", false), // Partially custom: audio (.mp3) is handled separately from artwork uploads and breakdown reports
     ];
+
+    /// <summary>The global prioritized list of supported collection artwork configurations (excluding theme audio).</summary>
+    public static readonly IReadOnlyList<CollectionMetadataConfig> CollectionImageConfigs = [.. CollectionMetadataConfigs.Where(static config => config.Prefix != "themes")];
 
     #endregion
 }

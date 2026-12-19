@@ -98,15 +98,24 @@ public partial class CollectionService(
             string cachePath = Path.Combine(configProvider.CacheDirectory, ShokoRelayConstants.FilePlexCollectionsCache);
             var cache = LoadUploadCache(cachePath);
             bool cacheModified = !dryRun && PruneStaleSectionCacheKeys(cache, targets);
+            bool canPrunePlexMetadata = !dryRun && clean && !string.IsNullOrWhiteSpace(Settings.Advanced.PlexMetadataPath) && fileSystem.DirectoryExists(Settings.Advanced.PlexMetadataPath);
+            int prunedAssetCount = 0;
 
-            if (!dryRun && clean && !string.IsNullOrWhiteSpace(Settings.Advanced.PlexMetadataPath) && fileSystem.DirectoryExists(Settings.Advanced.PlexMetadataPath))
+            if (canPrunePlexMetadata)
             {
                 progress?.Report(2);
-                await PrunePlexCollectionImagesAsync(targets, cancellationToken).ConfigureAwait(false);
+                logger.LogInformation("CollectionService: Scanning Plex data directory for old collection assets to prune...");
             }
 
             var targetStages = progress?.Slice(5m, 90m).InStages([.. Enumerable.Repeat(1m, Math.Max(1, targets.Count))]);
             targetStages?.Report(0);
+
+            PlexHelper.CollectionNfoData? LoadCollectionNfo(IShokoSeries targetSeries, string baseName, int groupId) =>
+                PlexHelper.ParseCollectionNfo(
+                    PlexHelper.FindCollectionNfoPath(targetSeries, baseName, groupId, metadataService, globalRoots, fileSystem, seriesRootsCache, directoryFilesCache, groupTitleKeys),
+                    fileSystem,
+                    logger
+                );
 
             foreach (var target in targets)
             {
@@ -127,53 +136,35 @@ public partial class CollectionService(
 
                 void RecordUploadOutcome(AssetUploadOutcome uploadOutcome, string assetLabel)
                 {
-                    if (assetLabel == "theme")
-                    {
-                        if (uploadOutcome == AssetUploadOutcome.Uploaded)
-                        {
-                            themesUploaded++;
-                            targetThemesUploaded++;
-                            if (!dryRun)
-                                cacheModified = true;
-                        }
-                        else if (uploadOutcome == AssetUploadOutcome.Skipped)
-                        {
-                            themesAlreadyUploaded++;
-                            targetThemesAlreadyUploaded++;
-                        }
+                    if (uploadOutcome == AssetUploadOutcome.None)
                         return;
-                    }
 
-                    if (assetLabel == "themeUrl")
-                    {
-                        if (uploadOutcome == AssetUploadOutcome.Uploaded)
-                        {
-                            themeUrlsAttempted++;
-                            targetThemeUrlsAttempted++;
-                            if (!dryRun)
-                                cacheModified = true;
-                        }
-                        else if (uploadOutcome == AssetUploadOutcome.Skipped)
-                        {
-                            themeUrlsAlreadyApplied++;
-                            targetThemeUrlsAlreadyApplied++;
-                        }
-                        return;
-                    }
+                    bool isUploaded = uploadOutcome == AssetUploadOutcome.Uploaded;
+                    if (isUploaded && !dryRun)
+                        cacheModified = true;
 
-                    if (uploadOutcome == AssetUploadOutcome.Uploaded)
+                    switch (assetLabel, isUploaded)
                     {
-                        uploaded++;
-                        targetUploaded++;
-                        uploadedByType[assetLabel] = uploadedByType.GetValueOrDefault(assetLabel, 0) + 1;
-                        if (!dryRun)
-                            cacheModified = true;
-                    }
-                    else if (uploadOutcome == AssetUploadOutcome.Skipped)
-                    {
-                        alreadyUploaded++;
-                        targetAlreadyUploaded++;
-                        alreadyUploadedByType[assetLabel] = alreadyUploadedByType.GetValueOrDefault(assetLabel, 0) + 1;
+                        case ("theme", true):
+                            (themesUploaded, targetThemesUploaded) = (themesUploaded + 1, targetThemesUploaded + 1);
+                            break;
+                        case ("theme", false):
+                            (themesAlreadyUploaded, targetThemesAlreadyUploaded) = (themesAlreadyUploaded + 1, targetThemesAlreadyUploaded + 1);
+                            break;
+                        case ("themeUrl", true):
+                            (themeUrlsAttempted, targetThemeUrlsAttempted) = (themeUrlsAttempted + 1, targetThemeUrlsAttempted + 1);
+                            break;
+                        case ("themeUrl", false):
+                            (themeUrlsAlreadyApplied, targetThemeUrlsAlreadyApplied) = (themeUrlsAlreadyApplied + 1, targetThemeUrlsAlreadyApplied + 1);
+                            break;
+                        case (_, true):
+                            (uploaded, targetUploaded) = (uploaded + 1, targetUploaded + 1);
+                            uploadedByType[assetLabel] = uploadedByType.GetValueOrDefault(assetLabel, 0) + 1;
+                            break;
+                        default:
+                            (alreadyUploaded, targetAlreadyUploaded) = (alreadyUploaded + 1, targetAlreadyUploaded + 1);
+                            alreadyUploadedByType[assetLabel] = alreadyUploadedByType.GetValueOrDefault(assetLabel, 0) + 1;
+                            break;
                     }
                 }
 
@@ -229,6 +220,9 @@ public partial class CollectionService(
                 Dictionary<int, PlexMetadataItem>? metadataByCollection =
                     allowedIds == null && collectionIdMap.Count > 0 ? await plexCollections.GetCollectionMetadataMapAsync(collectionIdMap.Values, target, cancellationToken).ConfigureAwait(false) : null;
 
+                if (canPrunePlexMetadata)
+                    prunedAssetCount += await PrunePlexCollectionAssetsAsync(target, collections, metadataByCollection, cancellationToken).ConfigureAwait(false);
+
                 if (!dryRun && collections.Count > 0 && PruneStaleCollectionCacheKeys(cache, target.SectionId, collectionRatingKeyMap))
                     cacheModified = true;
 
@@ -248,22 +242,7 @@ public partial class CollectionService(
                             string? baseGroupName = plexMetadata.GetGroupCollectionName(targetSeries.TopLevelGroupID, applyNfoOverride: false);
                             var group = metadataService.GetShokoGroupByID(targetSeries.TopLevelGroupID);
                             var primarySeries = TextHelper.ResolvePrimarySeries(group) ?? targetSeries;
-                            PlexHelper.CollectionNfoData? nfo = null;
-                            if (!string.IsNullOrEmpty(baseGroupName))
-                            {
-                                string? nfoPath = PlexHelper.FindCollectionNfoPath(
-                                    primarySeries,
-                                    baseGroupName,
-                                    targetSeries.TopLevelGroupID,
-                                    metadataService,
-                                    globalRoots,
-                                    fileSystem,
-                                    seriesRootsCache,
-                                    directoryFilesCache,
-                                    groupTitleKeys
-                                );
-                                nfo = PlexHelper.ParseCollectionNfo(nfoPath, fileSystem, logger);
-                            }
+                            PlexHelper.CollectionNfoData? nfo = !string.IsNullOrEmpty(baseGroupName) ? LoadCollectionNfo(primarySeries, baseGroupName, targetSeries.TopLevelGroupID) : null;
                             string? effectiveName = !string.IsNullOrEmpty(baseGroupName) ? (nfo?.Title ?? baseGroupName) : null;
                             groupCollectionInfoCache[targetSeries.TopLevelGroupID] = cachedInfo = (baseGroupName, effectiveName, nfo, group, primarySeries);
                         }
@@ -277,8 +256,7 @@ public partial class CollectionService(
                             standaloneMovieNameCache[targetSeries.LocalID] = movieCollectionName = plexMetadata.GetStandaloneMovieCollectionName(targetSeries, applyNfoOverride: false);
                         if (!string.IsNullOrEmpty(movieCollectionName))
                         {
-                            string? nfoPath = PlexHelper.FindCollectionNfoPath(targetSeries, movieCollectionName, 0, metadataService, globalRoots, fileSystem, seriesRootsCache, directoryFilesCache);
-                            var nfo = PlexHelper.ParseCollectionNfo(nfoPath, fileSystem, logger);
+                            var nfo = LoadCollectionNfo(targetSeries, movieCollectionName, 0);
                             return (movieCollectionName, nfo?.Title ?? movieCollectionName, nfo, null, targetSeries);
                         }
                     }
@@ -329,6 +307,7 @@ public partial class CollectionService(
                         var series = metadataService.GetShokoSeriesByID(seriesId.Value);
                         var (baseCollectionName, collectionName, nfoData, group, primarySeries) = ResolveSeriesCollectionInfo(series);
                         var effectivePrimarySeries = primarySeries ?? series;
+                        int? resolvedCollectionId = null;
 
                         logger.LogTrace("CollectionService: Processing series -> {Title} [{SeriesId}] (RatingKey: {RatingKey})", series?.GetDisplayTitle() ?? "Unknown", seriesId.Value, item.RatingKey);
 
@@ -366,7 +345,7 @@ public partial class CollectionService(
                             if (!string.IsNullOrEmpty(collectionName) && !alreadyHasCorrect)
                             {
                                 // Ensure the collection item exists in Plex before assigning tags so Plex attaches to it rather than racing duplicate creation
-                                await ResolveCollectionIdAsync(collectionName).ConfigureAwait(false);
+                                resolvedCollectionId = await ResolveCollectionIdAsync(collectionName).ConfigureAwait(false);
 
                                 int tagIndex = Math.Max(0, currentPlexCollections.Count - removedCount);
                                 bool assignmentOk =
@@ -397,7 +376,7 @@ public partial class CollectionService(
                         // Always handle standard poster, NFO, and theme application
                         if (!string.IsNullOrEmpty(collectionName))
                         {
-                            int collectionId = await ResolveCollectionIdAsync(collectionName).ConfigureAwait(false);
+                            int collectionId = resolvedCollectionId ?? await ResolveCollectionIdAsync(collectionName).ConfigureAwait(false);
                             if (collectionId > 0 || dryRun)
                             {
                                 string postedKey = collectionId > 0 ? collectionId.ToString() : collectionName;
@@ -417,11 +396,8 @@ public partial class CollectionService(
 
                                     string? updateTitle = effectivePrimarySeries != null ? collectionName : null;
                                     string? updateSort =
-                                        effectivePrimarySeries == null ? null
-                                        : nfoData?.Title != null ? (Settings.UseShokoSortTitles ? TextHelper.FormatShokoSortTitle(collectionName) : collectionName)
-                                        : TextHelper.ResolveCollectionSortTitle(group, effectivePrimarySeries, collectionName);
+                                        effectivePrimarySeries == null ? null : (FormatNfoSortTitle(nfoData?.Title) ?? TextHelper.ResolveCollectionSortTitle(group, effectivePrimarySeries, collectionName));
                                     string? updateSummary = null;
-                                    string? updateContentRating = null;
                                     if (effectivePrimarySeries != null)
                                     {
                                         var tmdbSeries = effectivePrimarySeries.GetLinkedSeries(MetadataSource.TMDB).FirstOrDefault();
@@ -432,7 +408,6 @@ public partial class CollectionService(
                                                     ? TextHelper.ResolveCollectionDescription(group, effectivePrimarySeries)
                                                     : TextHelper.GetSanitizedDescription(effectivePrimarySeries, tmdbMovie, tmdbSeries)
                                             );
-                                        updateContentRating = nfoData?.ContentRating ?? (!string.IsNullOrEmpty(plexCollection?.ContentRating) ? string.Empty : null);
                                     }
 
                                     string? themePath = PlexHelper.FindCollectionThemePath(
@@ -451,11 +426,8 @@ public partial class CollectionService(
                                         themePath = PlexHelper.FindSeriesThemePath(effectivePrimarySeries, metadataService, fileSystem);
 
                                     string? fallbackThemeUrl =
-                                        string.IsNullOrEmpty(themePath)
-                                        && Settings.CollectionThemes
-                                        && Settings.PlexThemeMusic
-                                        && effectivePrimarySeries?.GetLinkedSeries(MetadataSource.TMDB).FirstOrDefault()?.GetCrossSourceID("tvdb", MetadataEntityType.Series) is { Length: > 0 } tvdbId
-                                            ? $"https://tvthemes.plexapp.com/{tvdbId}.mp3"
+                                        string.IsNullOrEmpty(themePath) && Settings.CollectionThemes && Settings.PlexThemeMusic
+                                            ? PlexHelper.GetTvdbThemeUrl(effectivePrimarySeries?.GetLinkedSeries(MetadataSource.TMDB).FirstOrDefault())
                                             : null;
 
                                     var syncOutcome = await SyncCollectionMetadataAndThemeAsync(
@@ -467,7 +439,7 @@ public partial class CollectionService(
                                             updateTitle,
                                             updateSort,
                                             updateSummary,
-                                            updateContentRating,
+                                            nfoData?.ContentRating,
                                             themePath,
                                             fallbackThemeUrl,
                                             $"{target.SectionId}|{collectionId}|themes",
@@ -546,8 +518,6 @@ public partial class CollectionService(
                                 alternateName: smartAlternateName,
                                 groupTitleKeys: groupTitleKeys
                             );
-                            string? smartSort = smartNfo?.Title != null ? (Settings.UseShokoSortTitles ? TextHelper.FormatShokoSortTitle(smartNfo.Title) : smartNfo.Title) : null;
-                            string? smartContentRating = smartNfo?.ContentRating ?? (!string.IsNullOrEmpty(collection.ContentRating) ? string.Empty : null);
 
                             var smartOutcome = await SyncCollectionMetadataAndThemeAsync(
                                     target,
@@ -556,9 +526,9 @@ public partial class CollectionService(
                                     collection,
                                     isSmart: true,
                                     smartNfo?.Title,
-                                    smartSort,
+                                    FormatNfoSortTitle(smartNfo?.Title),
                                     smartNfo?.Summary,
-                                    smartContentRating,
+                                    smartNfo?.ContentRating,
                                     smartThemePath,
                                     fallbackThemeUrl: null,
                                     $"{target.SectionId}|{PlexConstants.SmartCollectionPrefix}{collectionId}|themes",
@@ -622,6 +592,9 @@ public partial class CollectionService(
                 targetStages?.NextStage();
             }
 
+            if (canPrunePlexMetadata)
+                logger.LogInformation("CollectionService: Finished pruning. Deleted {DeletedCount} stale collection assets.", prunedAssetCount);
+
             var deletedList = !applyAssignment ? [] : await plexCollections.DeleteEmptyCollectionsForTargetsAsync(targets, dryRun, dryRun ? collectionsByTarget : null, cancellationToken).ConfigureAwait(false);
 
             if (deletedList.Count > 0)
@@ -637,19 +610,11 @@ public partial class CollectionService(
                 }
 
                 if (!dryRun)
-                    foreach (var deletion in deletedList)
-                    foreach (
-                        var cacheKey in cache
-                            .Keys.Where(key =>
-                                key.StartsWith($"{deletion.SectionId}|{deletion.RatingKey}|", StringComparison.Ordinal)
-                                || key.StartsWith($"{deletion.SectionId}|{PlexConstants.SmartCollectionPrefix}{deletion.RatingKey}|", StringComparison.Ordinal)
-                            )
-                            .ToList()
-                    )
-                    {
-                        cache.Remove(cacheKey);
+                {
+                    var deletedKeys = deletedList.Select(static deletion => (deletion.SectionId, deletion.RatingKey.ToString())).ToHashSet();
+                    if (RemoveCacheKeys(cache, (sectionId, collectionId) => deletedKeys.Contains((sectionId, collectionId))))
                         cacheModified = true;
-                    }
+                }
             }
 
             if (!dryRun && cacheModified)
