@@ -42,7 +42,110 @@ public static class ContentRatingHelper
     /// <param name="series">The Shoko series metadata.</param>
     /// <param name="fallbackRatings">Optional entity containing TMDB content ratings (e.g. TMDB series, movie, or season).</param>
     /// <returns>A tuple of (Rating, IsAdult).</returns>
-    public static (string? Rating, bool IsAdult) GetContentRatingAndAdult(ISeries? series, IWithContentRatings? fallbackRatings = null)
+    public static (string? Rating, bool IsAdult) GetContentRatingAndAdult(ISeries? series, IWithContentRatings? fallbackRatings = null) =>
+        TryGetAssumedOrRestrictedRating(series, out var assumedResult)
+            ? assumedResult
+            : (GetProviderContentRating(series, fallbackRatings) is (var providerRating, var isProviderAdult) && !string.IsNullOrWhiteSpace(providerRating) ? (providerRating, isProviderAdult) : (null, false));
+
+    /// <summary>Resolves the highest (most restrictive) content rating across all active series in a Shoko group.</summary>
+    /// <param name="group">The Shoko group to evaluate.</param>
+    /// <returns>The highest resolved content rating string, or <c>null</c> if none exists.</returns>
+    public static string? GetCollectionContentRating(IShokoGroup? group)
+    {
+        if (group?.AllSeries is not { Count: > 0 } allSeries)
+            return null;
+
+        var primarySeries = TextHelper.ResolvePrimarySeries(group);
+        (int Tier, int SubScore) bestRank = (-1, -1);
+        string? bestRating = null;
+
+        // Evaluates a single member series using AniDB tags first and querying TMDB/episode fallbacks only when needed
+        bool EvaluateMember(IShokoSeries member)
+        {
+            if (member.Videos?.Any(static video => !video.IsIgnored) != true)
+                return false;
+
+            if (TryGetAssumedOrRestrictedRating(member, out var assumedResult))
+                return TryPromoteRating(assumedResult.Rating, assumedResult.IsAdult, ref bestRank, ref bestRating);
+
+            IWithContentRatings? movieFallback = member.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault()
+                ?? member.Episodes.FirstOrDefault(static episode => episode.Type == EpisodeType.Episode && !MapHelper.IsHidden(episode))?.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault();
+            var (rating, isAdult) = GetProviderContentRating(member, movieFallback);
+            return TryPromoteRating(rating, isAdult, ref bestRank, ref bestRating);
+        }
+
+        // Evaluate primary series first without allocating a sorted copy so equal-tier ties preserve the primary series' format
+        if (primarySeries != null && EvaluateMember(primarySeries))
+            return bestRating;
+
+        foreach (var member in allSeries)
+        {
+            if (primarySeries != null && member.LocalID == primarySeries.LocalID)
+                continue;
+
+            if (EvaluateMember(member))
+                return bestRating;
+        }
+
+        return bestRating;
+    }
+
+    /// <summary>Resolves the highest (most restrictive) content rating for a standalone multi-part movie series.</summary>
+    /// <param name="movieSeries">The movie series to evaluate.</param>
+    /// <returns>The highest resolved content rating string, or <c>null</c> if none exists.</returns>
+    public static string? GetCollectionContentRating(IShokoSeries? movieSeries)
+    {
+        if (movieSeries == null)
+            return null;
+
+        // Short-circuit immediately when 18 restricted or Assumed Content Ratings determines a series-level rating
+        if (TryGetAssumedOrRestrictedRating(movieSeries, out var assumedResult))
+            return assumedResult.Rating;
+
+        (int Tier, int SubScore) bestRank = (-1, -1);
+        string? bestRating = null;
+        bool anyMovieHadRatings = false;
+        var seenMovieIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Checks a single linked TMDB movie only when it carries its own content ratings
+        bool EvaluateMovie(IMovie tmdbMovie)
+        {
+            if (!seenMovieIds.Add(tmdbMovie.ID.ID) || tmdbMovie.ContentRatings is not { Count: > 0 })
+                return false;
+
+            anyMovieHadRatings = true;
+            var (rating, isAdult) = GetProviderContentRating(movieSeries, tmdbMovie);
+            return TryPromoteRating(rating, isAdult, ref bestRank, ref bestRating);
+        }
+
+        foreach (var tmdbMovie in movieSeries.GetLinkedMovies(MetadataSource.TMDB))
+            if (EvaluateMovie(tmdbMovie))
+                return bestRating;
+
+        foreach (var episode in movieSeries.Episodes)
+        {
+            if (episode.Type != EpisodeType.Episode || MapHelper.IsHidden(episode))
+                continue;
+
+            foreach (var tmdbMovie in episode.GetLinkedMovies(MetadataSource.TMDB))
+                if (EvaluateMovie(tmdbMovie))
+                    return bestRating;
+        }
+
+        if (!anyMovieHadRatings)
+        {
+            var (rating, isAdult) = GetProviderContentRating(movieSeries, null);
+            TryPromoteRating(rating, isAdult, ref bestRank, ref bestRating);
+        }
+
+        return bestRating;
+    }
+
+    /// <summary>Evaluates AniDB <c>18 restricted</c> and assumed TV Parental Guidelines ratings in memory without touching provider fallback links.</summary>
+    /// <param name="series">The series metadata to inspect.</param>
+    /// <param name="result">Outputs the resolved rating and adult flag when matched.</param>
+    /// <returns><c>true</c> if a rating was resolved from AniDB tags; otherwise, <c>false</c>.</returns>
+    private static bool TryGetAssumedOrRestrictedRating(ISeries? series, out (string? Rating, bool IsAdult) result)
     {
         s_ratingState ??= new RatingState();
         var tagSet = s_ratingState.TagSet;
@@ -66,7 +169,10 @@ public static class ContentRatingHelper
 
         // 18 restricted -> X (adult) immediately
         if (tagSet.Contains("18 restricted"))
-            return ("X", true);
+        {
+            result = ("X", true);
+            return true;
+        }
 
         if (Settings.AssumedContentRatings)
         {
@@ -98,11 +204,17 @@ public static class ContentRatingHelper
 
             // Borderline porn forces TV-MA
             if (tagSet.Contains("borderline porn"))
-                return ("TV-MA" + descriptor, false);
+            {
+                result = ("TV-MA" + descriptor, false);
+                return true;
+            }
 
             // Run weighted checks in priority order (nudity, violence, sex). Returns immediately on TV-MA.
             if (ApplyWeightedChecks(s_weightedRatingChecks) is (var finalRating, var finalAdult))
-                return (finalRating, finalAdult);
+            {
+                result = (finalRating, finalAdult);
+                return true;
+            }
 
             // Uses the AniDB "target audience" tags to select a baseline rating when no weighted content indicators apply: https://anidb.net/tag/2606/animetb
             // Check higher (more restrictive) ratings first and return immediately when matched.
@@ -118,12 +230,14 @@ public static class ContentRatingHelper
                 : (contentRating != "X" ? contentRating + descriptor : contentRating);
 
             if (!string.IsNullOrEmpty(contentRating))
-                return (contentRating, false);
+            {
+                result = (contentRating, false);
+                return true;
+            }
         }
 
-        // Fallback to TMDB (then AniList) content ratings when assumed ratings are disabled or undetermined
-        var (providerRating, isProviderAdult) = GetProviderContentRating(series, fallbackRatings);
-        return !string.IsNullOrWhiteSpace(providerRating) ? (providerRating, isProviderAdult) : (null, false);
+        result = default;
+        return false;
     }
 
     /// <summary>Resolves the best available provider content rating (TMDB first, then AniList), prioritizing US ratings before falling back to the first available entry with a country prefix.</summary>
@@ -164,76 +278,16 @@ public static class ContentRatingHelper
         return (formatted, rawValue is "X" or "18+" or "R18+");
     }
 
-    /// <summary>Resolves the highest (most restrictive) content rating across all active series in a Shoko group.</summary>
-    /// <param name="group">The Shoko group to evaluate.</param>
-    /// <returns>The highest resolved content rating string, or <c>null</c> if none exists.</returns>
-    public static string? GetCollectionContentRating(IShokoGroup? group)
-    {
-        if (group?.AllSeries is not { Count: > 0 } allSeries)
-            return null;
-
-        var primarySeries = TextHelper.ResolvePrimarySeries(group);
-        var orderedSeries = primarySeries != null ? allSeries.OrderByDescending(series => series.LocalID == primarySeries.LocalID) : (IEnumerable<IShokoSeries>)allSeries;
-
-        (int Tier, int SubScore) bestRank = (-1, -1);
-        string? bestRating = null;
-
-        foreach (var member in orderedSeries)
-        {
-            if (member.Videos?.Any(static video => !video.IsIgnored) != true)
-                continue;
-
-            var tmdbSeries = member.GetLinkedSeries(MetadataSource.TMDB).FirstOrDefault();
-            var tmdbMovie = member.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault() ?? member.Episodes.FirstOrDefault()?.GetLinkedMovies(MetadataSource.TMDB).FirstOrDefault();
-            var (rating, isAdult) = GetContentRatingAndAdult(member, tmdbMovie ?? (tmdbSeries as IWithContentRatings));
-            TryPromoteRating(rating, isAdult, ref bestRank, ref bestRating);
-        }
-
-        return bestRating;
-    }
-
-    /// <summary>Resolves the highest (most restrictive) content rating for a standalone multi-part movie series.</summary>
-    /// <param name="movieSeries">The movie series to evaluate.</param>
-    /// <returns>The highest resolved content rating string, or <c>null</c> if none exists.</returns>
-    public static string? GetCollectionContentRating(IShokoSeries? movieSeries)
-    {
-        if (movieSeries == null)
-            return null;
-
-        (int Tier, int SubScore) bestRank = (-1, -1);
-        string? bestRating = null;
-
-        var tmdbSeries = movieSeries.GetLinkedSeries(MetadataSource.TMDB).FirstOrDefault();
-        var tmdbMovies = movieSeries
-            .GetLinkedMovies(MetadataSource.TMDB)
-            .Concat(movieSeries.Episodes.Where(static episode => episode.Type == EpisodeType.Episode && !MapHelper.IsHidden(episode)).SelectMany(static episode => episode.GetLinkedMovies(MetadataSource.TMDB)))
-            .DistinctBy(static movie => movie.ID.ID)
-            .ToList();
-
-        if (tmdbMovies.Count > 0)
-            foreach (var tmdbMovie in tmdbMovies)
-            {
-                var (rating, isAdult) = GetContentRatingAndAdult(movieSeries, tmdbMovie);
-                TryPromoteRating(rating, isAdult, ref bestRank, ref bestRating);
-            }
-        else
-        {
-            var (rating, isAdult) = GetContentRatingAndAdult(movieSeries, tmdbSeries);
-            TryPromoteRating(rating, isAdult, ref bestRank, ref bestRating);
-        }
-
-        return bestRating;
-    }
-
     /// <summary>Replaces <paramref name="bestRating"/> when <paramref name="candidateRating"/> ranks strictly higher in restrictiveness.</summary>
     /// <param name="candidateRating">The candidate content rating string.</param>
     /// <param name="isAdult">Whether the candidate source marked the entry as adult content.</param>
     /// <param name="bestRank">Current winning <c>(Tier, SubScore)</c> rank.</param>
     /// <param name="bestRating">Current winning content rating string.</param>
-    private static void TryPromoteRating(string? candidateRating, bool isAdult, ref (int Tier, int SubScore) bestRank, ref string? bestRating)
+    /// <returns><c>true</c> if the winning rank reached maximum possible restrictiveness (adult <c>X</c>); otherwise, <c>false</c>.</returns>
+    private static bool TryPromoteRating(string? candidateRating, bool isAdult, ref (int Tier, int SubScore) bestRank, ref string? bestRating)
     {
         if (string.IsNullOrWhiteSpace(candidateRating))
-            return;
+            return false;
 
         var rank = GetContentRatingRank(candidateRating, isAdult);
         if (rank.Tier > bestRank.Tier || (rank.Tier == bestRank.Tier && rank.SubScore > bestRank.SubScore))
@@ -241,9 +295,11 @@ public static class ContentRatingHelper
             bestRank = rank;
             bestRating = candidateRating;
         }
+
+        return bestRank.Tier >= 7 && bestRank.SubScore >= 10;
     }
 
-    /// <summary>Computes a comparable <c>(Tier, SubScore)</c> severity rank for a content rating string.</summary>
+    /// <summary>Computes a comparable <c>(Tier, SubScore)</c> severity rank for a content rating string without heap allocations for typical ratings.</summary>
     /// <param name="rating">The formatted content rating string.</param>
     /// <param name="isAdult">Whether the rating source flagged the entry as adult content.</param>
     /// <returns>A tuple where higher values indicate stricter/more mature ratings, or <c>(-1, -1)</c> when empty.</returns>
@@ -252,34 +308,37 @@ public static class ContentRatingHelper
         if (string.IsNullOrWhiteSpace(rating))
             return (-1, -1);
 
-        string normalized = rating.Trim().ToUpperInvariant();
-        int slashIndex = normalized.IndexOf('/');
-        if (slashIndex >= 0 && slashIndex < normalized.Length - 1)
-            normalized = normalized[(slashIndex + 1)..].Trim();
+        ReadOnlySpan<char> trimmed = rating.AsSpan().Trim();
+        int slashIndex = trimmed.IndexOf('/');
+        if (slashIndex >= 0 && slashIndex < trimmed.Length - 1)
+            trimmed = trimmed[(slashIndex + 1)..].Trim();
+
+        Span<char> upperBuffer = trimmed.Length <= 32 ? stackalloc char[trimmed.Length] : new char[trimmed.Length];
+        int upperLength = trimmed.ToUpperInvariant(upperBuffer);
+        ReadOnlySpan<char> normalized = upperBuffer[..upperLength];
 
         int subScore = isAdult ? 10 : 0;
 
         // Parse TV Parental Guidelines (with optional -D/-S/-V/-FV descriptors)
         if (normalized.StartsWith("TV-", StringComparison.Ordinal))
         {
-            var parts = normalized.Split('-', 3, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            int tvTier =
-                parts.Length > 1
-                    ? parts[1] switch
-                    {
-                        "Y" => 1,
-                        "G" => 2,
-                        "Y7" => 3,
-                        "PG" => 4,
-                        "14" => 5,
-                        "MA" => 6,
-                        _ => 1,
-                    }
-                    : 1;
-
-            if (parts.Length > 2)
+            ReadOnlySpan<char> remainder = normalized[3..];
+            int dashIndex = remainder.IndexOf('-');
+            ReadOnlySpan<char> tierSpan = (dashIndex >= 0 ? remainder[..dashIndex] : remainder).Trim();
+            int tvTier = tierSpan switch
             {
-                string descriptor = parts[2];
+                "Y" => 1,
+                "G" => 2,
+                "Y7" => 3,
+                "PG" => 4,
+                "14" => 5,
+                "MA" => 6,
+                _ => 1,
+            };
+
+            if (dashIndex >= 0)
+            {
+                ReadOnlySpan<char> descriptor = remainder[(dashIndex + 1)..];
                 if (descriptor.Contains("FV", StringComparison.Ordinal))
                     subScore += 1;
                 else
@@ -323,7 +382,7 @@ public static class ContentRatingHelper
             else if (firstDigitIndex >= 0)
                 break;
 
-        if (firstDigitIndex >= 0 && int.TryParse(normalized.AsSpan(firstDigitIndex, digitEndIndex - firstDigitIndex), out int ageValue))
+        if (firstDigitIndex >= 0 && int.TryParse(normalized[firstDigitIndex..digitEndIndex], out int ageValue))
         {
             int ageTier =
                 ageValue >= 18 ? 7
