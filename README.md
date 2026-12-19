@@ -266,6 +266,7 @@ The button in the top right of the "Automation Controls" panel will run all thre
 - Collection `title`, `titleSort`, `summary`, `contentRating`, and `theme` fields are left unlocked and any fields locked manually in Plex are skipped so your custom overrides are preserved
   - Collections whose fields were locked by earlier versions of Shoko Relay or other tools can be unlocked via `POST /api/plugin/ShokoRelay/plex/collections/locks` (under **Shoko Relay V1/Plex** in Swagger)
 - Manually configured Shoko group descriptions are used as the collection's summary when set, with a fallback to the primary series description (using the configured **Description Language**)
+- Collection content ratings default to the highest (most restrictive) content rating across the collection's contained series unless overridden by `<mpaa>` in a collection `.nfo`
 - Collection sort titles append the primary series alternate title when the collection is inheriting its name from the primary series to make it more easily searchable in Plex
   - Configuring a sort title for a group in Shoko will override this behaviour and apply it as configured
 - Any collections matching keywords defined under **Provider Settings > Advanced > Collection Exclusions** will be ignored and protected from removal or item unassignment

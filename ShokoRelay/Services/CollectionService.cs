@@ -433,6 +433,9 @@ public partial class CollectionService(
                                             ? PlexHelper.GetTvdbThemeUrl(effectivePrimarySeries?.GetLinkedSeries(MetadataSource.TMDB).FirstOrDefault())
                                             : null;
 
+                                    string? updateContentRating = nfoData?.ContentRating
+                                        ?? (group != null ? ContentRatingHelper.GetCollectionContentRating(group) : ContentRatingHelper.GetCollectionContentRating(effectivePrimarySeries));
+
                                     var syncOutcome = await SyncCollectionMetadataAndThemeAsync(
                                             target,
                                             collectionId,
@@ -442,7 +445,7 @@ public partial class CollectionService(
                                             updateTitle,
                                             updateSort,
                                             updateSummary,
-                                            nfoData?.ContentRating,
+                                            updateContentRating,
                                             themePath,
                                             fallbackThemeUrl,
                                             $"{target.SectionId}|{collectionId}|themes",

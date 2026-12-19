@@ -204,7 +204,7 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
             ["title"]                 = title,
             ["thumb"]                 = GetCollectionImageUrl(group, primarySeries, ImageEntityType.Primary, Settings.TmdbImageLanguage),
             ["art"]                   = GetCollectionImageUrl(group, primarySeries, ImageEntityType.Backdrop, Settings.TmdbImageLanguage),
-            ["contentRating"]         = nfoData?.ContentRating,
+            ["contentRating"]         = nfoData?.ContentRating ?? ContentRatingHelper.GetCollectionContentRating(group),
             ["titleSort"]             = titleSort,
             ["summary"]               = nfoData?.Summary ?? TextHelper.ResolveCollectionDescription(group, primarySeries),
             ["Image"]                 = GenerateCollectionImageArray(group, primarySeries, title, Settings.AddEveryImage, Settings.TmdbImageLanguage), // This is not part of Plex's OpenAPI spec and is a placeholder
