@@ -31,7 +31,8 @@ public sealed class AtMapBuildJob(AnimeThemesMapping atMapping, IJobCancellation
             $"{ShokoRelayConstants.TaskAtMapBuild}.report",
             Report.BuildAtVfsMapReport,
             () => atMapping.BuildMappingFileAsync(CancellationToken, Progress),
-            semaphore: atMapping.MapBuildLock
+            semaphore: atMapping.MapBuildLock,
+            summarize: static result => BuildSummary(result.Errors, $"written: {result.EntriesWritten}, reused: {result.Reused}")
         );
 }
 
@@ -88,7 +89,8 @@ public sealed class AtWebmDownloadJob(AnimeThemesWebmDownloader webmDownloader, 
             $"{ShokoRelayConstants.TaskAtWebmDownload}.report",
             Report.BuildWebmDownloadReport,
             () => webmDownloader.DownloadAsync(new AnimeThemesWebmQuery(Name, Year, Season, Recent, Force, Destination), CancellationToken, Progress),
-            semaphore: webmDownloader.DownloadLock
+            semaphore: webmDownloader.DownloadLock,
+            summarize: static result => BuildSummary(result.Errors, $"downloaded: {result.Downloaded}, skipped: {result.Skipped}")
         );
 }
 
@@ -141,7 +143,8 @@ public sealed class AtMp3BatchJob(AnimeThemesMp3Generator mp3Generator, IJobCanc
             Report.BuildAtMp3Report,
             () => mp3Generator.ProcessBatchAsync(new AnimeThemesMp3Query(FolderPath, Slug, Offset, Batch: true, Force, Seasonal), CancellationToken, Progress),
             result => result.Items.Any(item => item.Status == "cancelled"),
-            semaphore: VfsShared.VfsLock
+            semaphore: VfsShared.VfsLock,
+            summarize: static result => BuildSummary(result.Errors, $"processed: {result.Processed}, skipped: {result.Skipped}")
         );
 }
 
@@ -168,7 +171,8 @@ public sealed class AtMp3AuditJob(AnimeThemesMp3Generator mp3Generator, IJobCanc
             $"{ShokoRelayConstants.TaskAtMp3Audit}.report",
             Report.BuildAtMp3AuditReport,
             () => mp3Generator.AuditAsync(CancellationToken, Progress),
-            semaphore: mp3Generator.AuditLock
+            semaphore: mp3Generator.AuditLock,
+            summarize: static result => BuildSummary(result.ErrorsList.Count, $"checked: {result.Processed}, upgrades: {result.UpgradesFound}, fixed: {result.MissingSlugsFixed}")
         );
 }
 

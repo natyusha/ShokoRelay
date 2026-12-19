@@ -284,6 +284,7 @@ public partial class AnimeThemesMp3Generator
             if (_themeMp3Cache == null)
                 return;
             VfsShared.WriteLinesAtomic(ThemeCacheFilePath, _themeMp3Cache.Select(static entry => string.IsNullOrEmpty(entry.Value) ? entry.Key : $"{entry.Key}|{entry.Value}"));
+            Interlocked.Increment(ref _cacheVersion);
         }
         catch { }
     }

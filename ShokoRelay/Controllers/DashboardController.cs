@@ -248,7 +248,7 @@ public class DashboardController(
     public IActionResult GetConfig()
     {
         var currentSettings = ConfigProvider.GetSettings();
-        var ffmpegStatus = ffmpegService.GetAvailabilityStatus(forceRefresh: true);
+        var (links, userMappings, scheduleStatus, ffmpeg, vfsInitialized) = BuildConfigSyncPayload(currentSettings, forceFfmpegRefresh: true);
         var path = Path.Combine(ConfigProvider.ConfigDirectory, ShokoRelayConstants.FileVfsOverrides);
         return Ok(
             new
@@ -256,18 +256,18 @@ public class DashboardController(
                 payload = ConfigProvider.GetDashboardConfig(),
                 overrides = IoFile.Exists(path) ? VfsShared.ReadAllTextShared(path) : string.Empty,
                 themes = ConfigProvider.GetDashboardThemes(webThemeService),
-                userMappings = ConfigProvider.GetUserMappingUiData(userService),
-                links = ConfigProvider.BuildProviderLinks(),
-                scheduleStatus = ActionScheduleHelper.GetScheduleStatus(currentSettings, scheduledActionService),
-                ffmpeg = new { available = ffmpegStatus.Available, directory = ffmpegStatus.Directory },
-                vfsInitialized = IsVfsInitialized(),
+                userMappings,
+                links,
+                scheduleStatus,
+                ffmpeg,
+                vfsInitialized,
             }
         );
     }
 
     /// <summary>Accepts a new configuration object and persists it to disk.</summary>
     /// <param name="config">The configuration payload.</param>
-    /// <returns>Success or error status alongside refreshed links, user mappings, and schedule status.</returns>
+    /// <returns>Success or error status alongside refreshed links, user mappings, normalized fields, and schedule status.</returns>
     [HttpPost("config")]
     public IActionResult SaveConfig([FromBody] RelayConfig config)
     {
@@ -290,16 +290,24 @@ public class DashboardController(
             if (config.Advanced.RequireAuth == RequireAuthMode.Disabled)
                 RelayAuthSession.SignOut(HttpContext);
 
-            var ffmpegStatus = ffmpegService.GetAvailabilityStatus(forceRefresh: !string.Equals(previousSettings.Advanced.FFmpegPath, config.Advanced.FFmpegPath, StringComparison.Ordinal));
+            bool ffmpegChanged = !string.Equals(previousSettings.Advanced.FFmpegPath, config.Advanced.FFmpegPath, StringComparison.Ordinal);
+            var (links, userMappings, scheduleStatus, ffmpeg, vfsInitialized) = BuildConfigSyncPayload(config, forceFfmpegRefresh: ffmpegChanged);
             return Ok(
                 new
                 {
                     status = "ok",
-                    scheduleStatus = ActionScheduleHelper.GetScheduleStatus(config, scheduledActionService),
-                    links = ConfigProvider.BuildProviderLinks(),
-                    userMappings = ConfigProvider.GetUserMappingUiData(userService),
-                    ffmpeg = new { available = ffmpegStatus.Available, directory = ffmpegStatus.Directory },
-                    vfsInitialized = IsVfsInitialized(),
+                    scheduleStatus,
+                    links,
+                    userMappings,
+                    ffmpeg,
+                    vfsInitialized,
+                    normalized = new
+                    {
+                        config.Advanced.FolderExclusions,
+                        config.Advanced.ManagedFolderExclusions,
+                        config.Advanced.CollectionExclusions,
+                        config.TagOverrides,
+                    },
                 }
             );
         }
@@ -333,14 +341,17 @@ public class DashboardController(
             if (importedCount <= 0)
                 return BadRequest(new { status = "error", message = "Invalid /options/ provider link." });
 
+            var (links, userMappings, scheduleStatus, ffmpeg, vfsInitialized) = BuildConfigSyncPayload(ConfigProvider.GetSettings(), forceFfmpegRefresh: false);
             return Ok(
                 new
                 {
                     status = "ok",
                     importedCount,
-                    links = ConfigProvider.BuildProviderLinks(),
-                    scheduleStatus = ActionScheduleHelper.GetScheduleStatus(ConfigProvider.GetSettings(), scheduledActionService),
-                    userMappings = ConfigProvider.GetUserMappingUiData(userService),
+                    links,
+                    scheduleStatus,
+                    userMappings,
+                    ffmpeg,
+                    vfsInitialized,
                 }
             );
         }
@@ -540,6 +551,22 @@ public class DashboardController(
     private bool IsVfsInitialized() =>
         Settings.Advanced.DisableVfsGeneration
         || VfsShared.GetVfsBasePaths(videoService, onlyVfsEnabled: true).Any(basePath => fileSystem.DirectoryExists(Path.Combine(basePath, VfsShared.ResolveRootFolderName())));
+
+    /// <summary>Assembles the shared configuration sync state payload returned by config endpoints.</summary>
+    /// <param name="settings">The active relay configuration.</param>
+    /// <param name="forceFfmpegRefresh">Whether to force a fresh FFmpeg/FFprobe binary scan.</param>
+    /// <returns>A tuple containing links, user mappings, schedule status, FFmpeg availability, and VFS initialization state.</returns>
+    private (object links, object userMappings, object scheduleStatus, object ffmpeg, bool vfsInitialized) BuildConfigSyncPayload(RelayConfig settings, bool forceFfmpegRefresh)
+    {
+        var ffmpegStatus = ffmpegService.GetAvailabilityStatus(forceFfmpegRefresh);
+        return (
+            ConfigProvider.BuildProviderLinks(),
+            ConfigProvider.GetUserMappingUiData(userService),
+            ActionScheduleHelper.GetScheduleStatus(settings, scheduledActionService),
+            new { available = ffmpegStatus.Available, directory = ffmpegStatus.Directory },
+            IsVfsInitialized()
+        );
+    }
 
     #endregion
 }

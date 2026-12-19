@@ -70,6 +70,7 @@ public abstract class RelayJobBase(IJobCancellationAccessor cancellation, IJobPr
     /// <param name="executeAsync">The asynchronous work to run.</param>
     /// <param name="isCancelled">Optional predicate evaluating whether a returned result ended early due to cancellation.</param>
     /// <param name="semaphore">Optional concurrency semaphore protecting shared resources.</param>
+    /// <param name="summarize">Optional delegate returning a concise dashboard summary string and error count.</param>
     /// <returns>A task representing the synchronized job execution.</returns>
     protected async Task ExecuteWithTaskTrackingAsync<TResult>(
         string taskName,
@@ -77,7 +78,8 @@ public abstract class RelayJobBase(IJobCancellationAccessor cancellation, IJobPr
         Action<StringBuilder, TResult> reportBuilder,
         Func<Task<TResult>> executeAsync,
         Func<TResult, bool>? isCancelled = null,
-        SemaphoreSlim? semaphore = null
+        SemaphoreSlim? semaphore = null,
+        Func<TResult, (string Summary, int ErrorCount)>? summarize = null
     )
     {
         string jobKey = !string.IsNullOrEmpty(TrackedJobKey) ? TrackedJobKey : JobKeyBuilder.BuildFor(this);
@@ -102,10 +104,11 @@ public abstract class RelayJobBase(IJobCancellationAccessor cancellation, IJobPr
             Report.WriteReport(reportFileName, result, reportBuilder, logger);
             wroteReport = true;
 
+            var (summary, errorCount) = summarize != null ? summarize(result) : (null, 0);
             bool cancelled = isCancelled?.Invoke(result) == true || CancellationToken.IsCancellationRequested;
             object response = cancelled
-                ? new ShokoRelayBaseController.RelayResponse<TResult>(Status: "cancelled", Message: "Task was cancelled.", Data: result, ReportUrl: reportUrl)
-                : new ShokoRelayBaseController.RelayResponse<TResult>(Data: result, ReportUrl: reportUrl);
+                ? new ShokoRelayBaseController.RelayResponse<TResult>(Status: "cancelled", Message: "Task was cancelled.", Data: result, ReportUrl: reportUrl, Summary: summary, ErrorCount: errorCount)
+                : new ShokoRelayBaseController.RelayResponse<TResult>(Data: result, ReportUrl: reportUrl, Summary: summary, ErrorCount: errorCount);
 
             TaskHelper.CompleteTask(taskName, response, jobKey, storeForDashboard: TrackInDashboard);
             completed = true;
@@ -129,7 +132,7 @@ public abstract class RelayJobBase(IJobCancellationAccessor cancellation, IJobPr
         {
             string errorMessage = PlexClient.FormatNetworkError(exception, "remote server");
             if (!completed)
-                TaskHelper.CompleteTask(taskName, new ShokoRelayBaseController.RelayResponse<object>(Status: "error", Message: errorMessage), jobKey, storeForDashboard: TrackInDashboard);
+                TaskHelper.CompleteTask(taskName, new ShokoRelayBaseController.RelayResponse<object>(Status: "error", Message: errorMessage, ErrorCount: 1), jobKey, storeForDashboard: TrackInDashboard);
             if (PlexClient.IsNetworkOrTimeoutError(exception, CancellationToken))
             {
                 logger.LogWarning("{TypeName}: {Message}", TypeName, errorMessage);
@@ -143,6 +146,12 @@ public abstract class RelayJobBase(IJobCancellationAccessor cancellation, IJobPr
                 semaphore?.Release();
         }
     }
+
+    /// <summary>Formats a summary line with an appended error count when errors occurred.</summary>
+    /// <param name="errorCount">The total error count.</param>
+    /// <param name="summaryText">The base summary metrics text.</param>
+    /// <returns>The formatted summary string paired with its error count.</returns>
+    protected static (string Summary, int ErrorCount) BuildSummary(int errorCount, string summaryText) => (errorCount > 0 ? $"{summaryText}, errors: {errorCount}" : summaryText, errorCount);
 
     /// <summary>Produces a compact, key-length-safe identifier for comma-separated series filter strings.</summary>
     /// <param name="filter">The normalized filter string.</param>

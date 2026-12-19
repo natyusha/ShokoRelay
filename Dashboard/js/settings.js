@@ -3,7 +3,7 @@
  * @description Dedicated logic for building and persisting the Provider Settings form on the Shoko Relay dashboard.
  */
 (() => {
-  const { base, configUrl, element, esc, fetchJson, showToast, setTooltip, getValueByPath, setValueByPath, openModal, bindConfig, unwrapConfig, saveSettings } = window._sr;
+  const { base, configUrl, element, esc, fetchJson, showToast, setTooltip, getValueByPath, setValueByPath, openModal, bindConfig, unwrapConfig, saveSettings, renderCheckboxHtml } = window._sr;
 
   // #region Config Helpers
   /**
@@ -95,11 +95,11 @@
 
     openBtn.onclick = () => {
       const links = window._sr.providerLinks || {};
-      if (baseInput) baseInput.value = links.BaseUrl || links.baseUrl || "";
-      if (movieInput) movieInput.value = links.MovieUrl || links.movieUrl || "";
-      if (optionsInput) optionsInput.value = links.OptionsUrl || links.optionsUrl || "";
-      if (movieOptionsInput) movieOptionsInput.value = links.MovieOptionsUrl || links.movieOptionsUrl || "";
-      if (webhookInput) webhookInput.value = links.WebhookUrl || links.webhookUrl || "";
+      if (baseInput) baseInput.value = links.baseUrl || "";
+      if (movieInput) movieInput.value = links.movieUrl || "";
+      if (optionsInput) optionsInput.value = links.optionsUrl || "";
+      if (movieOptionsInput) movieOptionsInput.value = links.movieOptionsUrl || "";
+      if (webhookInput) webhookInput.value = links.webhookUrl || "";
       if (importInput) importInput.value = "";
       if (importBtn) importBtn.disabled = true;
       closeModal = openModal(modal);
@@ -304,13 +304,9 @@
     };
 
     enumValues.forEach((enumValue) => {
-      const itemLabel = document.createElement("label");
-      itemLabel.className = "shoko-checkbox";
-      itemLabel.innerHTML = `<input type="checkbox" value="${esc(enumValue.value)}">
-        <span class="shoko-checkbox-icon" aria-hidden="true">
-        <svg class="unchecked"><use href="img/icons.svg#checkbox-blank-circle-outline"></use></svg>
-        <svg class="checked"><use href="img/icons.svg#checkbox-marked-circle-outline"></use></svg></span>
-        <span class="shoko-checkbox-text"><span class="shoko-checkbox-title">${esc(enumValue.name)}</span></span>`;
+      const wrapper = document.createElement("div");
+      wrapper.innerHTML = renderCheckboxHtml({ title: enumValue.name, value: enumValue.value });
+      const itemLabel = wrapper.firstElementChild;
       const checkbox = itemLabel.querySelector("input");
       checkbox.checked = (mask & enumValue.value) === enumValue.value;
       checkbox.onchange = async () => {
@@ -531,12 +527,7 @@
 
         bindConfig(input, prop.Path, config, customSave, "text");
       } else if (prop.Type === "bool") {
-        wrap.innerHTML = `<label class="shoko-checkbox"><input type="checkbox">
-          <span class="shoko-checkbox-icon" aria-hidden="true">
-          <svg class="unchecked"><use href="img/icons.svg#checkbox-blank-circle-outline"></use></svg>
-          <svg class="checked"><use href="img/icons.svg#checkbox-marked-circle-outline"></use></svg></span>
-          <span class="shoko-checkbox-text"><span class="shoko-checkbox-title">${esc(prop.Display || prop.Path)}</span>
-          <small class="shoko-checkbox-desc" style="display:block">${esc(prop.Description || "")}</small></span></label>`;
+        wrap.innerHTML = renderCheckboxHtml({ title: prop.Display || prop.Path, description: prop.Description || "", blockDescription: true });
         input = wrap.querySelector("input");
         bindConfig(input, prop.Path, config, saveSettings, "check");
         // Re-evaluate the overrides button state when either relevant setting is toggled.
@@ -564,6 +555,7 @@
           if (prop.Prompt) input.placeholder = prop.Prompt;
         }
         wrap.appendChild(input);
+        input.dataset.configPath = prop.Path;
 
         if (prop.Path === "Advanced.RequireAuth") {
           input.onchange = async () => {
@@ -597,18 +589,6 @@
               input.value = getValueByPath(config, prop.Path) || "";
               return;
             }
-            input.value = cleanedValue;
-            setValueByPath(config, prop.Path, cleanedValue);
-            await saveSettings(config);
-          };
-        } else if (prop.Path === "Advanced.FolderExclusions") {
-          input.value = value ?? "";
-          input.onchange = async () => {
-            const cleanedValue = input.value
-              .split(/\r?\n/)
-              .map((line) => line.trim().replace(/^[\\/]+|[\\/]+$/g, ""))
-              .filter((line) => line.length > 0)
-              .join("\n");
             input.value = cleanedValue;
             setValueByPath(config, prop.Path, cleanedValue);
             await saveSettings(config);

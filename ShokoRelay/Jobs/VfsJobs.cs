@@ -72,7 +72,8 @@ public sealed class VfsBuildJob(
 
                 return result;
             },
-            semaphore: VfsShared.VfsLock
+            semaphore: VfsShared.VfsLock,
+            summarize: static result => BuildSummary(result.Errors.Count, $"processed: {result.SeriesProcessed}, created: {result.CreatedLinks}, skipped: {result.Skipped}")
         );
 }
 
@@ -102,7 +103,8 @@ public sealed class VfsAuditJob(VfsBuilder vfsBuilder, IJobCancellationAccessor 
             $"{ShokoRelayConstants.TaskVfsAudit}.report",
             Report.BuildVfsAuditReport,
             () => Task.Run(() => vfsBuilder.Audit(CancellationToken, Progress), CancellationToken),
-            semaphore: VfsShared.VfsLock
+            semaphore: VfsShared.VfsLock,
+            summarize: static result => BuildSummary(result.Errors.Count, $"checked: {result.SeriesChecked}, broken: {result.BrokenLinksRemoved}, orphaned: {result.OrphanedFoldersRemoved}")
         );
 }
 
@@ -147,7 +149,8 @@ public sealed class AtVfsBuildJob(AnimeThemesMapping atMapping, IJobCancellation
             $"{ShokoRelayConstants.TaskAtVfsBuild}.report",
             (builder, report) => Report.BuildAtVfsBuildReport(builder, report, filterIds),
             () => atMapping.ApplyMappingAsync(filterIds.Count > 0 ? filterIds : null, CancellationToken, Progress),
-            semaphore: VfsShared.VfsLock
+            semaphore: VfsShared.VfsLock,
+            summarize: static result => BuildSummary(result.Errors.Count, $"created: {result.LinksCreated}, skipped: {result.Skipped}")
         );
     }
 }
@@ -195,7 +198,8 @@ public sealed class PurgeMissingJob(ShokoImportService shokoImportService, PlexC
             $"{ShokoRelayConstants.TaskShokoPurgeMissing}.report",
             Report.BuildPurgeMissingReport,
             () => ActionScheduleHelper.RunPurgeMissingAsync(shokoImportService, plexClient, DryRun, TrashOnly, Threshold, Progress, CancellationToken),
-            semaphore: VfsShared.VfsLock
+            semaphore: VfsShared.VfsLock,
+            summarize: static result => BuildSummary(0, $"processed: {result.Processed}, plexTrash: {result.PlexRemoved.Count}")
         );
 }
 
@@ -234,7 +238,8 @@ public sealed class SourceLinksJob(SourceLinkService sourceLinkService, IJobCanc
             $"{ShokoRelayConstants.TaskMapSymlinks}.report",
             Report.BuildSourceLinkReport,
             () => sourceLinkService.ProcessLinksAsync(MapFile, PurgeLinks, CancellationToken),
-            semaphore: VfsShared.VfsLock
+            semaphore: VfsShared.VfsLock,
+            summarize: static result => BuildSummary(0, $"count: {result.Count}")
         );
 }
 

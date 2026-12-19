@@ -75,9 +75,7 @@
       };
       const title = getHeader("X-Theme-Title");
       if (!title) return;
-      const slug = getHeader("X-Theme-Slug")
-        .replace(/\bOpening\s?/gi, "OP")
-        .replace(/\bEnding\s?/gi, "ED");
+      const slug = getHeader("X-Theme-Slug");
       const artist = getHeader("X-Theme-Artist");
       const album = getHeader("X-Theme-Album");
       let html = `<span class="np-line title">${esc(title)}</span>${artist ? `<span class="np-line artist">${esc(artist)}</span>` : ""}`;
@@ -228,13 +226,10 @@
    * @returns {void}
    */
   window._sr.playBatchMp3Result = (payload) => {
-    const data = payload?.Data ?? payload?.data ?? payload;
-    const items = data?.Items || data?.items || [];
-    const playItem =
-      items.find((item) => (item.Status || item.status) === "ok") ||
-      (items.length === 1 && (items[0].Status || items[0].status) === "skipped" && (items[0].Message || items[0].message) === "Theme.mp3 already exists." ? items[0] : null);
-    const playPath = playItem?.Folder || playItem?.folder;
-    if (playPath) playThemeMp3(playPath);
+    const data = payload?.data ?? payload;
+    const items = data?.items || [];
+    const playItem = items.find((item) => item.status === "ok") || (items.length === 1 && items[0].status === "skipped" && items[0].skipReason === "exists" ? items[0] : null);
+    if (playItem?.folder) playThemeMp3(playItem.folder);
   };
 
   Object.assign(window._sr.actions, {
@@ -254,24 +249,25 @@
 
       const response = await fetchJson(`${base}/animethemes/mp3?${queryParams}`);
       const responseData = getData(response);
-      const responseStatus = (response.data?.status || response.data?.Status || "").toLowerCase();
+      const responseStatus = (response.data?.status || "").toLowerCase();
       if (responseStatus === "queued") {
         toastOperation(response, label, { key: toastKey });
         return "queued";
       }
 
-      const status = responseData?.Status || responseData?.status;
-      const message = responseData?.Message || responseData?.message;
-      const folder = responseData?.Folder || responseData?.folder || queryParams.get("path");
+      const status = responseData?.status;
+      const message = responseData?.message;
+      const skipReason = responseData?.skipReason;
+      const folder = responseData?.folder || queryParams.get("path");
 
       let summary = summarizeResult(response).text;
       let isNoTheme = false;
 
       // Handle specific skip scenarios for user-friendly feedback
       if (status === "skipped") {
-        if (message === "Theme.mp3 already exists.") {
+        if (skipReason === "exists") {
           summary = `Skipped: "${folder}" already contains a Theme.mp3`;
-        } else if (message === "Entry not found." || (message && message.includes("No entry"))) {
+        } else if (skipReason === "not-found") {
           summary = "Skipped: No theme found for this series";
           isNoTheme = true;
         } else {
@@ -290,9 +286,8 @@
         });
 
         // Trigger playback side effect if a theme exists locally (or play first downloaded theme from a batch)
-        if (!isBatch && (status === "ok" || (status === "skipped" && message === "Theme.mp3 already exists."))) {
-          const playPath = responseData?.Folder || responseData?.folder || queryParams.get("path");
-          if (playPath) playThemeMp3(playPath);
+        if (!isBatch && (status === "ok" || (status === "skipped" && skipReason === "exists"))) {
+          if (folder) playThemeMp3(folder);
         } else if (isBatch) {
           window._sr.playBatchMp3Result(responseData);
         }

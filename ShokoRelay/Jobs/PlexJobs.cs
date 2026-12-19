@@ -68,7 +68,8 @@ public sealed class PlexDiscoveryJob(PlexAuth plexAuth, ConfigProvider configPro
 
                 return new PlexDiscoveryResult(allLibraries, configProvider.GetSettings().Advanced.PlexServerUrl, allServers, configProvider.GetAgentOverrides(), accountServers, unreachableServers);
             },
-            semaphore: SyncHelper.SyncLock
+            semaphore: SyncHelper.SyncLock,
+            summarize: static result => BuildSummary(result.UnreachableServers?.Count ?? 0, $"servers: {result.Servers?.Count ?? 0}, libraries: {result.Libraries.Count}")
         );
 }
 
@@ -128,7 +129,14 @@ public sealed class PlexCollectionsJob(
             $"{ShokoRelayConstants.TaskPlexCollectionsBuild}.report",
             Report.BuildCollectionsReport,
             () => collectionService.BuildCollectionsAsync(seriesList, Assignment, Clean, CancellationToken, Progress, DryRun),
-            semaphore: SyncHelper.SyncLock
+            semaphore: SyncHelper.SyncLock,
+            summarize: static result =>
+                BuildSummary(
+                    result.Errors,
+                    $"processed: {result.Processed}, created: {result.Created}, uploaded: {result.Uploaded}"
+                        + (result.ThemesUploaded > 0 ? $", themes: {result.ThemesUploaded}" : "")
+                        + (result.DeletedEmptyCollections > 0 ? $", deleted: {result.DeletedEmptyCollections}" : "")
+                )
         );
     }
 }
@@ -171,7 +179,12 @@ public sealed class PlexRatingsJob(CriticRatingService criticRatingService, IJob
             $"{ShokoRelayConstants.TaskPlexRatingsApply}.report",
             Report.BuildRatingsReport,
             () => criticRatingService.ApplyRatingsAsync(filterIds.Count > 0 ? filterIds : null, CancellationToken, Progress, DryRun),
-            semaphore: SyncHelper.SyncLock
+            semaphore: SyncHelper.SyncLock,
+            summarize: static result =>
+                BuildSummary(
+                    result.Errors,
+                    $"processed: {result.ProcessedShows + result.ProcessedMovies}, updated: {result.UpdatedShows + result.UpdatedMovies}, skipped: {result.SkippedUnchanged + result.SkippedNoSourceRating}"
+                )
         );
     }
 }
@@ -209,7 +222,8 @@ public sealed class PlexImagesSyncJob(ImageSyncService imageSyncService, IJobCan
             $"{ShokoRelayConstants.TaskPlexImagesSync}.report",
             Report.BuildImageSyncReport,
             () => imageSyncService.SyncImagesAsync(filterIds.Count > 0 ? filterIds : null, CancellationToken, Progress),
-            semaphore: SyncHelper.SyncLock
+            semaphore: SyncHelper.SyncLock,
+            summarize: static result => BuildSummary(result.Errors, $"processed: {result.Processed}, uploaded: {result.Uploaded}, skipped: {result.Skipped}, purged: {result.Purged}")
         );
     }
 }
@@ -244,7 +258,13 @@ public sealed class PlexAutomationJob(
             $"{ShokoRelayConstants.TaskPlexAutomationRun}.report",
             (builder, report) => Report.BuildPlexAutomationReport(builder, report, resolvedApiBase),
             () => plexAutomationService.RunAutomationAsync(Progress, CancellationToken),
-            semaphore: SyncHelper.SyncLock
+            semaphore: SyncHelper.SyncLock,
+            summarize: static result =>
+                BuildSummary(
+                    result.CollectionsResult.Errors + result.RatingsResult.Errors + (result.ImageSyncResult?.Errors ?? 0),
+                    $"collections: {result.CollectionsResult.Created}, ratings: {result.RatingsResult.UpdatedShows + result.RatingsResult.UpdatedMovies}"
+                        + (result.ImageSyncResult is { } imageSync ? $", images: {imageSync.Uploaded}" : "")
+                )
         );
     }
 }
@@ -329,7 +349,13 @@ public sealed class WatchSyncJob(SyncToShoko syncToShoko, SyncToPlex syncToPlex,
                     Progress,
                     Logger
                 ),
-            semaphore: SyncHelper.SyncLock
+            semaphore: SyncHelper.SyncLock,
+            summarize: static result =>
+                BuildSummary(
+                    result.Errors,
+                    $"processed: {result.Processed}, marked: {result.MarkedWatched}, progress: {result.ProgressUpdated}, skipped: {result.Skipped}"
+                        + (result.VotesFound > 0 ? $", votes: {result.VotesUpdated}/{result.VotesFound}" : "")
+                )
         );
 }
 

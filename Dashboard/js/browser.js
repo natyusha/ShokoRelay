@@ -41,50 +41,6 @@
   }
 
   /**
-   * Aggregates series data across all roots to construct a virtual "All" tab, cloning on collision only to avoid mutating single-root objects.
-   * @param {Object[]} roots - The raw list of VFS roots from the server.
-   * @returns {Object} A unified virtual root object containing merged series listings.
-   */
-  function buildAllTab(roots) {
-    const seriesMap = new Map();
-    const clonedIds = new Set();
-
-    roots.forEach((root) => {
-      root.series.forEach((series) => {
-        if (!seriesMap.has(series.id)) {
-          seriesMap.set(series.id, series);
-        } else {
-          let merged = seriesMap.get(series.id);
-          if (!clonedIds.has(series.id)) {
-            merged = {
-              id: merged.id,
-              anidbId: merged.anidbId,
-              title: merged.title,
-              rootFiles: [...(merged.rootFiles || [])],
-              seasons: (merged.seasons || []).map((season) => ({ name: season.name, seasonId: season.seasonId, files: [...season.files] })),
-            };
-            seriesMap.set(series.id, merged);
-            clonedIds.add(series.id);
-          }
-
-          (series.rootFiles || []).forEach((file) => {
-            if (!merged.rootFiles.some((existingFile) => existingFile.name === file.name && existingFile.source === file.source)) merged.rootFiles.push(file);
-          });
-          (series.seasons || []).forEach((season) => {
-            const existSeason = merged.seasons.find((existingSeason) => existingSeason.name === season.name);
-            if (existSeason) {
-              season.files.forEach((file) => {
-                if (!existSeason.files.some((existingFile) => existingFile.name === file.name && existingFile.source === file.source)) existSeason.files.push(file);
-              });
-            } else merged.seasons.push({ name: season.name, seasonId: season.seasonId, files: [...season.files] });
-          });
-        }
-      });
-    });
-    return { name: "All", series: [...seriesMap.values()].sort((left, right) => left.title.localeCompare(right.title)) };
-  }
-
-  /**
    * Filters the series within the current active root based on user input. Raw integers will match Shoko Series IDs and titles. Supports prefix-based searching:
    * - "a{id}" (e.g., a1234) to restrict results to AniDB IDs starting with the query.
    * - "m{id}" (e.g., m1234) to restrict results to Shoko Series IDs starting with the query.
@@ -108,18 +64,6 @@
       return root.series.filter((series) => (isExact ? String(series.id) === seriesId : String(series.id).startsWith(seriesId)));
     }
     return root.series.filter((series) => series.title.toLowerCase().includes(filterText) || String(series.id).includes(filterText));
-  }
-
-  /**
-   * Resolves the physical series folder path for a file, stepping out of immediate Season or Specials subfolders.
-   * @param {string} sourcePath - The full physical path to a media or metadata file.
-   * @returns {string} The resolved series directory path.
-   */
-  function getSeriesPhysicalDir(sourcePath) {
-    const parts = sourcePath.replace(/\\/g, "/").split("/");
-    parts.pop();
-    if (parts.length > 1 && /^(?:season\s*\d+|specials|s\d+)$/i.test(parts[parts.length - 1])) parts.pop();
-    return parts.join("/");
   }
   // #endregion
 
@@ -324,45 +268,32 @@
         }
       }
 
-      const isOp = slug && slug.toUpperCase().startsWith("OP");
-      const isOp1 = slug && slug.toUpperCase() === "OP1";
-      const isOverridden = isOp && !isOp1;
-      const isOpAvail = hasTheme && upgrade !== "";
+      const themeInfo = series.theme || { hasTheme: false, state: "missing", tooltip: "Theme.mp3 Missing (Click to Generate)", sourceDir: null };
       const theme = document.createElement("span");
+      theme.className = `theme-btn ${themeInfo.hasTheme ? (themeInfo.state === "exists" ? "exists" : `exists ${themeInfo.state}`) : "missing"}`;
+      theme.textContent = "♬";
+      theme.title = themeInfo.tooltip;
 
-      if (hasTheme) {
-        const btnClass = isOpAvail ? " op-avail" : isOverridden ? " user-over" : "";
-        theme.className = `theme-btn exists${btnClass}`;
-        theme.textContent = "♬";
-        theme.title = `Theme.mp3 Exists${slug ? ` (${slug})` : ""}${isOpAvail ? " (Opening Available)" : ""}`;
-      } else {
-        theme.className = "theme-btn missing";
-        theme.textContent = "♬";
-        theme.title = "Theme.mp3 Missing (Click to Generate)";
-      }
-
-      if (!hasTheme) {
+      if (!themeInfo.hasTheme) {
         theme.onclick = async (event) => {
           event.preventDefault();
           event.stopPropagation();
 
-          if (!firstFile || !firstFile.source) {
+          if (!themeInfo.sourceDir) {
             showToast("VFS: No physical source files found to resolve paths", "error", TOAST_MS);
             return;
           }
 
-          const physicalPath = getSeriesPhysicalDir(firstFile.source);
-
           const label = `Theme MP3 [${series.id}]`;
           showToast(`${label}: Generating...`, "info", TOAST_MS, label);
 
-          const response = await fetchJson(`${base}/animethemes/mp3?path=${encodeURIComponent(physicalPath)}`);
+          const response = await fetchJson(`${base}/animethemes/mp3?path=${encodeURIComponent(themeInfo.sourceDir)}`);
           const themeData = getData(response);
-          const themeStatus = themeData?.Status || themeData?.status;
-          const themeMessage = themeData?.Message || themeData?.message;
+          const themeStatus = themeData?.status;
+          const themeMessage = themeData?.message;
 
           if (response.isOk && themeStatus === "skipped") {
-            const isNoTheme = themeMessage === "Entry not found." || (themeMessage && themeMessage.includes("No entry"));
+            const isNoTheme = themeData?.skipReason === "not-found";
             toastOperation(response, label, {
               summary: themeMessage || "Skipped",
               hideOnSucceed: TOAST_MS,
@@ -482,7 +413,7 @@
   }
 
   /**
-   * Fetches the latest VFS blueprint and MP3 cache from the server and renders the tabs and tree view.
+   * Fetches the latest VFS blueprint (including pre-built All tab and Theme.mp3 status) from the server and renders the tabs and tree view.
    * @param {boolean} [showLoading=true] - If true, displays the loading spinner before fetching.
    * @param {boolean} [refresh=false] - If true, asks the server to re-resolve series titles from current settings before returning the tree.
    * @returns {Promise<void>}
@@ -491,31 +422,13 @@
     if (showLoading) showLoadingSpinner();
 
     const treeEndpoint = refresh ? `${base}/vfs/tree?refresh=true` : `${base}/vfs/tree`;
-    const [treeResponse, mp3Response] = await Promise.all([fetchJson(treeEndpoint), fetchJson(`${base}/animethemes/mp3/cache`)]);
-
-    window._sr.mp3Cache = {};
-    if (mp3Response.isOk) {
-      const data = getData(mp3Response) || {};
-      for (const [key, value] of Object.entries(data)) {
-        const parts = (value || "").split("|");
-        window._sr.mp3Cache[key.replace(/\\/g, "/").toLowerCase()] = {
-          slug: parts[0] || "",
-          upgrade: parts[1] || "",
-        };
-      }
-    }
+    const treeResponse = await fetchJson(treeEndpoint);
 
     if (treeResponse.isOk) {
       const roots = getData(treeResponse)?.roots || [];
-      if (roots.length > 1) {
-        const allRoot = buildAllTab(roots);
-        displayRoots = [allRoot, ...roots];
-      } else if (roots.length === 1) {
-        displayRoots = roots;
-      } else {
-        displayRoots = [];
-        if (vfsTree) vfsTree.innerHTML = '<div class="placeholder">No VFS directories found. Click the "Generate" button under the "Shoko: VFS" section on the dashboard to build your virtual folders.</div>';
-      }
+      displayRoots = roots;
+      if (roots.length === 0 && vfsTree)
+        vfsTree.innerHTML = '<div class="placeholder">No VFS directories found. Click the "Generate" button under the "Shoko: VFS" section on the dashboard to build your virtual folders.</div>';
       renderTabs();
       renderActiveRoot();
       if (pendingJumpSeriesId || pendingJumpAnidbId) {

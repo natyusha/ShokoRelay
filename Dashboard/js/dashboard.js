@@ -158,11 +158,11 @@
         for (const [taskName, entry] of Object.entries(completeData)) {
           const button = element(taskName);
           if (button?.classList.contains("clicking")) continue;
-          const resultId = entry?.id || entry?.Id;
-          const result = entry?.result ?? entry?.Result ?? entry;
+          const resultId = entry?.id;
+          const result = entry?.result ?? entry;
           if (resultId && seenTaskResults[taskName] === resultId) continue;
 
-          const status = (result.status || result.Status || "").toLowerCase();
+          const status = (result.status || "").toLowerCase();
           const isOk = status === "ok" || status === "cancelled";
 
           toastOperation({ isOk, data: result }, button?.dataset.relayLabel || taskName.replace(/-/g, " "), { hideOnSucceed: 0, key: taskName });

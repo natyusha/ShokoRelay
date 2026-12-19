@@ -367,10 +367,10 @@ public partial class ConfigProvider : IDisposable
             }),
             Accounts = accounts.Select(static account => new
             {
-                account.Id,
-                account.IsPrimary,
-                Username = string.IsNullOrWhiteSpace(account.AdminUsername) ? "Plex Account" : account.AdminUsername,
-                SummaryText = $"{account.Servers.Count} Server{(account.Servers.Count == 1 ? "" : "s")} \u2022 {account.Libraries.Count} Librar{(account.Libraries.Count == 1 ? "y" : "ies")}",
+                id = account.Id,
+                isPrimary = account.IsPrimary,
+                username = string.IsNullOrWhiteSpace(account.AdminUsername) ? "Plex Account" : account.AdminUsername,
+                summaryText = $"{account.Servers.Count} Server{(account.Servers.Count == 1 ? "" : "s")} \u2022 {account.Libraries.Count} Librar{(account.Libraries.Count == 1 ? "y" : "ies")}",
             }),
             StatusText = statusText,
             WebUrl = webUrl,

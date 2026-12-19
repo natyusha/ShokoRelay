@@ -253,6 +253,31 @@
     if (!document.fullscreenElement) playerContainer.requestFullscreen().catch(() => {});
     else document.exitFullscreen();
   }
+
+  /**
+   * Resets player header metadata text, links, and icon states to their idle defaults.
+   * @returns {void}
+   */
+  const resetPlayerHeader = () => {
+    if (playerTitle) playerTitle.textContent = playerTitle.title = "AnimeThemes: VFS Video Player";
+    if (playerAnime) {
+      playerAnime.textContent = playerAnime.title = "Select a theme to begin...";
+      playerAnime.classList.remove("tree-missing");
+      playerAnime.href = "#";
+      playerAnime.style.pointerEvents = "none";
+      playerAnime.style.color = "";
+    }
+    if (playerAnidb) {
+      playerAnidb.textContent = "";
+      playerAnidb.href = "#";
+      playerAnidb.style.pointerEvents = "none";
+    }
+    if (playerNowPlayingFav) {
+      playerNowPlayingFav.style.pointerEvents = "none";
+      playerNowPlayingFav.classList.remove("favourited");
+    }
+    if (playerLocateBtn) playerLocateBtn.style.pointerEvents = "none";
+  };
   // #endregion
 
   // #region Tree & Navigation
@@ -441,30 +466,31 @@
     playerVideo.play().catch(() => {});
 
     const item = webmTreeData.find((themeItem) => themeItem.path === path);
-    if (playerTitle) playerTitle.textContent = playerTitle.title = item ? item.file : "AnimeThemes: VFS Video Player";
-
-    if (playerNowPlayingFav && item) {
-      playerNowPlayingFav.style.pointerEvents = "auto";
-      playerNowPlayingFav.classList.toggle("favourited", favourites.has(item.videoId));
-      playerNowPlayingFav.onclick = (event) => {
-        event.stopPropagation();
-        if (canModifyServerState()) toggleFavourite(item.videoId);
-      };
-    }
-    if (playerLocateBtn && item) playerLocateBtn.style.pointerEvents = "auto";
-
-    if (playerAnime) {
-      playerAnime.textContent = playerAnime.title = item ? item.series : "Select a theme to begin...";
-      playerAnime.classList.toggle("tree-missing", item?.group === MISSING_LABEL);
-      playerAnime.href = item?.seriesId ? `${shokoBase}/webui/collection/series/${item.seriesId}/overview` : "#";
-      playerAnime.style.pointerEvents = item?.seriesId ? "auto" : "none";
-      playerAnime.style.color = item?.seriesId ? "" : "var(--text-color)";
-    }
-
-    if (playerAnidb) {
-      playerAnidb.textContent = item?.anidbId ? `[a${item.anidbId}]` : "";
-      playerAnidb.href = item?.anidbId ? `https://anidb.net/a${item.anidbId}` : "#";
-      playerAnidb.style.pointerEvents = item?.anidbId ? "auto" : "none";
+    if (!item) {
+      resetPlayerHeader();
+    } else {
+      if (playerTitle) playerTitle.textContent = playerTitle.title = item.file;
+      if (playerNowPlayingFav) {
+        playerNowPlayingFav.style.pointerEvents = "auto";
+        playerNowPlayingFav.classList.toggle("favourited", favourites.has(item.videoId));
+        playerNowPlayingFav.onclick = (event) => {
+          event.stopPropagation();
+          if (canModifyServerState()) toggleFavourite(item.videoId);
+        };
+      }
+      if (playerLocateBtn) playerLocateBtn.style.pointerEvents = "auto";
+      if (playerAnime) {
+        playerAnime.textContent = playerAnime.title = item.series;
+        playerAnime.classList.toggle("tree-missing", item.group === MISSING_LABEL);
+        playerAnime.href = item.seriesId ? `${shokoBase}/webui/collection/series/${item.seriesId}/overview` : "#";
+        playerAnime.style.pointerEvents = item.seriesId ? "auto" : "none";
+        playerAnime.style.color = item.seriesId ? "" : "var(--text-color)";
+      }
+      if (playerAnidb) {
+        playerAnidb.textContent = item.anidbId ? `[a${item.anidbId}]` : "";
+        playerAnidb.href = item.anidbId ? `https://anidb.net/a${item.anidbId}` : "#";
+        playerAnidb.style.pointerEvents = item.anidbId ? "auto" : "none";
+      }
     }
     playerTree?.querySelectorAll(".leaf").forEach((leafElement) => leafElement.classList.toggle("active", leafElement.dataset.path === path));
   }
@@ -701,24 +727,7 @@
         localStorage.removeItem(PATH_KEY);
         currentWebmPath = "";
 
-        if (playerTitle) playerTitle.textContent = playerTitle.title = "AnimeThemes: VFS Video Player";
-        if (playerAnime) {
-          playerAnime.textContent = playerAnime.title = "Select a theme to begin...";
-          playerAnime.classList.remove("tree-missing");
-          playerAnime.href = "#";
-          playerAnime.style.pointerEvents = "none";
-          playerAnime.style.color = "";
-        }
-        if (playerAnidb) {
-          playerAnidb.textContent = "";
-          playerAnidb.href = "#";
-          playerAnidb.style.pointerEvents = "none";
-        }
-        if (playerNowPlayingFav) {
-          playerNowPlayingFav.style.pointerEvents = "none";
-          playerNowPlayingFav.classList.remove("favourited");
-        }
-        if (playerLocateBtn) playerLocateBtn.style.pointerEvents = "none";
+        resetPlayerHeader();
         playerTree?.querySelectorAll(".leaf").forEach((leafElement) => leafElement.classList.remove("active"));
         if (playerFill) playerFill.style.width = "0%";
         if (playerTime) playerTime.textContent = "0:00 / 0:00";

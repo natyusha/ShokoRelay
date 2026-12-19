@@ -1,3 +1,4 @@
+using Newtonsoft.Json;
 using Shoko.QueueProcessor.Abstractions;
 
 namespace ShokoRelay.Helpers;
@@ -11,7 +12,7 @@ public static class TaskHelper
     /// <param name="Id">Unique completion identifier.</param>
     /// <param name="CompletedAtUtc">UTC timestamp when the result was recorded.</param>
     /// <param name="Result">The serialized task result payload.</param>
-    public sealed record CompletedTaskEntry(string Id, DateTime CompletedAtUtc, object Result);
+    public sealed record CompletedTaskEntry([property: JsonProperty("id")] string Id, [property: JsonProperty("completedAtUtc")] DateTime CompletedAtUtc, [property: JsonProperty("result")] object Result);
 
     /// <summary>Duration before unacknowledged completed task entries are pruned from memory.</summary>
     private static readonly TimeSpan s_resultTtl = TimeSpan.FromMinutes(10);

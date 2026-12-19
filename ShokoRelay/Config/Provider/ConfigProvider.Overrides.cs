@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
+using Newtonsoft.Json;
 
 namespace ShokoRelay.Config;
 
@@ -207,7 +208,13 @@ public partial class ConfigProvider
     /// <param name="OptionsUrl">TV Show provider URL with current options appended.</param>
     /// <param name="MovieOptionsUrl">Standalone Movie provider URL with current options appended.</param>
     /// <param name="WebhookUrl">Plex webhook endpoint URL.</param>
-    public sealed record ProviderLinksInfo(string BaseUrl, string MovieUrl, string OptionsUrl, string MovieOptionsUrl, string WebhookUrl);
+    public sealed record ProviderLinksInfo(
+        [property: JsonProperty("baseUrl")] string BaseUrl,
+        [property: JsonProperty("movieUrl")] string MovieUrl,
+        [property: JsonProperty("optionsUrl")] string OptionsUrl,
+        [property: JsonProperty("movieOptionsUrl")] string MovieOptionsUrl,
+        [property: JsonProperty("webhookUrl")] string WebhookUrl
+    );
 
     /// <summary>Serializes current non-advanced provider settings into a semicolon-delimited <c>/options/</c> segment and builds all provider and webhook URLs.</summary>
     /// <returns>A <see cref="ProviderLinksInfo"/> record containing all computed URLs.</returns>

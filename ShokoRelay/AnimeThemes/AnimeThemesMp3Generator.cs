@@ -1,3 +1,4 @@
+using Newtonsoft.Json;
 using Shoko.Abstractions.FileSystem;
 using Shoko.Abstractions.Video.Services;
 
@@ -26,18 +27,20 @@ public record AnimeThemesMp3Query(string? Path, string? Slug, int Offset = 0, bo
 /// <param name="Slug">The specific theme slug (e.g. Opening 1).</param>
 /// <param name="DurationSeconds">The duration of the resulting audio file.</param>
 /// <param name="VfsLinksCreated">Number of VFS Theme.mp3 symlinks created or verified for this folder.</param>
+/// <param name="SkipReason">Optional normalized skip reason code (<c>exists</c>, <c>not-found</c>, <c>seasonal</c>, or <c>duplicate</c>).</param>
 public record ThemeMp3OperationResult(
-    string Folder,
-    string Status,
-    string? Message,
-    string? ThemePath = null,
-    string? VfsLinkPath = null,
-    string? AnimeTitle = null,
-    string? AnimeSlug = null,
-    int? SeriesId = null,
-    string? Slug = null,
-    double? DurationSeconds = null,
-    int VfsLinksCreated = 0
+    [property: JsonProperty("folder")] string Folder,
+    [property: JsonProperty("status")] string Status,
+    [property: JsonProperty("message")] string? Message,
+    [property: JsonProperty("themePath")] string? ThemePath = null,
+    [property: JsonProperty("vfsLinkPath")] string? VfsLinkPath = null,
+    [property: JsonProperty("animeTitle")] string? AnimeTitle = null,
+    [property: JsonProperty("animeSlug")] string? AnimeSlug = null,
+    [property: JsonProperty("seriesId")] int? SeriesId = null,
+    [property: JsonProperty("slug")] string? Slug = null,
+    [property: JsonProperty("durationSeconds")] double? DurationSeconds = null,
+    [property: JsonProperty("vfsLinksCreated")] int VfsLinksCreated = 0,
+    [property: JsonProperty("skipReason")] string? SkipReason = null
 );
 
 /// <summary>Aggregated results of a batch MP3 generation operation.</summary>
@@ -52,16 +55,16 @@ public record ThemeMp3OperationResult(
 /// <param name="SkippedSeasonal">Count skipped due to the current season filter.</param>
 /// <param name="SkippedDuplicateSeries">Count skipped because another folder already processed the same series.</param>
 public record ThemeMp3BatchResult(
-    string Root,
-    IReadOnlyList<ThemeMp3OperationResult> Items,
-    int Processed,
-    int Skipped,
-    int Errors,
-    int VfsLinksCreated = 0,
-    int SkippedAlreadyExists = 0,
-    int SkippedNotFound = 0,
-    int SkippedSeasonal = 0,
-    int SkippedDuplicateSeries = 0
+    [property: JsonProperty("root")] string Root,
+    [property: JsonProperty("items")] IReadOnlyList<ThemeMp3OperationResult> Items,
+    [property: JsonProperty("processed")] int Processed,
+    [property: JsonProperty("skipped")] int Skipped,
+    [property: JsonProperty("errors")] int Errors,
+    [property: JsonProperty("vfsLinksCreated")] int VfsLinksCreated = 0,
+    [property: JsonProperty("skippedAlreadyExists")] int SkippedAlreadyExists = 0,
+    [property: JsonProperty("skippedNotFound")] int SkippedNotFound = 0,
+    [property: JsonProperty("skippedSeasonal")] int SkippedSeasonal = 0,
+    [property: JsonProperty("skippedDuplicateSeries")] int SkippedDuplicateSeries = 0
 );
 
 /// <summary>Aggregated results of an MP3 audit operation.</summary>
@@ -117,6 +120,12 @@ public partial class AnimeThemesMp3Generator(
 
     /// <summary>In-memory cache mapping physical folder paths to their associated theme slugs.</summary>
     private ConcurrentDictionary<string, string>? _themeMp3Cache;
+
+    /// <summary>Monotonically incremented counter tracking MP3 cache mutations for downstream cache invalidation.</summary>
+    private long _cacheVersion;
+
+    /// <summary>Gets the current monotonic Theme.mp3 cache version.</summary>
+    public long CacheVersion => Volatile.Read(ref _cacheVersion);
 
     /// <summary>Lock object used to synchronize access to the MP3 cache.</summary>
     private readonly Lock _cacheLock = new();
@@ -277,16 +286,16 @@ public partial class AnimeThemesMp3Generator(
             {
                 string skipMessage = "Series does not match the current season filter.";
                 logger.LogDebug("AnimeThemes MP3: Skipped series -> {Title} [{LocalId}] ({Message})", series.GetDisplayTitle(), series.LocalID, skipMessage);
-                return new(folder, "skipped", skipMessage);
+                return new(folder, "skipped", skipMessage, SkipReason: "seasonal");
             }
         }
 
         if (batchProcessedSeries != null && !batchProcessedSeries.TryAdd(series.LocalID, 0))
-            return new(folder, "skipped", "Theme already processed for this series in another directory.");
+            return new(folder, "skipped", "Theme already processed for this series in another directory.", SkipReason: "duplicate");
 
         string themePath = Path.Combine(folder, "Theme.mp3");
         if (!query.Force && fileSystem.FileExists(themePath))
-            return new(folder, "skipped", "Theme.mp3 already exists.");
+            return new(folder, "skipped", "Theme.mp3 already exists.", SkipReason: "exists");
 
         string? tempAudioPath = null;
         string? tempMp3Path = null;
@@ -374,7 +383,7 @@ public partial class AnimeThemesMp3Generator(
                 if (!query.Batch)
                     logger.LogInformation("AnimeThemes MP3: Skipped series -> {Title} [{LocalId}] ({Message})", series.GetDisplayTitle(), series.LocalID, skipMessage);
 
-                return new(folder, "skipped", skipMessage);
+                return new(folder, "skipped", skipMessage, SkipReason: "not-found");
             }
 
             // Download an audio file to a temporary location on disk
@@ -561,14 +570,21 @@ public partial class AnimeThemesMp3Generator(
                         else if (processResult.Status == "skipped")
                         {
                             skipped++;
-                            if (string.Equals(processResult.Message, "Theme.mp3 already exists.", StringComparison.Ordinal))
-                                skippedAlreadyExists++;
-                            else if (string.Equals(processResult.Message, "Series does not match the current season filter.", StringComparison.Ordinal))
-                                skippedSeasonal++;
-                            else if (string.Equals(processResult.Message, "Theme already processed for this series in another directory.", StringComparison.Ordinal))
-                                skippedDuplicateSeries++;
-                            else
-                                skippedNotFound++;
+                            switch (processResult.SkipReason)
+                            {
+                                case "exists":
+                                    skippedAlreadyExists++;
+                                    break;
+                                case "seasonal":
+                                    skippedSeasonal++;
+                                    break;
+                                case "duplicate":
+                                    skippedDuplicateSeries++;
+                                    break;
+                                default:
+                                    skippedNotFound++;
+                                    break;
+                            }
                         }
                         else
                             errors++;

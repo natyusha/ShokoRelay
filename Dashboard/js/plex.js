@@ -60,44 +60,80 @@
 
   // #region Logic
   /**
+   * Executes the shared Plex PIN OAuth flow and polls for token persistence.
+   * @param {Object} options - Flow configuration options.
+   * @param {HTMLElement|null} options.container - Element receiving the temporary login link.
+   * @param {string} options.linkId - DOM id assigned to the temporary login link.
+   * @param {string} options.linkText - Visible text for the temporary login link.
+   * @param {boolean} options.isSecondary - Whether to link the resulting account as secondary.
+   * @param {Function} options.onStart - Callback invoked immediately before inserting the login link.
+   * @param {Function} options.setTimer - Callback storing the active polling interval handle.
+   * @param {Function} options.onStop - Callback clearing the active polling interval handle.
+   * @param {Function} options.onError - Callback invoked when PIN creation or polling fails.
+   * @param {Function} options.onSuccess - Callback invoked once Plex confirms the token was saved.
+   * @returns {Promise<void>}
+   */
+  async function runPlexPinFlow({ container, linkId, linkText, isSecondary, onStart, setTimer, onStop, onError, onSuccess }) {
+    const response = await fetchJson(base + "/plex/auth");
+    const pinData = getData(response);
+    if (!response.isOk || !pinData?.pinId || !pinData?.authUrl) {
+      onError(response);
+      return;
+    }
+
+    const activePinId = pinData.pinId;
+    if (isSecondary === false) plexPinId = activePinId;
+    if (container) {
+      onStart();
+      let loginLink = element(linkId);
+      if (!loginLink) {
+        loginLink = document.createElement("a");
+        loginLink.id = linkId;
+        loginLink.target = "_blank";
+        loginLink.rel = "noopener noreferrer";
+        container.appendChild(loginLink);
+      }
+      loginLink.href = pinData.authUrl;
+      loginLink.textContent = linkText;
+    }
+
+    onStop();
+    const statusQuery = isSecondary ? `${base}/plex/auth/status?pinId=${encodeURIComponent(activePinId)}&secondary=true` : `${base}/plex/auth/status?pinId=${encodeURIComponent(activePinId)}`;
+    setTimer(
+      setInterval(async () => {
+        const statusResponse = await fetchJson(statusQuery, {}, !isSecondary);
+        const statusData = getData(statusResponse);
+        if (!statusResponse.isOk) {
+          if (isSecondary) {
+            onError(statusResponse);
+          }
+          return;
+        }
+        if (statusData?.tokenSaved) {
+          onStop();
+          onSuccess();
+        }
+      }, 2000),
+    );
+  }
+
+  /**
    * Initiate the Plex OAuth flow and start polling for status.
    * @returns {Promise<void>}
    */
-  async function startPlexAuth() {
-    const response = await fetchJson(base + "/plex/auth");
-    const pinData = getData(response);
-
-    if (!response.isOk || !pinData?.pinId || !pinData?.authUrl) return setPlexStartAction();
-
-    plexPinId = pinData.pinId;
+  function startPlexAuth() {
     const authAction = element("plex-auth-action");
-    if (authAction) {
-      // Hide the initial buttons while the login link is active
-      authAction.querySelectorAll(".plex-auth-state").forEach((authElement) => (authElement.hidden = true));
-
-      // Create or update the login link
-      let loginLink = element("plex-login");
-      if (!loginLink) {
-        loginLink = document.createElement("a");
-        loginLink.id = "plex-login";
-        loginLink.target = "_blank";
-        loginLink.rel = "noopener noreferrer";
-        authAction.appendChild(loginLink);
-      }
-      loginLink.href = pinData.authUrl;
-      loginLink.textContent = "Login";
-    }
-
-    stopPlexPolling();
-    plexPollTimer = setInterval(async () => {
-      const statusResponse = await fetchJson(`${base}/plex/auth/status?pinId=${encodeURIComponent(plexPinId)}`);
-      const statusData = getData(statusResponse);
-
-      if (statusResponse.isOk && statusData?.tokenSaved) {
-        stopPlexPolling();
-        refreshPlexState();
-      }
-    }, 2000);
+    return runPlexPinFlow({
+      container: authAction,
+      linkId: "plex-login",
+      linkText: "Login",
+      isSecondary: false,
+      onStart: () => authAction.querySelectorAll(".plex-auth-state").forEach((authElement) => (authElement.hidden = true)),
+      setTimer: (timerHandle) => (plexPollTimer = timerHandle),
+      onStop: stopPlexPolling,
+      onError: setPlexStartAction,
+      onSuccess: refreshPlexState,
+    });
   }
 
   /**
@@ -126,10 +162,10 @@
     }
 
     plexAccounts.forEach((account) => {
-      const id = account.Id || "";
-      const isPrimary = !!account.IsPrimary;
-      const username = account.Username || "Plex Account";
-      const summaryText = account.SummaryText || "";
+      const id = account.id || "";
+      const isPrimary = !!account.isPrimary;
+      const username = account.username || "Plex Account";
+      const summaryText = account.summaryText || "";
 
       const row = document.createElement("div");
       row.className = "plex-account-row";
@@ -181,49 +217,37 @@
    * Starts the Plex PIN OAuth flow for linking an additional secondary Plex account.
    * @returns {Promise<void>}
    */
-  async function startSecondaryPlexAuth() {
+  function startSecondaryPlexAuth() {
     const container = element("plex-secondary-auth");
     const addBtn = element("plex-add-account");
-    if (!container || !addBtn) return;
+    if (!container || !addBtn) return Promise.resolve();
 
     addBtn.disabled = true;
-    const response = await fetchJson(base + "/plex/auth");
-    const pinData = getData(response);
-    if (!response.isOk || !pinData?.pinId || !pinData?.authUrl) {
-      toastOperation(response, "Add Plex Account");
-      resetSecondaryAuthUI();
-      return;
-    }
-
-    const pinId = pinData.pinId;
-    addBtn.hidden = true;
-
-    let loginLink = element("plex-secondary-login");
-    if (!loginLink) {
-      loginLink = document.createElement("a");
-      loginLink.id = "plex-secondary-login";
-      loginLink.target = "_blank";
-      loginLink.rel = "noopener noreferrer";
-      container.appendChild(loginLink);
-    }
-    loginLink.href = pinData.authUrl;
-    loginLink.textContent = "Login (Secondary Account)";
-
-    if (secondaryPollTimer) clearInterval(secondaryPollTimer);
-    secondaryPollTimer = setInterval(async () => {
-      const statusResponse = await fetchJson(`${base}/plex/auth/status?pinId=${encodeURIComponent(pinId)}&secondary=true`, {}, false);
-      const statusData = getData(statusResponse);
-      if (!statusResponse.isOk) {
-        toastOperation(statusResponse, "Add Plex Account");
+    return runPlexPinFlow({
+      container,
+      linkId: "plex-secondary-login",
+      linkText: "Login (Secondary Account)",
+      isSecondary: true,
+      onStart: () => {
+        addBtn.hidden = true;
+      },
+      setTimer: (timerHandle) => (secondaryPollTimer = timerHandle),
+      onStop: () => {
+        if (secondaryPollTimer) {
+          clearInterval(secondaryPollTimer);
+          secondaryPollTimer = null;
+        }
+      },
+      onError: (errorResponse) => {
+        toastOperation(errorResponse, "Add Plex Account");
         resetSecondaryAuthUI();
-        return;
-      }
-      if (statusData?.tokenSaved) {
+      },
+      onSuccess: async () => {
         resetSecondaryAuthUI();
         showToast("Secondary Plex account linked", "success", 3000);
         await refreshPlexState();
-      }
-    }, 2000);
+      },
+    });
   }
 
   /**

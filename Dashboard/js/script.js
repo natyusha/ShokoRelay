@@ -111,17 +111,7 @@
             <input id="auth-username" type="text" autocomplete="username" placeholder="Enter your Shoko username" />
             <label for="auth-password">Password</label>
             <input id="auth-password" type="password" autocomplete="current-password" placeholder="Enter your Shoko password" />
-            <label class="shoko-checkbox">
-              <input id="auth-remember" type="checkbox" />
-              <span class="shoko-checkbox-icon" aria-hidden="true">
-                <svg class="unchecked"><use href="img/icons.svg#checkbox-blank-circle-outline"></use></svg>
-                <svg class="checked"><use href="img/icons.svg#checkbox-marked-circle-outline"></use></svg>
-              </span>
-              <span class="shoko-checkbox-text">
-                <span class="shoko-checkbox-title">Remember Me</span><br />
-                <small>Persist session across browser restarts</small>
-              </span>
-            </label>
+            ${renderCheckboxHtml({ id: "auth-remember", title: "Remember Me", description: "Persist session across browser restarts" })}
           </div>
           <footer>
             <button id="auth-cancel" class="cancel" type="button">Cancel</button>
@@ -302,47 +292,50 @@
    * @returns {*} The actual result data.
    */
   function getData(response) {
-    return response?.data?.Data ?? response?.data?.data ?? response?.data;
+    return response?.data?.data ?? response?.data;
+  }
+
+  /**
+   * Renders the shared Shoko Relay styled checkbox markup.
+   * @param {Object} options - Checkbox rendering options.
+   * @param {string} [options.id] - Optional input element ID.
+   * @param {string} options.title - Main checkbox title label.
+   * @param {string} [options.description] - Optional secondary description text.
+   * @param {string|number} [options.value] - Optional input value attribute.
+   * @param {boolean} [options.blockDescription=false] - Whether to render the description as a block element without a line break.
+   * @returns {string} The HTML markup string for the checkbox label.
+   */
+  function renderCheckboxHtml({ id = "", title, description = "", value = "", blockDescription = false }) {
+    const idAttr = id ? ` id="${esc(id)}"` : "";
+    const valueAttr = value !== "" ? ` value="${esc(value)}"` : "";
+    const descHtml = description ? (blockDescription ? `<small class="shoko-checkbox-desc" style="display:block">${esc(description)}</small>` : `<br /><small>${esc(description)}</small>`) : "";
+    return `<label class="shoko-checkbox"><input${idAttr} type="checkbox"${valueAttr}>
+      <span class="shoko-checkbox-icon" aria-hidden="true">
+      <svg class="unchecked"><use href="img/icons.svg#checkbox-blank-circle-outline"></use></svg>
+      <svg class="checked"><use href="img/icons.svg#checkbox-marked-circle-outline"></use></svg></span>
+      <span class="shoko-checkbox-text"><span class="shoko-checkbox-title">${esc(title)}</span>${descHtml}</span></label>`;
   }
   // #endregion
 
   // #region Helpers
   /**
-   * Build a human-readable summary string and error count from common API response fields.
+   * Builds a human-readable summary string and error count using server-provided summary fields with minimal fallback for validation errors.
    * @param {Object} response - The normalized fetch response object.
    * @returns {{text: string, errorCount: number}} Summarized details.
    */
   function summarizeResult(response) {
     const responseData = getData(response);
-    if (!responseData) return { text: "", errorCount: 0 };
+    const envelopeSummary = response?.data?.summary;
+    const envelopeErrors = Number(response?.data?.errorCount) || 0;
+    if (envelopeSummary) return { text: envelopeSummary, errorCount: envelopeErrors };
+    if (!responseData) return { text: "", errorCount: envelopeErrors };
     if (responseData.errors && typeof responseData.errors === "object" && !Array.isArray(responseData.errors)) {
       const messages = Object.values(responseData.errors).flat();
       if (messages.length > 0) return { text: messages.join(", "), errorCount: messages.length };
     }
     if (response.isOk === false && responseData.title && !responseData.message) return { text: responseData.title, errorCount: 1 };
-
-    const parts = [];
-    const keys = {
-      processed: ["SeriesProcessed", "Processed", "ScannedCount", "ProcessedShows"],
-      created: ["LinksCreated", "Created", "UpdatedShows"],
-      marked: ["Marked", "MarkedWatched", "UpdatedEpisodes"],
-      skipped: ["Skipped", "SkippedCount"],
-      votes: ["VotesFound"],
-      errors: ["Errors", "ErrorsList", "Message"],
-      uploaded: ["Uploaded"],
-    };
-    let errorCount = 0;
-
-    Object.entries(keys).forEach(([label, aliases]) => {
-      const match = aliases.find((key) => responseData[key] !== undefined && responseData[key] !== null);
-      if (match === undefined) return;
-      const value = responseData[match];
-      const count = label === "errors" ? (Array.isArray(value) ? value.length : Number(value) || 0) : value;
-      if (label === "errors") errorCount = count;
-      if ((label !== "errors" && label !== "votes") || count > 0) parts.push(`${label}: ${count}`);
-    });
-    const text = parts.length ? parts.join(", ") : typeof responseData === "string" ? (responseData.length > 200 ? responseData.substring(0, 200) + "..." : responseData) : "";
-    return { text, errorCount };
+    const text = typeof responseData === "string" ? (responseData.length > 200 ? responseData.substring(0, 200) + "..." : responseData) : "";
+    return { text, errorCount: envelopeErrors };
   }
 
   /**
@@ -402,9 +395,9 @@
   function toastOperation(response, label, options = {}) {
     const { summary, hideOnSucceed, type, key } = options;
     const { text, errorCount } = summarizeResult(response);
-    const reportUrl = response.data?.reportUrl || response.data?.ReportUrl;
+    const reportUrl = response.data?.reportUrl;
     const reportLink = reportUrl ? `[<a href="${esc(reportUrl)}" target="_blank" rel="noopener noreferrer" class="report-link">view report</a>]` : "";
-    const status = (response.data?.status || response.data?.Status || "").toLowerCase();
+    const status = (response.data?.status || "").toLowerCase();
     const toastKey =
       key ||
       (reportUrl
@@ -416,12 +409,12 @@
         : label);
 
     if (response.isOk) {
-      const display = summary || response.data?.message || response.data?.Message || (status !== "ok" ? status : null) || text || "Complete";
+      const display = summary || response.data?.message || (status !== "ok" ? status : null) || text || "Complete";
       const toastType = type || (status === "queued" ? "info" : status === "cancelled" ? "warning" : errorCount > 0 ? "error" : "success");
       const persistence = status === "queued" ? TOAST_MS : errorCount > 0 ? 0 : (hideOnSucceed ?? (reportUrl ? 0 : TOAST_MS));
       showToast(`${esc(label)}: ${esc(display)} ${reportLink}`, toastType, persistence, toastKey);
     } else {
-      const display = summary || response.data?.message || response.data?.Message || text || (typeof response.data === "string" ? response.data : JSON.stringify(response.data));
+      const display = summary || response.data?.message || text || (typeof response.data === "string" ? response.data : JSON.stringify(response.data));
       showToast(`${esc(label)} Failed: ${esc(display)} ${reportLink}`, "error", 0, toastKey);
     }
   }
@@ -550,10 +543,11 @@
     saveSettings,
     flushSaves,
     summarizeResult,
+    renderCheckboxHtml,
     actions: {},
     /**
-     * Synchronizes links, user mappings, schedule override status, FFmpeg availability, and VFS state from a server /config response payload.
-     * @param {Object|null|undefined} data - Response payload containing optional links, userMappings, scheduleStatus, ffmpeg, and vfsInitialized fields.
+     * Synchronizes links, user mappings, schedule override status, FFmpeg availability, normalized fields, and VFS state from a server /config response payload.
+     * @param {Object|null|undefined} data - Response payload containing optional links, userMappings, scheduleStatus, ffmpeg, normalized, and vfsInitialized fields.
      * @returns {void}
      */
     applyConfigSyncState: (data) => {
@@ -561,6 +555,20 @@
       if (data.links) window._sr.providerLinks = data.links;
       if (data.ffmpeg) window._sr.ffmpegStatus = data.ffmpeg;
       if (data.vfsInitialized !== undefined) window._sr.vfsInitialized = !!data.vfsInitialized;
+      if (data.normalized) {
+        const pathMap = {
+          FolderExclusions: "Advanced.FolderExclusions",
+          ManagedFolderExclusions: "Advanced.ManagedFolderExclusions",
+          CollectionExclusions: "Advanced.CollectionExclusions",
+          TagOverrides: "TagOverrides",
+        };
+        for (const [key, configPath] of Object.entries(pathMap)) {
+          if (data.normalized[key] === undefined) continue;
+          if (window.relaySettings) window._sr.setValueByPath(window.relaySettings, configPath, data.normalized[key]);
+          const control = document.querySelector(`[data-config-path="${configPath}"]`);
+          if (control && control !== document.activeElement) control.value = data.normalized[key];
+        }
+      }
       if (data.userMappings) {
         window._sr.userMappingsData = data.userMappings;
         if (window.relaySettings?.Automation) window.relaySettings.Automation.UserMappings = data.userMappings.raw || "";

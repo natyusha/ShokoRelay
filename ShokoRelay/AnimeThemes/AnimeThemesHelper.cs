@@ -554,5 +554,13 @@ internal static partial class AnimeThemesHelper
     /// <returns>A formatted string tag.</returns>
     internal static string FormatSlugTag(string? suffix) => string.IsNullOrWhiteSpace(suffix) ? "" : $" ({(s_slugFormatting.TryGetValue(suffix.Trim(), out var formatted) ? formatted : suffix)})";
 
+    /// <summary>Formats a display theme slug by shortening <c>Opening</c>/<c>Ending</c> prefixes to <c>OP</c>/<c>ED</c> while preserving variant suffixes.</summary>
+    /// <param name="rawSlug">The raw ID3v2 theme slug string.</param>
+    /// <returns>The shortened display slug.</returns>
+    internal static string FormatDisplaySlug(string? rawSlug) =>
+        string.IsNullOrWhiteSpace(rawSlug)
+            ? string.Empty
+            : SlugStandardizeRegex().Replace(rawSlug.Trim(), static match => $"{(match.Groups[1].Value.StartsWith("O", StringComparison.OrdinalIgnoreCase) ? "OP" : "ED")}{match.Groups[2].Value}");
+
     #endregion
 }

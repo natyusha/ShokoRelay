@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.DependencyInjection;
+using Newtonsoft.Json;
 using Shoko.Abstractions.User;
 using Shoko.Abstractions.User.Services;
 using Shoko.QueueProcessor.Abstractions;
@@ -205,7 +206,16 @@ public abstract class ShokoRelayBaseController(ConfigProvider configProvider, IM
     /// <param name="Message">An optional descriptive message or error detail.</param>
     /// <param name="Data">The actual result data object.</param>
     /// <param name="ReportUrl">An optional URL to a generated task report file.</param>
-    public record RelayResponse<T>(string Status = "ok", string? Message = null, T? Data = default, string? ReportUrl = null);
+    /// <param name="Summary">An optional server-formatted concise summary string for dashboard notifications.</param>
+    /// <param name="ErrorCount">The count of errors associated with the completed operation.</param>
+    public record RelayResponse<T>(
+        [property: JsonProperty("status")] string Status = "ok",
+        [property: JsonProperty("message")] string? Message = null,
+        [property: JsonProperty("data")] T? Data = default,
+        [property: JsonProperty("reportUrl")] string? ReportUrl = null,
+        [property: JsonProperty("summary")] string? Summary = null,
+        [property: JsonProperty("errorCount")] int ErrorCount = 0
+    );
 
     #endregion
 

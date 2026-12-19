@@ -151,7 +151,7 @@ public class AnimeThemesController(
         Logger.LogInformation("AnimeThemes Map: Fetching curated mapping file from GitHub...");
         int count = await animeThemesMapping.ImportMappingFromUrlAsync(AtRawMapUrl, cancellationToken).ConfigureAwait(false);
         Logger.LogInformation("AnimeThemes Map: Import successful. {Count} entries updated.", count);
-        return Ok(new RelayResponse<object>(Data: new { count }));
+        return Ok(new RelayResponse<object>(Data: new { count }, Summary: $"imported: {count}"));
     }
 
     #endregion
@@ -287,7 +287,10 @@ public class AnimeThemesController(
         {
             var tags = AnimeThemesHelper.ReadId3v2Tags(themePath, fileSystem);
             foreach (var tag in tags)
-                Response.Headers[$"X-Theme-{tag.Key}"] = Uri.EscapeDataString(tag.Value);
+            {
+                string headerValue = tag.Key.Equals("Slug", StringComparison.OrdinalIgnoreCase) ? AnimeThemesHelper.FormatDisplaySlug(tag.Value) : tag.Value;
+                Response.Headers[$"X-Theme-{tag.Key}"] = Uri.EscapeDataString(headerValue);
+            }
             Response.Headers["Access-Control-Expose-Headers"] = "X-Theme-Title, X-Theme-Slug, X-Theme-Artist, X-Theme-Album";
         }
         catch { }
