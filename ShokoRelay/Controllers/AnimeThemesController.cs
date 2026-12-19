@@ -98,16 +98,13 @@ public class AnimeThemesController(
     [HttpGet("animethemes/vfs/build")]
     public Task<IActionResult> AnimeThemesVfsBuild([FromQuery] string? filter = null, [FromQuery] bool queue = false)
     {
-        if (ValidateFilterOrBadRequest(filter, out var filterIds) is { } guard)
-            return Task.FromResult(guard);
-
-        string normalizedFilter = string.Join(",", filterIds.Order());
-        string filterKey = RelayJobBase.ComputeFilterKey(normalizedFilter);
-        return ExecuteFilteredJobAsync<AtVfsBuildJob>(ShokoRelayConstants.TaskAtVfsBuild, queue, filterIds, static (job, normalizedFilter, filterKey) =>
-        {
-            job.Filter = normalizedFilter;
-            job.FilterKey = filterKey;
-        });
+        return ValidateFilterOrBadRequest(filter, out var filterIds) is { } guard
+            ? Task.FromResult(guard)
+            : ExecuteFilteredJobAsync<AtVfsBuildJob>(ShokoRelayConstants.TaskAtVfsBuild, queue, filterIds, static (job, normalizedFilter, filterKey) =>
+            {
+                job.Filter = normalizedFilter;
+                job.FilterKey = filterKey;
+            });
     }
 
     /// <summary>Generates the anime‑themes mapping CSV, tests a single filename mapping, or updates/saves a mapping.</summary>

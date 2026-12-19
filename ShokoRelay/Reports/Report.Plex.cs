@@ -64,6 +64,7 @@ public static partial class Report
         var tvLibraries = libraries.Where(library => !string.Equals(library.Type, "movie", StringComparison.OrdinalIgnoreCase)).ToList();
         var movieLibraries = libraries.Where(library => string.Equals(library.Type, "movie", StringComparison.OrdinalIgnoreCase)).ToList();
 
+        // Formats a discovered library block including URL override state, agent options, and configured paths
         void PrintLib(PlexAvailableLibrary library)
         {
             string urlLabel = (customUrl != null && string.Equals(library.ServerUrl.TrimEnd('/'), customUrl, StringComparison.OrdinalIgnoreCase)) ? " [Override]" : "";
@@ -165,6 +166,7 @@ public static partial class Report
                 + (library.Errors > 0 ? $", Errors={library.Errors}" : "")
         );
 
+        // Appends grouped assignment, upload/theme-URL, and removal lines for either TV or Movie libraries
         void AddItems(string header, bool isMovie)
         {
             var sectionLines = new List<string>();
@@ -244,6 +246,7 @@ public static partial class Report
                 + (library.Errors > 0 ? $", Errors={library.Errors}" : "")
         );
 
+        // Appends formatted old-to-new rating update lines for a single media type (Series, Episode, or Movie)
         void AddChanges(string header, string type) =>
             AddListSection(
                 items,

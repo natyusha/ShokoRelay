@@ -80,7 +80,7 @@ public static class ContentRatingHelper
 
             string? contentRating = null;
 
-            // Iterate tags in order, check AniDB weight thresholds
+            // Evaluates weighted AniDB content indicators in priority order, returning immediately on TV-MA
             (string Rating, bool IsAdult)? ApplyWeightedChecks((string Key, int Tv14, int TvMa)[] checks)
             {
                 foreach (var (key, tv14, tvMa) in checks)
@@ -134,6 +134,7 @@ public static class ContentRatingHelper
     {
         var shokoSeries = series as IShokoSeries;
 
+        // Fetches AniList content ratings lazily only when TMDB provides none
         IReadOnlyList<IContentRating>? GetAniListRatings() =>
             MetadataSource.TryGet("anilist", out var anilistSource) && shokoSeries?.GetLinkedSeries(anilistSource).FirstOrDefault() is { ContentRatings.Count: > 0 } anilistSeries
                 ? anilistSeries.ContentRatings

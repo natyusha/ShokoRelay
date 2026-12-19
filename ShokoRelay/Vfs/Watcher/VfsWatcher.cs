@@ -255,6 +255,7 @@ public partial class VfsWatcher(
         var affectedIds = new HashSet<int>();
         var affectedSeries = new List<IShokoSeries>();
 
+        // Queues both the primary series ID and every member of its current override group
         void AddSeriesAndGroup(IShokoSeries series)
         {
             affectedIds.Add(series.GetPrimaryId(metadataService));
@@ -416,6 +417,7 @@ public partial class VfsWatcher(
                 continue;
             }
 
+            // Rebuilds VFS and AnimeThemes links under VfsLock, refreshes poll baselines, and triggers Plex updates
             async Task RebuildAndNotifyAsync(List<int> targetIds, bool logSummary)
             {
                 await VfsShared.VfsLock.WaitAsync(stopToken).ConfigureAwait(false);

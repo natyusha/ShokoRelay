@@ -110,6 +110,7 @@ public partial class CollectionService(
             var targetStages = progress?.Slice(5m, 90m).InStages([.. Enumerable.Repeat(1m, Math.Max(1, targets.Count))]);
             targetStages?.Report(0);
 
+            // Locates and parses a collection .nfo using this run's pre-resolved root and directory caches
             PlexHelper.CollectionNfoData? LoadCollectionNfo(IShokoSeries targetSeries, string baseName, int groupId) =>
                 PlexHelper.LoadCollectionNfo(targetSeries, baseName, groupId, metadataService, globalRoots, fileSystem, seriesRootsCache, directoryFilesCache, groupTitleKeys, logger: logger).Data;
 
@@ -130,6 +131,7 @@ public partial class CollectionService(
                     targetErrors
                 ) = (0, 0, 0, 0, 0, 0, 0, 0, 0);
 
+                // Updates global and per-target upload/skip counters and marks the cache dirty on live uploads
                 void RecordUploadOutcome(AssetUploadOutcome uploadOutcome, string assetLabel)
                 {
                     if (uploadOutcome == AssetUploadOutcome.None)
@@ -164,6 +166,7 @@ public partial class CollectionService(
                     }
                 }
 
+                // Folds metadata update, locked-field skip, and cache-dirty flags from a single collection sync into run totals
                 void ApplyMetadataSyncOutcome(MetadataThemeSyncOutcome outcome)
                 {
                     if (outcome.MetadataUpdated)
@@ -226,6 +229,7 @@ public partial class CollectionService(
                 var groupCollectionInfoCache = new Dictionary<int, (string? BaseName, string? EffectiveName, PlexHelper.CollectionNfoData? Nfo, IShokoGroup? Group, IShokoSeries? PrimarySeries)>();
                 var standaloneMovieNameCache = new Dictionary<int, string?>();
 
+                // Resolves base/effective collection titles, NFO overrides, group, and primary series with per-run caching
                 (string? BaseName, string? EffectiveName, PlexHelper.CollectionNfoData? Nfo, IShokoGroup? Group, IShokoSeries? PrimarySeries) ResolveSeriesCollectionInfo(IShokoSeries? targetSeries)
                 {
                     if (targetSeries == null)
@@ -260,6 +264,7 @@ public partial class CollectionService(
                     return (null, null, null, null, targetSeries);
                 }
 
+                // Returns the cached Plex collection ID or creates the collection when not running in dry-run mode
                 async Task<int> ResolveCollectionIdAsync(string title)
                 {
                     if (collectionIdMap.TryGetValue(title, out int existingId))

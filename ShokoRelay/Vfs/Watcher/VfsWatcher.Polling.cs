@@ -69,6 +69,7 @@ public partial class VfsWatcher
                     var currentSidecarsByDir = CaptureDirectoriesSidecars(_dirToSeriesIds.Keys, Settings, pollToken);
                     var currentCollectionImages = CaptureCollectionSnapshots(pollToken);
 
+                    // Reports added, modified (timestamp changed), and deleted paths between two snapshots
                     static void CollectSnapshotDiffs(Dictionary<string, long> previous, Dictionary<string, long> current, Action<string> onChanged)
                     {
                         foreach (var (filePath, ticks) in current)
@@ -347,6 +348,7 @@ public partial class VfsWatcher
         var groups = metadataService.GetAllShokoGroups()?.ToList() ?? [];
         Dictionary<string, IShokoGroup>? nfoTitleGroups = null;
 
+        // Matches a collection metadata base name against explicit c{id}, group title, or unambiguous bare ID
         IShokoGroup? ResolveGroupByBaseName(string baseName)
         {
             string? normalizedKey = PlexHelper.NormalizeCollectionKey(baseName);
@@ -363,6 +365,7 @@ public partial class VfsWatcher
             return matchedGroup;
         }
 
+        // Lazily indexes parsed NFO <title> overrides back to their owning Shoko groups
         Dictionary<string, IShokoGroup> GetNfoTitleGroupMap()
         {
             if (nfoTitleGroups != null)

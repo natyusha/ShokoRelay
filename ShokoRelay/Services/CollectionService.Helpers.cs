@@ -21,92 +21,7 @@ public partial class CollectionService
 
     #endregion
 
-    #region Meta & Cache Helpers
-
-    /// <summary>Resolves and uploads all configured artwork types for a standard or smart Plex collection.</summary>
-    /// <param name="target">Target Plex library.</param>
-    /// <param name="collectionId">Plex collection rating key.</param>
-    /// <param name="collectionName">Collection display title.</param>
-    /// <param name="plexCollection">Existing Plex collection metadata item, if available.</param>
-    /// <param name="isSmart">Whether the collection is a Plex smart collection.</param>
-    /// <param name="series">Primary Shoko series for standard collections, or <c>null</c> for smart collections.</param>
-    /// <param name="posted">Optional deduplication set tracking <c>{postedKey}\0{prefix}</c> keys for standard collections.</param>
-    /// <param name="postedKey">Deduplication key prefix for this collection.</param>
-    /// <param name="globalRoots">Active managed folder root paths for smart collection lookups.</param>
-    /// <param name="seriesRootsCache">Per-run cache mapping series IDs to resolved import roots.</param>
-    /// <param name="directoryFilesCache">Per-run cache mapping collection metadata directories to file lists.</param>
-    /// <param name="cache">Mutable upload timestamp cache dictionary.</param>
-    /// <param name="uploadedDetails">Target list for recording uploaded artwork details.</param>
-    /// <param name="recordOutcome">Callback recording upload/skip counters by asset type.</param>
-    /// <param name="dryRun">Indicates whether to perform a dry run and skip uploads.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <param name="alternateName">Optional alternate collection title (e.g. original Shoko group title or NFO title).</param>
-    /// <param name="groupTitleKeys">Optional pre-computed set of normalized Shoko group titles.</param>
-    /// <returns>A task representing the asynchronous artwork upload pass.</returns>
-    private async Task UploadCollectionArtworkSetAsync(
-        PlexLibraryTarget target,
-        int collectionId,
-        string collectionName,
-        PlexMetadataItem? plexCollection,
-        bool isSmart,
-        IShokoSeries? series,
-        HashSet<string>? posted,
-        string postedKey,
-        IReadOnlyList<string> globalRoots,
-        Dictionary<int, IReadOnlyList<string>> seriesRootsCache,
-        Dictionary<string, string[]> directoryFilesCache,
-        Dictionary<string, string> cache,
-        List<CollectionUploadDetail> uploadedDetails,
-        Action<AssetUploadOutcome, string> recordOutcome,
-        bool dryRun,
-        CancellationToken cancellationToken,
-        string? alternateName = null,
-        IReadOnlySet<string>? groupTitleKeys = null
-    )
-    {
-        bool isMovieTarget = target.LibraryType == PlexLibraryType.Movie;
-        foreach (var assetConfig in PlexConstants.CollectionImageConfigs)
-        {
-            if (posted != null && !posted.Add($"{postedKey}\0{assetConfig.Prefix}"))
-                continue;
-
-            string? imagePath = GetCollectionImage(
-                isSmart ? null : series,
-                collectionName,
-                collectionId,
-                assetConfig.Suffixes,
-                assetConfig.ImageType,
-                allowPrimarySeriesFallback: !isSmart && assetConfig.DefaultFallback && Settings.CollectionImages,
-                allowGroupPreferred: !isSmart && assetConfig.DefaultFallback,
-                globalRoots: globalRoots,
-                seriesRootsCache: seriesRootsCache,
-                directoryFilesCache: directoryFilesCache,
-                alternateName: alternateName,
-                groupTitleKeys: groupTitleKeys
-            );
-
-            bool plexHasPoster = assetConfig.Prefix != "posters" || (plexCollection?.Thumb != null && !plexCollection.Thumb.Contains("/composite/", StringComparison.OrdinalIgnoreCase));
-            string cacheKey = isSmart ? $"{target.SectionId}|{PlexConstants.SmartCollectionPrefix}{collectionId}|{assetConfig.Prefix}" : $"{target.SectionId}|{collectionId}|{assetConfig.Prefix}";
-            var outcome = await TryUploadCollectionAssetAsync(
-                    target,
-                    collectionId,
-                    isSmart && !string.IsNullOrEmpty(alternateName) ? alternateName : collectionName,
-                    imagePath,
-                    assetConfig.Prefix,
-                    isSmart ? $"custom {assetConfig.Label}" : assetConfig.Label,
-                    cacheKey,
-                    plexHasPoster,
-                    isMovieTarget,
-                    isSmart ? "Applied smart collection" : "Applied",
-                    cache,
-                    uploadedDetails,
-                    cancellationToken,
-                    dryRun
-                )
-                .ConfigureAwait(false);
-            recordOutcome(outcome, assetConfig.Label);
-        }
-    }
+    #region Cache Helpers
 
     /// <summary>Loads previously uploaded collection artwork timestamps from the cache file.</summary>
     /// <param name="cachePath">Path to the cache file.</param>
@@ -129,35 +44,6 @@ public partial class CollectionService
         catch { }
 
         return cache;
-    }
-
-    /// <summary>Parses a cache key formatted as <c>{sectionId}|{collectionId or sc+collectionId}|{prefix}</c>.</summary>
-    /// <param name="cacheKey">The raw cache key string.</param>
-    /// <param name="sectionId">Outputs the parsed Plex section identifier.</param>
-    /// <param name="collectionId">Outputs the parsed collection rating key stripped of any smart collection prefix.</param>
-    /// <returns><c>true</c> if the key matched the expected format; otherwise, <c>false</c>.</returns>
-    private static bool TryParseCacheKey(string cacheKey, out int sectionId, out string collectionId)
-    {
-        sectionId = 0;
-        collectionId = string.Empty;
-        var parts = cacheKey.Split('|');
-        if (parts.Length != 3 || !int.TryParse(parts[0], out sectionId))
-            return false;
-
-        collectionId = parts[1].StartsWith(PlexConstants.SmartCollectionPrefix, StringComparison.OrdinalIgnoreCase) ? parts[1][PlexConstants.SmartCollectionPrefix.Length..] : parts[1];
-        return true;
-    }
-
-    /// <summary>Removes cache entries matching the supplied filter predicate.</summary>
-    /// <param name="cache">The upload cache dictionary.</param>
-    /// <param name="shouldRemove">Predicate receiving parsed <c>(sectionId, collectionId)</c> pairs and returning <c>true</c> to remove the entry.</param>
-    /// <returns><c>true</c> if any entries were removed; otherwise, <c>false</c>.</returns>
-    private static bool RemoveCacheKeys(Dictionary<string, string> cache, Func<int, string, bool> shouldRemove)
-    {
-        var staleKeys = cache.Keys.Where(cacheKey => TryParseCacheKey(cacheKey, out int sectionId, out string collectionId) && shouldRemove(sectionId, collectionId)).ToList();
-        foreach (var key in staleKeys)
-            cache.Remove(key);
-        return staleKeys.Count > 0;
     }
 
     /// <summary>Removes cache entries belonging to Plex library sections no longer configured.</summary>
@@ -244,6 +130,298 @@ public partial class CollectionService
     /// <returns><c>true</c> if any entries were removed; otherwise, <c>false</c>.</returns>
     private static bool PruneStaleCollectionCacheKeys(Dictionary<string, string> cache, int sectionId, Dictionary<string, PlexMetadataItem> collectionRatingKeyMap) =>
         RemoveCacheKeys(cache, (keySectionId, collectionId) => keySectionId == sectionId && !collectionRatingKeyMap.ContainsKey(collectionId));
+
+    /// <summary>Removes cache entries matching the supplied filter predicate.</summary>
+    /// <param name="cache">The upload cache dictionary.</param>
+    /// <param name="shouldRemove">Predicate receiving parsed <c>(sectionId, collectionId)</c> pairs and returning <c>true</c> to remove the entry.</param>
+    /// <returns><c>true</c> if any entries were removed; otherwise, <c>false</c>.</returns>
+    private static bool RemoveCacheKeys(Dictionary<string, string> cache, Func<int, string, bool> shouldRemove)
+    {
+        var staleKeys = cache.Keys.Where(cacheKey => TryParseCacheKey(cacheKey, out int sectionId, out string collectionId) && shouldRemove(sectionId, collectionId)).ToList();
+        foreach (var key in staleKeys)
+            cache.Remove(key);
+        return staleKeys.Count > 0;
+    }
+
+    /// <summary>Parses a cache key formatted as <c>{sectionId}|{collectionId or sc+collectionId}|{prefix}</c>.</summary>
+    /// <param name="cacheKey">The raw cache key string.</param>
+    /// <param name="sectionId">Outputs the parsed Plex section identifier.</param>
+    /// <param name="collectionId">Outputs the parsed collection rating key stripped of any smart collection prefix.</param>
+    /// <returns><c>true</c> if the key matched the expected format; otherwise, <c>false</c>.</returns>
+    private static bool TryParseCacheKey(string cacheKey, out int sectionId, out string collectionId)
+    {
+        sectionId = 0;
+        collectionId = string.Empty;
+        var parts = cacheKey.Split('|');
+        if (parts.Length != 3 || !int.TryParse(parts[0], out sectionId))
+            return false;
+
+        collectionId = parts[1].StartsWith(PlexConstants.SmartCollectionPrefix, StringComparison.OrdinalIgnoreCase) ? parts[1][PlexConstants.SmartCollectionPrefix.Length..] : parts[1];
+        return true;
+    }
+
+    #endregion
+
+    #region Metadata & Artwork
+
+    /// <summary>Summary returned by <see cref="SyncCollectionMetadataAndThemeAsync"/> for updating collection run counters.</summary>
+    /// <param name="MetadataUpdated">Whether collection metadata was updated in Plex.</param>
+    /// <param name="LockedFieldsSkipped">Number of locked fields skipped on this collection.</param>
+    /// <param name="HadLockedField">Whether at least one managed field was locked.</param>
+    /// <param name="CacheModified">Whether the upload cache was modified.</param>
+    private readonly record struct MetadataThemeSyncOutcome(bool MetadataUpdated, int LockedFieldsSkipped, bool HadLockedField, bool CacheModified);
+
+    /// <summary>Synchronizes unlocked metadata fields and collection theme audio for either a standard or smart Plex collection.</summary>
+    /// <param name="target">Target Plex library.</param>
+    /// <param name="collectionId">Plex collection rating key.</param>
+    /// <param name="displayTitle">Display title used for logging and theme cache naming.</param>
+    /// <param name="plexCollection">Existing Plex collection metadata item, if available.</param>
+    /// <param name="isSmart">Whether the target collection is a Plex smart collection.</param>
+    /// <param name="updateTitle">New collection title to push, or <c>null</c> to leave unchanged.</param>
+    /// <param name="updateSortTitle">New collection sort title to push, or <c>null</c> to leave unchanged.</param>
+    /// <param name="updateSummary">New collection summary to push, or <c>null</c> to leave unchanged.</param>
+    /// <param name="updateContentRating">New content rating (empty string clears), or <c>null</c> to leave unchanged.</param>
+    /// <param name="themePath">Resolved local theme MP3 path, or <c>null</c> if none exists.</param>
+    /// <param name="fallbackThemeUrl">Optional Plex theme music URL fallback when <paramref name="themePath"/> is absent.</param>
+    /// <param name="themeCacheKey">Cache key storing the last uploaded theme path or URL.</param>
+    /// <param name="preloadedFullMetadata">Optional pre-fetched full metadata item for this collection.</param>
+    /// <param name="isNewCollection">Whether the collection was just created during this run.</param>
+    /// <param name="cache">Mutable upload cache dictionary.</param>
+    /// <param name="uploadedDetails">Target list for recording uploaded theme details.</param>
+    /// <param name="recordOutcome">Callback recording upload/skip counters by asset type.</param>
+    /// <param name="dryRun">Indicates whether to perform a dry run and skip writes.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A <see cref="MetadataThemeSyncOutcome"/> summarizing metadata writes, skipped locks, and cache updates.</returns>
+    private async Task<MetadataThemeSyncOutcome> SyncCollectionMetadataAndThemeAsync(
+        PlexLibraryTarget target,
+        int collectionId,
+        string displayTitle,
+        PlexMetadataItem? plexCollection,
+        bool isSmart,
+        string? updateTitle,
+        string? updateSortTitle,
+        string? updateSummary,
+        string? updateContentRating,
+        string? themePath,
+        string? fallbackThemeUrl,
+        string themeCacheKey,
+        PlexMetadataItem? preloadedFullMetadata,
+        bool isNewCollection,
+        Dictionary<string, string> cache,
+        List<CollectionUploadDetail> uploadedDetails,
+        Action<AssetUploadOutcome, string> recordOutcome,
+        bool dryRun,
+        CancellationToken cancellationToken
+    )
+    {
+        bool metadataUpdated = false;
+        int lockedFieldsSkipped = 0;
+        bool hadLockedField = false;
+        bool cacheModified = false;
+        bool hasStaleContentRating = updateContentRating == null && (!string.IsNullOrEmpty(preloadedFullMetadata?.ContentRating) || !string.IsNullOrEmpty(plexCollection?.ContentRating));
+        bool hasMetadataUpdate = updateTitle != null || updateSortTitle != null || updateSummary != null || updateContentRating != null || hasStaleContentRating;
+        bool needsThemeCheck = !string.IsNullOrEmpty(themePath) || !string.IsNullOrEmpty(fallbackThemeUrl) || cache.ContainsKey(themeCacheKey);
+
+        PlexMetadataItem? fullMetadata = preloadedFullMetadata;
+        if (!isNewCollection && fullMetadata == null && collectionId > 0 && (hasMetadataUpdate || needsThemeCheck))
+            fullMetadata = await plexCollections.GetCollectionMetadataAsync(collectionId, target, cancellationToken).ConfigureAwait(false);
+
+        PlexMetadataItem? effectiveCollection = fullMetadata ?? plexCollection;
+        bool plexHasTheme = !string.IsNullOrEmpty(effectiveCollection?.Theme);
+        if (updateContentRating == null && !string.IsNullOrEmpty(effectiveCollection?.ContentRating))
+            updateContentRating = string.Empty;
+
+        IReadOnlySet<string>? lockedFields =
+            collectionId > 0 && (hasMetadataUpdate || needsThemeCheck) ? (isNewCollection ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : fullMetadata?.GetLockedFieldNames()) : null;
+
+        if (!dryRun && collectionId > 0 && hasMetadataUpdate)
+        {
+            var metadataOutcome = await plexCollections
+                .UpdateCollectionMetadataAsync(collectionId, updateTitle, updateSortTitle, updateSummary, target, cancellationToken, lockedFields, updateContentRating)
+                .ConfigureAwait(false);
+            metadataUpdated = metadataOutcome.Updated;
+            if (metadataOutcome.LockedFieldsSkipped > 0)
+            {
+                lockedFieldsSkipped += metadataOutcome.LockedFieldsSkipped;
+                hadLockedField = true;
+            }
+        }
+
+        // Checks whether Plex locked the collection's theme field and records the skip counters when so
+        bool IsThemeLocked()
+        {
+            if (lockedFields?.Contains("theme") != true)
+                return false;
+
+            lockedFieldsSkipped++;
+            hadLockedField = true;
+            logger.LogDebug("CollectionService: Skipping locked theme field for {Kind}'{Collection}' (RatingKey: {RatingKey})", isSmart ? "smart collection " : "collection ", displayTitle, collectionId);
+            return true;
+        }
+
+        // Clears a previously applied Plex theme and drops its cache entry when the source theme file or fallback URL is gone
+        async Task HandleMissingOrClearedThemeAsync()
+        {
+            if (collectionId <= 0 || !cache.ContainsKey(themeCacheKey))
+                return;
+
+            if (!plexHasTheme)
+            {
+                if (!dryRun)
+                {
+                    cache.Remove(themeCacheKey);
+                    cacheModified = true;
+                }
+                return;
+            }
+
+            if (IsThemeLocked())
+                return;
+
+            if (dryRun || await plexCollections.DeleteCollectionThemeAsync(collectionId, target, cancellationToken).ConfigureAwait(false))
+            {
+                if (!dryRun)
+                {
+                    cache.Remove(themeCacheKey);
+                    cacheModified = true;
+                }
+                logger.LogInformation("CollectionService: {Prefix}Cleared removed theme for {Kind}-> {Collection}", dryRun ? "[DRYRUN] " : "", isSmart ? "smart collection " : "collection ", displayTitle);
+            }
+        }
+
+        bool isMovieTarget = target.LibraryType == PlexLibraryType.Movie;
+        if (!string.IsNullOrEmpty(themePath))
+        {
+            if (!IsThemeLocked())
+            {
+                var themeOutcome = await TryUploadCollectionAssetAsync(
+                        target,
+                        collectionId,
+                        displayTitle,
+                        themePath,
+                        "themes",
+                        isSmart ? "custom theme" : "theme",
+                        themeCacheKey,
+                        plexHasTheme,
+                        isMovieTarget,
+                        isSmart ? "Applied smart collection" : "Applied",
+                        cache,
+                        uploadedDetails,
+                        cancellationToken,
+                        dryRun
+                    )
+                    .ConfigureAwait(false);
+                recordOutcome(themeOutcome, "theme");
+            }
+        }
+        else if (!string.IsNullOrEmpty(fallbackThemeUrl))
+        {
+            if (collectionId > 0 && plexHasTheme && cache.TryGetValue(themeCacheKey, out var cachedThemeValue) && string.Equals(cachedThemeValue, fallbackThemeUrl, StringComparison.Ordinal))
+                recordOutcome(AssetUploadOutcome.Skipped, "themeUrl");
+            else if (!IsThemeLocked())
+            {
+                if (dryRun || await plexCollections.SetCollectionThemeUrlAsync(collectionId, fallbackThemeUrl, target, cancellationToken).ConfigureAwait(false))
+                {
+                    if (!dryRun)
+                        cache[themeCacheKey] = fallbackThemeUrl;
+                    uploadedDetails.Add(new CollectionUploadDetail(target.Title, isMovieTarget, "theme", displayTitle, collectionId, IsThemeUrl: true));
+                    logger.LogInformation("CollectionService: {Prefix}Attempted theme from tvthemes.plexapp.com for collection -> {Collection}", dryRun ? "[DRYRUN] " : "", displayTitle);
+                    recordOutcome(AssetUploadOutcome.Uploaded, "themeUrl");
+                }
+                else
+                    await HandleMissingOrClearedThemeAsync().ConfigureAwait(false);
+            }
+        }
+        else
+            await HandleMissingOrClearedThemeAsync().ConfigureAwait(false);
+
+        return new MetadataThemeSyncOutcome(metadataUpdated, lockedFieldsSkipped, hadLockedField, cacheModified);
+    }
+
+    /// <summary>Resolves and uploads all configured artwork types for a standard or smart Plex collection.</summary>
+    /// <param name="target">Target Plex library.</param>
+    /// <param name="collectionId">Plex collection rating key.</param>
+    /// <param name="collectionName">Collection display title.</param>
+    /// <param name="plexCollection">Existing Plex collection metadata item, if available.</param>
+    /// <param name="isSmart">Whether the collection is a Plex smart collection.</param>
+    /// <param name="series">Primary Shoko series for standard collections, or <c>null</c> for smart collections.</param>
+    /// <param name="posted">Optional deduplication set tracking <c>{postedKey}\0{prefix}</c> keys for standard collections.</param>
+    /// <param name="postedKey">Deduplication key prefix for this collection.</param>
+    /// <param name="globalRoots">Active managed folder root paths for smart collection lookups.</param>
+    /// <param name="seriesRootsCache">Per-run cache mapping series IDs to resolved import roots.</param>
+    /// <param name="directoryFilesCache">Per-run cache mapping collection metadata directories to file lists.</param>
+    /// <param name="cache">Mutable upload timestamp cache dictionary.</param>
+    /// <param name="uploadedDetails">Target list for recording uploaded artwork details.</param>
+    /// <param name="recordOutcome">Callback recording upload/skip counters by asset type.</param>
+    /// <param name="dryRun">Indicates whether to perform a dry run and skip uploads.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="alternateName">Optional alternate collection title (e.g. original Shoko group title or NFO title).</param>
+    /// <param name="groupTitleKeys">Optional pre-computed set of normalized Shoko group titles.</param>
+    /// <returns>A task representing the asynchronous artwork upload pass.</returns>
+    private async Task UploadCollectionArtworkSetAsync(
+        PlexLibraryTarget target,
+        int collectionId,
+        string collectionName,
+        PlexMetadataItem? plexCollection,
+        bool isSmart,
+        IShokoSeries? series,
+        HashSet<string>? posted,
+        string postedKey,
+        IReadOnlyList<string> globalRoots,
+        Dictionary<int, IReadOnlyList<string>> seriesRootsCache,
+        Dictionary<string, string[]> directoryFilesCache,
+        Dictionary<string, string> cache,
+        List<CollectionUploadDetail> uploadedDetails,
+        Action<AssetUploadOutcome, string> recordOutcome,
+        bool dryRun,
+        CancellationToken cancellationToken,
+        string? alternateName = null,
+        IReadOnlySet<string>? groupTitleKeys = null
+    )
+    {
+        bool isMovieTarget = target.LibraryType == PlexLibraryType.Movie;
+        foreach (var assetConfig in PlexConstants.CollectionImageConfigs)
+        {
+            if (posted != null && !posted.Add($"{postedKey}\0{assetConfig.Prefix}"))
+                continue;
+
+            string? imagePath = GetCollectionImage(
+                isSmart ? null : series,
+                collectionName,
+                collectionId,
+                assetConfig.Suffixes,
+                assetConfig.ImageType,
+                allowPrimarySeriesFallback: !isSmart && assetConfig.DefaultFallback && Settings.CollectionImages,
+                allowGroupPreferred: !isSmart && assetConfig.DefaultFallback,
+                globalRoots: globalRoots,
+                seriesRootsCache: seriesRootsCache,
+                directoryFilesCache: directoryFilesCache,
+                alternateName: alternateName,
+                groupTitleKeys: groupTitleKeys
+            );
+
+            bool plexHasPoster = assetConfig.Prefix != "posters" || (plexCollection?.Thumb != null && !plexCollection.Thumb.Contains("/composite/", StringComparison.OrdinalIgnoreCase));
+            string cacheKey = isSmart ? $"{target.SectionId}|{PlexConstants.SmartCollectionPrefix}{collectionId}|{assetConfig.Prefix}" : $"{target.SectionId}|{collectionId}|{assetConfig.Prefix}";
+            var outcome = await TryUploadCollectionAssetAsync(
+                    target,
+                    collectionId,
+                    isSmart && !string.IsNullOrEmpty(alternateName) ? alternateName : collectionName,
+                    imagePath,
+                    assetConfig.Prefix,
+                    isSmart ? $"custom {assetConfig.Label}" : assetConfig.Label,
+                    cacheKey,
+                    plexHasPoster,
+                    isMovieTarget,
+                    isSmart ? "Applied smart collection" : "Applied",
+                    cache,
+                    uploadedDetails,
+                    cancellationToken,
+                    dryRun
+                )
+                .ConfigureAwait(false);
+            recordOutcome(outcome, assetConfig.Label);
+        }
+    }
 
     /// <summary>Build a filesystem path for a collection image (poster, logo, backdrop, or square art).</summary>
     /// <param name="series">Optional Shoko series metadata for fallback lookup, or <c>null</c> for smart collections.</param>
@@ -375,178 +553,6 @@ public partial class CollectionService
         uploadedDetails.Add(new CollectionUploadDetail(target.Title, isMovieTarget, label, collectionName, collectionId));
         logger.LogInformation("CollectionService: {Prefix}{LogContext} {Label} for collection -> {Collection}", dryRun ? "[DRYRUN] " : "", logContext, label, collectionName);
         return AssetUploadOutcome.Uploaded;
-    }
-
-    /// <summary>Summary returned by <see cref="SyncCollectionMetadataAndThemeAsync"/> for updating collection run counters.</summary>
-    /// <param name="MetadataUpdated">Whether collection metadata was updated in Plex.</param>
-    /// <param name="LockedFieldsSkipped">Number of locked fields skipped on this collection.</param>
-    /// <param name="HadLockedField">Whether at least one managed field was locked.</param>
-    /// <param name="CacheModified">Whether the upload cache was modified.</param>
-    private readonly record struct MetadataThemeSyncOutcome(bool MetadataUpdated, int LockedFieldsSkipped, bool HadLockedField, bool CacheModified);
-
-    /// <summary>Synchronizes unlocked metadata fields and collection theme audio for either a standard or smart Plex collection.</summary>
-    /// <param name="target">Target Plex library.</param>
-    /// <param name="collectionId">Plex collection rating key.</param>
-    /// <param name="displayTitle">Display title used for logging and theme cache naming.</param>
-    /// <param name="plexCollection">Existing Plex collection metadata item, if available.</param>
-    /// <param name="isSmart">Whether the target collection is a Plex smart collection.</param>
-    /// <param name="updateTitle">New collection title to push, or <c>null</c> to leave unchanged.</param>
-    /// <param name="updateSortTitle">New collection sort title to push, or <c>null</c> to leave unchanged.</param>
-    /// <param name="updateSummary">New collection summary to push, or <c>null</c> to leave unchanged.</param>
-    /// <param name="updateContentRating">New content rating (empty string clears), or <c>null</c> to leave unchanged.</param>
-    /// <param name="themePath">Resolved local theme MP3 path, or <c>null</c> if none exists.</param>
-    /// <param name="fallbackThemeUrl">Optional Plex theme music URL fallback when <paramref name="themePath"/> is absent.</param>
-    /// <param name="themeCacheKey">Cache key storing the last uploaded theme path or URL.</param>
-    /// <param name="preloadedFullMetadata">Optional pre-fetched full metadata item for this collection.</param>
-    /// <param name="isNewCollection">Whether the collection was just created during this run.</param>
-    /// <param name="cache">Mutable upload cache dictionary.</param>
-    /// <param name="uploadedDetails">Target list for recording uploaded theme details.</param>
-    /// <param name="recordOutcome">Callback recording upload/skip counters by asset type.</param>
-    /// <param name="dryRun">Indicates whether to perform a dry run and skip writes.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A <see cref="MetadataThemeSyncOutcome"/> summarizing metadata writes, skipped locks, and cache updates.</returns>
-    private async Task<MetadataThemeSyncOutcome> SyncCollectionMetadataAndThemeAsync(
-        PlexLibraryTarget target,
-        int collectionId,
-        string displayTitle,
-        PlexMetadataItem? plexCollection,
-        bool isSmart,
-        string? updateTitle,
-        string? updateSortTitle,
-        string? updateSummary,
-        string? updateContentRating,
-        string? themePath,
-        string? fallbackThemeUrl,
-        string themeCacheKey,
-        PlexMetadataItem? preloadedFullMetadata,
-        bool isNewCollection,
-        Dictionary<string, string> cache,
-        List<CollectionUploadDetail> uploadedDetails,
-        Action<AssetUploadOutcome, string> recordOutcome,
-        bool dryRun,
-        CancellationToken cancellationToken
-    )
-    {
-        bool metadataUpdated = false;
-        int lockedFieldsSkipped = 0;
-        bool hadLockedField = false;
-        bool cacheModified = false;
-        bool hasStaleContentRating = updateContentRating == null && (!string.IsNullOrEmpty(preloadedFullMetadata?.ContentRating) || !string.IsNullOrEmpty(plexCollection?.ContentRating));
-        bool hasMetadataUpdate = updateTitle != null || updateSortTitle != null || updateSummary != null || updateContentRating != null || hasStaleContentRating;
-        bool needsThemeCheck = !string.IsNullOrEmpty(themePath) || !string.IsNullOrEmpty(fallbackThemeUrl) || cache.ContainsKey(themeCacheKey);
-
-        PlexMetadataItem? fullMetadata = preloadedFullMetadata;
-        if (!isNewCollection && fullMetadata == null && collectionId > 0 && (hasMetadataUpdate || needsThemeCheck))
-            fullMetadata = await plexCollections.GetCollectionMetadataAsync(collectionId, target, cancellationToken).ConfigureAwait(false);
-
-        PlexMetadataItem? effectiveCollection = fullMetadata ?? plexCollection;
-        bool plexHasTheme = !string.IsNullOrEmpty(effectiveCollection?.Theme);
-        if (updateContentRating == null && !string.IsNullOrEmpty(effectiveCollection?.ContentRating))
-            updateContentRating = string.Empty;
-
-        IReadOnlySet<string>? lockedFields =
-            collectionId > 0 && (hasMetadataUpdate || needsThemeCheck) ? (isNewCollection ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : fullMetadata?.GetLockedFieldNames()) : null;
-
-        if (!dryRun && collectionId > 0 && hasMetadataUpdate)
-        {
-            var metadataOutcome = await plexCollections
-                .UpdateCollectionMetadataAsync(collectionId, updateTitle, updateSortTitle, updateSummary, target, cancellationToken, lockedFields, updateContentRating)
-                .ConfigureAwait(false);
-            metadataUpdated = metadataOutcome.Updated;
-            if (metadataOutcome.LockedFieldsSkipped > 0)
-            {
-                lockedFieldsSkipped += metadataOutcome.LockedFieldsSkipped;
-                hadLockedField = true;
-            }
-        }
-
-        bool IsThemeLocked()
-        {
-            if (lockedFields?.Contains("theme") != true)
-                return false;
-
-            lockedFieldsSkipped++;
-            hadLockedField = true;
-            logger.LogDebug("CollectionService: Skipping locked theme field for {Kind}'{Collection}' (RatingKey: {RatingKey})", isSmart ? "smart collection " : "collection ", displayTitle, collectionId);
-            return true;
-        }
-
-        async Task HandleMissingOrClearedThemeAsync()
-        {
-            if (collectionId <= 0 || !cache.ContainsKey(themeCacheKey))
-                return;
-
-            if (!plexHasTheme)
-            {
-                if (!dryRun)
-                {
-                    cache.Remove(themeCacheKey);
-                    cacheModified = true;
-                }
-                return;
-            }
-
-            if (IsThemeLocked())
-                return;
-
-            if (dryRun || await plexCollections.DeleteCollectionThemeAsync(collectionId, target, cancellationToken).ConfigureAwait(false))
-            {
-                if (!dryRun)
-                {
-                    cache.Remove(themeCacheKey);
-                    cacheModified = true;
-                }
-                logger.LogInformation("CollectionService: {Prefix}Cleared removed theme for {Kind}-> {Collection}", dryRun ? "[DRYRUN] " : "", isSmart ? "smart collection " : "collection ", displayTitle);
-            }
-        }
-
-        bool isMovieTarget = target.LibraryType == PlexLibraryType.Movie;
-        if (!string.IsNullOrEmpty(themePath))
-        {
-            if (!IsThemeLocked())
-            {
-                var themeOutcome = await TryUploadCollectionAssetAsync(
-                        target,
-                        collectionId,
-                        displayTitle,
-                        themePath,
-                        "themes",
-                        isSmart ? "custom theme" : "theme",
-                        themeCacheKey,
-                        plexHasTheme,
-                        isMovieTarget,
-                        isSmart ? "Applied smart collection" : "Applied",
-                        cache,
-                        uploadedDetails,
-                        cancellationToken,
-                        dryRun
-                    )
-                    .ConfigureAwait(false);
-                recordOutcome(themeOutcome, "theme");
-            }
-        }
-        else if (!string.IsNullOrEmpty(fallbackThemeUrl))
-        {
-            if (collectionId > 0 && plexHasTheme && cache.TryGetValue(themeCacheKey, out var cachedThemeValue) && string.Equals(cachedThemeValue, fallbackThemeUrl, StringComparison.Ordinal))
-                recordOutcome(AssetUploadOutcome.Skipped, "themeUrl");
-            else if (!IsThemeLocked())
-            {
-                if (dryRun || await plexCollections.SetCollectionThemeUrlAsync(collectionId, fallbackThemeUrl, target, cancellationToken).ConfigureAwait(false))
-                {
-                    if (!dryRun)
-                        cache[themeCacheKey] = fallbackThemeUrl;
-                    uploadedDetails.Add(new CollectionUploadDetail(target.Title, isMovieTarget, "theme", displayTitle, collectionId, IsThemeUrl: true));
-                    logger.LogInformation("CollectionService: {Prefix}Attempted theme from tvthemes.plexapp.com for collection -> {Collection}", dryRun ? "[DRYRUN] " : "", displayTitle);
-                    recordOutcome(AssetUploadOutcome.Uploaded, "themeUrl");
-                }
-                else
-                    await HandleMissingOrClearedThemeAsync().ConfigureAwait(false);
-            }
-        }
-        else
-            await HandleMissingOrClearedThemeAsync().ConfigureAwait(false);
-
-        return new MetadataThemeSyncOutcome(metadataUpdated, lockedFieldsSkipped, hadLockedField, cacheModified);
     }
 
     #endregion

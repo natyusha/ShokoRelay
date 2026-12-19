@@ -649,6 +649,14 @@ public static partial class PlexHelper
         && int.TryParse(text[PlexConstants.CollectionPrefix.Length..], out int parsed)
         && parsed == id;
 
+    /// <summary>Determines if a filename base matches a specific normalized title and suffix.</summary>
+    /// <param name="baseName">The base filename string.</param>
+    /// <param name="normalizedTitle">The normalized title to match against.</param>
+    /// <param name="suffix">The expected image type suffix.</param>
+    /// <returns>True if the value matches the title and suffix.</returns>
+    private static bool IsNameMatch(string baseName, string normalizedTitle, string suffix) =>
+        baseName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && NormalizeCollectionKey(suffix != "" ? baseName[..^suffix.Length].Trim() : baseName) == normalizedTitle;
+
     /// <summary>Determines whether a filename base is a bare numeric ID (without the <c>c</c> prefix) matching <paramref name="id"/> and <paramref name="suffix"/>.</summary>
     /// <param name="value">The base filename string.</param>
     /// <param name="id">The expected numeric ID.</param>
@@ -682,14 +690,6 @@ public static partial class PlexHelper
         stripped = string.Empty;
         return suffix == "";
     }
-
-    /// <summary>Determines if a filename base matches a specific normalized title and suffix.</summary>
-    /// <param name="baseName">The base filename string.</param>
-    /// <param name="normalizedTitle">The normalized title to match against.</param>
-    /// <param name="suffix">The expected image type suffix.</param>
-    /// <returns>True if the value matches the title and suffix.</returns>
-    private static bool IsNameMatch(string baseName, string normalizedTitle, string suffix) =>
-        baseName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && NormalizeCollectionKey(suffix != "" ? baseName[..^suffix.Length].Trim() : baseName) == normalizedTitle;
 
     #endregion
 }

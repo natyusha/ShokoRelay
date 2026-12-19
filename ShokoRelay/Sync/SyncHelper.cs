@@ -212,6 +212,7 @@ public static class SyncHelper
     private static PlexWatchedSyncResult MergeSyncResults(PlexWatchedSyncResult toShoko, PlexWatchedSyncResult toPlex)
     {
         var mergedPerUser = new Dictionary<string, PlexWatchedUserResult>(StringComparer.OrdinalIgnoreCase);
+        // Sums per-user sync counters across both directions
         void AccumulateUsers(Dictionary<string, PlexWatchedUserResult> source)
         {
             foreach (var (user, stats) in source)
@@ -229,6 +230,7 @@ public static class SyncHelper
         AccumulateUsers(toPlex.PerUser);
 
         var mergedChanges = new Dictionary<string, List<PlexWatchedChange>>(StringComparer.OrdinalIgnoreCase);
+        // Appends per-user change entries tagged with their source sync direction
         void AccumulateChanges(Dictionary<string, List<PlexWatchedChange>> source, string directionLabel)
         {
             foreach (var (user, changes) in source)
@@ -245,6 +247,7 @@ public static class SyncHelper
         AccumulateChanges(toPlex.PerUserChanges, "Plex 🡸 Shoko");
 
         var mergedSkippedReasons = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        // Sums skipped-reason breakdown counts across both directions
         void AccumulateSkippedReasons(Dictionary<string, int> source)
         {
             foreach (var (reason, reasonCount) in source)

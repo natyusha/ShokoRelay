@@ -546,12 +546,6 @@ public class DashboardController(
         return Content(html, "text/html");
     }
 
-    /// <summary>Checks whether at least one standard VFS root directory exists on disk (or VFS generation is disabled).</summary>
-    /// <returns><c>true</c> if any VFS root exists or VFS generation is disabled; otherwise, <c>false</c>.</returns>
-    private bool IsVfsInitialized() =>
-        Settings.Advanced.DisableVfsGeneration
-        || VfsShared.GetVfsBasePaths(videoService, onlyVfsEnabled: true).Any(basePath => fileSystem.DirectoryExists(Path.Combine(basePath, VfsShared.ResolveRootFolderName())));
-
     /// <summary>Assembles the shared configuration sync state payload returned by config endpoints.</summary>
     /// <param name="settings">The active relay configuration.</param>
     /// <param name="forceFfmpegRefresh">Whether to force a fresh FFmpeg/FFprobe binary scan.</param>
@@ -567,6 +561,12 @@ public class DashboardController(
             IsVfsInitialized()
         );
     }
+
+    /// <summary>Checks whether at least one standard VFS root directory exists on disk (or VFS generation is disabled).</summary>
+    /// <returns><c>true</c> if any VFS root exists or VFS generation is disabled; otherwise, <c>false</c>.</returns>
+    private bool IsVfsInitialized() =>
+        Settings.Advanced.DisableVfsGeneration
+        || VfsShared.GetVfsBasePaths(videoService, onlyVfsEnabled: true).Any(basePath => fileSystem.DirectoryExists(Path.Combine(basePath, VfsShared.ResolveRootFolderName())));
 
     #endregion
 }

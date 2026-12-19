@@ -116,6 +116,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
             var (processed, uploaded, skipped, purged, errors) = (0, 0, 0, 0, 0);
             var (collectionPostersUploaded, seriesArtUploaded, localThumbsUploaded, plexThumbsUploaded) = (0, 0, 0, 0);
 
+            // Thread-safely updates processed, uploaded, skipped, error, purged, and per-category counters
             void AddStats(ImageSyncCategory category, bool handled, bool wasUploaded, bool wasSkipped, bool hasError, int purgedCount = 0)
             {
                 if (purgedCount > 0)

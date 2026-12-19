@@ -81,7 +81,7 @@ public sealed class FfmpegService(string applicationPath, string dataPath, ILogg
         EnsureFfmpegConfigured();
         var args = new List<string> { "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", inputPath };
 
-        string output = await RunProcessCaptureAsync(_ffprobePath, args, cancellationToken).ConfigureAwait(false);
+        string output = await RunProcessCoreAsync(_ffprobePath, args, captureOutput: true, cancellationToken).ConfigureAwait(false);
         return double.TryParse(output.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds)
             ? TimeSpan.FromSeconds(seconds)
             : throw new InvalidOperationException("Unable to parse duration from ffprobe output.");
@@ -111,7 +111,7 @@ public sealed class FfmpegService(string applicationPath, string dataPath, ILogg
             outputPath,
         };
 
-        await RunProcessAsync(_ffmpegPath, args, cancellationToken, workingDir).ConfigureAwait(false);
+        await RunProcessCoreAsync(_ffmpegPath, args, captureOutput: false, cancellationToken, workingDir).ConfigureAwait(false);
     }
 
     #endregion
@@ -241,15 +241,17 @@ public sealed class FfmpegService(string applicationPath, string dataPath, ILogg
 
     #region Process Execution
 
-    /// <summary>Executes a process and captures its standard output stream as a string.</summary>
+    /// <summary>Executes an FFmpeg/FFprobe process with optional stdout capture, stderr diagnostics, and cancellation cleanup.</summary>
     /// <param name="fileName">The path to the executable.</param>
     /// <param name="args">The list of command line arguments.</param>
+    /// <param name="captureOutput">When <c>true</c>, redirects and returns standard output.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>The full string content of the process's standard output.</returns>
-    private async Task<string> RunProcessCaptureAsync(string fileName, IReadOnlyList<string> args, CancellationToken cancellationToken)
+    /// <param name="workingDir">Optional working directory for the process.</param>
+    /// <returns>The captured standard output when <paramref name="captureOutput"/> is <c>true</c>; otherwise <see cref="string.Empty"/>.</returns>
+    private async Task<string> RunProcessCoreAsync(string fileName, IReadOnlyList<string> args, bool captureOutput, CancellationToken cancellationToken, string? workingDir = null)
     {
-        var startInfo = CreateProcessStartInfo(fileName, args);
-        startInfo.RedirectStandardOutput = true;
+        var startInfo = CreateProcessStartInfo(fileName, args, workingDir);
+        startInfo.RedirectStandardOutput = captureOutput;
 
         using var process = new Process { StartInfo = startInfo, EnableRaisingEvents = false };
         var stderr = new StringBuilder();
@@ -264,50 +266,11 @@ public sealed class FfmpegService(string applicationPath, string dataPath, ILogg
             process.Start();
             process.BeginErrorReadLine();
 
-            string output = await process.StandardOutput.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+            string output = captureOutput ? await process.StandardOutput.ReadToEndAsync(cancellationToken).ConfigureAwait(false) : string.Empty;
             await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
             process.WaitForExit();
 
             return process.ExitCode != 0 ? throw new InvalidOperationException($"{fileName} exited with code {process.ExitCode}: {stderr.ToString().Trim()}") : output;
-        }
-        catch (OperationCanceledException)
-        {
-            try
-            {
-                if (!process.HasExited)
-                    process.Kill(true);
-            }
-            catch { }
-            throw;
-        }
-    }
-
-    /// <summary>Executes an FFmpeg process with robust error handling and cancellation cleanup.</summary>
-    /// <param name="fileName">The path to the FFmpeg/FFprobe binary.</param>
-    /// <param name="args">The list of command line arguments.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <param name="workingDir">Optional working directory for the process.</param>
-    /// <returns>A task representing the asynchronous process execution.</returns>
-    private async Task RunProcessAsync(string fileName, IReadOnlyList<string> args, CancellationToken cancellationToken, string? workingDir = null)
-    {
-        var startInfo = CreateProcessStartInfo(fileName, args, workingDir);
-        using var process = new Process { StartInfo = startInfo, EnableRaisingEvents = false };
-        var stderr = new StringBuilder();
-        process.ErrorDataReceived += (_, eventArgs) =>
-        {
-            if (eventArgs.Data != null)
-                stderr.AppendLine(eventArgs.Data);
-        };
-
-        try
-        {
-            process.Start();
-            process.BeginErrorReadLine();
-            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-            process.WaitForExit();
-
-            if (process.ExitCode != 0)
-                throw new InvalidOperationException($"{fileName} exited with code {process.ExitCode}: {stderr.ToString().Trim()}");
         }
         catch (OperationCanceledException)
         {

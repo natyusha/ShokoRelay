@@ -184,6 +184,28 @@ public static partial class TextHelper
         return (blacklist, merges, mergeMentioned);
     }
 
+    /// <summary>Loads default blacklist and merge mappings from an embedded assembly CSV resource.</summary>
+    /// <param name="fileNameSuffix">The resource filename suffix to locate (e.g. <c>default_tag_overrides.csv</c>).</param>
+    /// <param name="normalizeKey">Function used to generate normalized lookup keys.</param>
+    /// <returns>A tuple containing default blacklisted keys, merge dictionary, and mentioned key set.</returns>
+    public static (HashSet<string> Blacklist, Dictionary<string, string> Merges, HashSet<string> MergeMentioned) LoadEmbeddedOverrides(string fileNameSuffix, Func<string, string> normalizeKey)
+    {
+        try
+        {
+            var assembly = typeof(TextHelper).Assembly;
+            if (
+                assembly.GetManifestResourceNames().FirstOrDefault(resourceName => resourceName.EndsWith(fileNameSuffix, StringComparison.OrdinalIgnoreCase)) is { } resourceName
+                && assembly.GetManifestResourceStream(resourceName) is { } stream
+            )
+                using (stream)
+                using (var reader = new StreamReader(stream, Encoding.UTF8))
+                    return ParseOverrides(reader, normalizeKey);
+        }
+        catch { }
+
+        return (new HashSet<string>(StringComparer.OrdinalIgnoreCase), new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+    }
+
     #endregion
 
     #region Metadata Resolution

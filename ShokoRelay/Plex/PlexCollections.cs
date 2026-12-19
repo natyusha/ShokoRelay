@@ -436,12 +436,6 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
 
     #region Cleanup Operations
 
-    /// <summary>Scans all configured Plex libraries and deletes empty collections.</summary>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A list of deleted collection details.</returns>
-    public Task<List<CollectionDeletionDetail>> DeleteEmptyCollectionsAsync(CancellationToken cancellationToken = default) =>
-        DeleteEmptyCollectionsForTargetsAsync(plexClient.GetConfiguredTargets(), dryRun: false, preloadedCollections: null, cancellationToken);
-
     /// <summary>Evaluates and optionally deletes empty non-smart, non-excluded collections across the supplied Plex library targets.</summary>
     /// <param name="targets">Target Plex libraries to scan.</param>
     /// <param name="dryRun">When <c>true</c>, previews deletions without sending <c>DELETE</c> requests to Plex.</param>
@@ -653,6 +647,7 @@ public class PlexCollections(HttpClient httpClient, PlexClient plexClient, IFile
         var queryParams = new List<string>(4);
         int lockedFieldsSkipped = 0;
 
+        // Appends a field update query parameter unless it is locked in Plex, counting skipped locks
         void AddField(string fieldName, string? fieldValue)
         {
             if (fieldValue == null)

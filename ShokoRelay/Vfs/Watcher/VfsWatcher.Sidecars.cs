@@ -133,62 +133,6 @@ public partial class VfsWatcher
         return mode is SidecarWatchMode.Automatic or SidecarWatchMode.Polling || (mode == SidecarWatchMode.Watcher && _watcherDegraded);
     }
 
-    /// <summary>Stops and disposes all active sidecar filesystem watchers, and signals polling and collection debouncers to stop.</summary>
-    private void StopSidecarWatcher()
-    {
-        lock (_sidecarGate)
-            StopSidecarWatcherLocked();
-    }
-
-    /// <summary>Disposes active sidecar filesystem watchers and cancels polling/collection debouncers while holding <see cref="_sidecarGate"/>.</summary>
-    private void StopSidecarWatcherLocked()
-    {
-        foreach (var watcher in _sidecarWatchers)
-            try
-            {
-                watcher.EnableRaisingEvents = false;
-                watcher.Dispose();
-            }
-            catch { }
-        _sidecarWatchers.Clear();
-
-        CancelWithoutDispose(ref _sidecarPollCts);
-        CancelWithoutDispose(ref _collectionSyncCts);
-    }
-
-    /// <summary>Starts the background sidecar polling loop if it is not already running.</summary>
-    private void EnsurePollingLoopStarted()
-    {
-        CancellationTokenSource pollCts;
-        CancellationToken pollToken;
-        lock (_sidecarGate)
-        {
-            if (_sidecarPollCts != null || Volatile.Read(ref _isRunning) == 0 || _stopCts is not { IsCancellationRequested: false } stopCts || Settings.Advanced.SidecarWatchMode == SidecarWatchMode.Disabled)
-                return;
-
-            pollCts = CancellationTokenSource.CreateLinkedTokenSource(stopCts.Token);
-            _sidecarPollCts = pollCts;
-            pollToken = pollCts.Token;
-        }
-
-        VfsShared.RunDetached(() => RunSidecarPollingLoopAsync(pollCts, pollToken));
-    }
-
-    /// <summary>Cancels and clears a <see cref="CancellationTokenSource"/> reference without disposing it prematurely so active tasks dispose their own token source safely.</summary>
-    /// <param name="cts">The reference to cancel and clear.</param>
-    private static void CancelWithoutDispose(ref CancellationTokenSource? cts)
-    {
-        if (cts == null)
-            return;
-
-        try
-        {
-            cts.Cancel();
-        }
-        catch { }
-        cts = null;
-    }
-
     /// <summary>Attempts to attach a <see cref="FileSystemWatcher"/> to <paramref name="rootPath"/> while handling OS watch limits gracefully.</summary>
     /// <param name="rootPath">The physical root directory to watch.</param>
     /// <param name="includeSubdirectories">Whether to monitor nested subdirectories recursively.</param>
@@ -207,6 +151,7 @@ public partial class VfsWatcher
                 InternalBufferSize = 65536,
             };
 
+            // Routes watcher callbacks to either the collection metadata or managed folder handler
             void HandlePathEvent(string fullPath, bool canBeDirectory)
             {
                 if (isCollectionDir)
@@ -238,6 +183,62 @@ public partial class VfsWatcher
             _watcherDegraded = true;
             logger.LogWarning(exception, "VFS: Failed to start FileSystemWatcher for '{Root}' (e.g. inotify limit or offline mount) -> using polling fallback", trimmedRoot);
         }
+    }
+
+    /// <summary>Stops and disposes all active sidecar filesystem watchers, and signals polling and collection debouncers to stop.</summary>
+    private void StopSidecarWatcher()
+    {
+        lock (_sidecarGate)
+            StopSidecarWatcherLocked();
+    }
+
+    /// <summary>Disposes active sidecar filesystem watchers and cancels polling/collection debouncers while holding <see cref="_sidecarGate"/>.</summary>
+    private void StopSidecarWatcherLocked()
+    {
+        foreach (var watcher in _sidecarWatchers)
+            try
+            {
+                watcher.EnableRaisingEvents = false;
+                watcher.Dispose();
+            }
+            catch { }
+        _sidecarWatchers.Clear();
+
+        CancelWithoutDispose(ref _sidecarPollCts);
+        CancelWithoutDispose(ref _collectionSyncCts);
+    }
+
+    /// <summary>Cancels and clears a <see cref="CancellationTokenSource"/> reference without disposing it prematurely so active tasks dispose their own token source safely.</summary>
+    /// <param name="cts">The reference to cancel and clear.</param>
+    private static void CancelWithoutDispose(ref CancellationTokenSource? cts)
+    {
+        if (cts == null)
+            return;
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch { }
+        cts = null;
+    }
+
+    /// <summary>Starts the background sidecar polling loop if it is not already running.</summary>
+    private void EnsurePollingLoopStarted()
+    {
+        CancellationTokenSource pollCts;
+        CancellationToken pollToken;
+        lock (_sidecarGate)
+        {
+            if (_sidecarPollCts != null || Volatile.Read(ref _isRunning) == 0 || _stopCts is not { IsCancellationRequested: false } stopCts || Settings.Advanced.SidecarWatchMode == SidecarWatchMode.Disabled)
+                return;
+
+            pollCts = CancellationTokenSource.CreateLinkedTokenSource(stopCts.Token);
+            _sidecarPollCts = pollCts;
+            pollToken = pollCts.Token;
+        }
+
+        VfsShared.RunDetached(() => RunSidecarPollingLoopAsync(pollCts, pollToken));
     }
 
     #endregion
@@ -293,11 +294,6 @@ public partial class VfsWatcher
         ScheduleDebouncedCollectionSync();
     }
 
-    /// <summary>Records <paramref name="fullPath"/> in the sidecar event debounce table and returns <c>true</c> if a duplicate event arrived within <see cref="SidecarPathDebounceMs"/>.</summary>
-    /// <param name="fullPath">The changed filesystem path.</param>
-    /// <returns><c>true</c> if the path is still inside the debounce window; otherwise, <c>false</c>.</returns>
-    private static bool IsPathRecentlyObserved(string fullPath) => IsTimestampActive(s_recentSidecarEvents, NormalizeSidecarKey(fullPath), Environment.TickCount64, SidecarPathDebounceMs, 128);
-
     /// <summary>Determines whether a changed path represents a plugin-suppressed write, temporary file, or hidden dot-file.</summary>
     /// <param name="fullPath">The path to check.</param>
     /// <returns><c>true</c> if the path should be ignored.</returns>
@@ -321,6 +317,7 @@ public partial class VfsWatcher
     {
         string fileName = Path.GetFileName(fullPath);
 
+        // Walks parent directories up to the managed root and returns true when any ancestor satisfies the predicate
         bool HasMatchingAncestor(Func<string, bool> predicate)
         {
             EnsureSidecarDirectoryIndex();
@@ -339,6 +336,7 @@ public partial class VfsWatcher
             return false;
         }
 
+        // Checks whether a directory name (or one of its ancestors) can host sidecars, attachments, or local extras
         bool IsRelevantDirectoryName() =>
             VfsHelper.IsAttachmentFolder(fileName)
             || VfsHelper.IsSeasonSubfolder(fileName)
@@ -360,6 +358,11 @@ public partial class VfsWatcher
             || (!isVideo && PlexConstants.LocalMediaAssets.AllSidecarExtensions.Contains(extension))
             || ((!isVideo || settings.Advanced.PlexLocalExtras) && HasMatchingAncestor(isVideo ? static name => VfsHelper.LocalExtraDirRegex().IsMatch(name) : VfsHelper.IsAttachmentFolder));
     }
+
+    /// <summary>Records <paramref name="fullPath"/> in the sidecar event debounce table and returns <c>true</c> if a duplicate event arrived within <see cref="SidecarPathDebounceMs"/>.</summary>
+    /// <param name="fullPath">The changed filesystem path.</param>
+    /// <returns><c>true</c> if the path is still inside the debounce window; otherwise, <c>false</c>.</returns>
+    private static bool IsPathRecentlyObserved(string fullPath) => IsTimestampActive(s_recentSidecarEvents, NormalizeSidecarKey(fullPath), Environment.TickCount64, SidecarPathDebounceMs, 128);
 
     /// <summary>Checks whether <paramref name="normalizedKey"/> has an active unexpired timestamp, optionally extending or refreshing a debounce entry.</summary>
     /// <param name="cache">The timestamp cache keyed by normalized path.</param>
@@ -390,11 +393,6 @@ public partial class VfsWatcher
         return false;
     }
 
-    /// <summary>Normalizes a physical file path into a trimmed cache key for suppression and debounce lookups.</summary>
-    /// <param name="path">The filesystem path to normalize.</param>
-    /// <returns>The trimmed path key.</returns>
-    private static string NormalizeSidecarKey(string path) => VfsShared.TrimRoot(path, fullPath: true) ?? path;
-
     /// <summary>Prunes expired monotonic timestamp entries from <paramref name="cache"/> when its entry count exceeds <paramref name="threshold"/>.</summary>
     /// <param name="cache">The cache dictionary keyed by normalized path.</param>
     /// <param name="threshold">Minimum entry count before scanning for expired entries.</param>
@@ -408,6 +406,11 @@ public partial class VfsWatcher
             if (now >= cachedExpiresAt)
                 cache.TryRemove(new KeyValuePair<string, long>(cachedPath, cachedExpiresAt));
     }
+
+    /// <summary>Normalizes a physical file path into a trimmed cache key for suppression and debounce lookups.</summary>
+    /// <param name="path">The filesystem path to normalize.</param>
+    /// <returns>The trimmed path key.</returns>
+    private static string NormalizeSidecarKey(string path) => VfsShared.TrimRoot(path, fullPath: true) ?? path;
 
     #endregion
 

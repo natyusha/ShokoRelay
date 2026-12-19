@@ -63,19 +63,14 @@ public class ShokoController(
     [HttpGet("vfs")]
     public Task<IActionResult> BuildVfs([FromQuery] bool clean = true, [FromQuery] bool run = false, [FromQuery] string? filter = null, [FromQuery] bool queue = false)
     {
-        if (ValidateFilterOrBadRequest(filter, out var filterIds) is { } guard)
-            return Task.FromResult(guard);
-        if (!run)
-            return Task.FromResult<IActionResult>(Ok(new RelayResponse<object>(Status: "skipped", Message: "Set run=true to build the VFS")));
-
-        string normalizedFilter = string.Join(",", filterIds.Order());
-        string filterKey = RelayJobBase.ComputeFilterKey(normalizedFilter);
-        return ExecuteFilteredJobAsync<VfsBuildJob>(ShokoRelayConstants.TaskVfsBuild, queue, filterIds, (job, normalizedFilter, filterKey) =>
-        {
-            job.Filter = normalizedFilter;
-            job.FilterKey = filterKey;
-            job.Clean = clean;
-        });
+        return ValidateFilterOrBadRequest(filter, out var filterIds) is { } guard ? Task.FromResult(guard)
+            : !run ? Task.FromResult<IActionResult>(Ok(new RelayResponse<object>(Status: "skipped", Message: "Set run=true to build the VFS")))
+            : ExecuteFilteredJobAsync<VfsBuildJob>(ShokoRelayConstants.TaskVfsBuild, queue, filterIds, (job, normalizedFilter, filterKey) =>
+            {
+                job.Filter = normalizedFilter;
+                job.FilterKey = filterKey;
+                job.Clean = clean;
+            });
     }
 
     /// <summary>Audits the VFS to find and remove orphaned series folders and broken symlinks.</summary>

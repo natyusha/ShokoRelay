@@ -309,11 +309,6 @@ public partial class ConfigProvider
     public PlexAccountInfoEntry? FindAccountByServerUuid(string? uuid) =>
         string.IsNullOrWhiteSpace(uuid) ? null : GetAllPlexAccounts().FirstOrDefault(account => account.Servers.Any(server => string.Equals(server.Id, uuid, StringComparison.OrdinalIgnoreCase)));
 
-    /// <summary>Checks if the provided server UUID matches any managed server known across all linked accounts.</summary>
-    /// <param name="uuid">The server UUID to check.</param>
-    /// <returns>True if the server belongs to any linked account.</returns>
-    public bool IsManagedServer(string? uuid) => FindAccountByServerUuid(uuid) != null;
-
     #endregion
 
     #region User Management

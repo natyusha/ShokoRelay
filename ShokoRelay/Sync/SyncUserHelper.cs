@@ -68,33 +68,65 @@ public static class SyncUserHelper
     )
     {
         string adminBucketName = !string.IsNullOrWhiteSpace(target.AccountName) && (hasMultipleAccounts || !target.IsPrimaryAccount) ? target.AccountName : "admin";
-
         if (userType == SyncUserType.None)
             return (false, adminBucketName, null, []);
-
         if (userType == SyncUserType.Admin)
             return (target.IsPrimaryAccount, adminBucketName, null, []);
 
         string? targetAdminName = !string.IsNullOrWhiteSpace(target.AccountName) ? target.AccountName : configProvider.GetAdminUsername();
-        bool IsAdminAlias(string name) =>
+        var (adminShokoUser, mappedUsers) = CollectUserMappings(configProvider, userType, name =>
             (target.IsPrimaryAccount && string.Equals(name, "admin", StringComparison.OrdinalIgnoreCase))
-            || (!string.IsNullOrWhiteSpace(targetAdminName) && string.Equals(name, targetAdminName, StringComparison.OrdinalIgnoreCase));
+            || (!string.IsNullOrWhiteSpace(targetAdminName) && string.Equals(name, targetAdminName, StringComparison.OrdinalIgnoreCase))
+        );
+        return (userType == SyncUserType.All || (userType == SyncUserType.Mapped && adminShokoUser != null), adminBucketName, adminShokoUser, mappedUsers);
+    }
 
+    /// <summary>Builds the active list of mapped Plex users (with optional PINs and mapped Shoko usernames) according to the sync user mode.</summary>
+    /// <param name="configProvider">Configuration provider.</param>
+    /// <param name="userType">Active sync user mode.</param>
+    /// <param name="adminUsername">Optional resolved Plex admin username.</param>
+    /// <returns>A tuple indicating whether admin is included and the list of extra Plex users to fetch.</returns>
+    public static (bool IncludeAdmin, string? AdminShokoUser, List<(string Name, string? Pin, string? ShokoUser)> ExtraUsers) ResolveActiveSyncUsers(
+        ConfigProvider configProvider,
+        SyncUserType userType,
+        string? adminUsername
+    )
+    {
+        if (userType == SyncUserType.None)
+            return (false, null, []);
+
+        var (adminShokoUser, mappedUsers) = CollectUserMappings(configProvider, userType, name =>
+            string.Equals(name, "admin", StringComparison.OrdinalIgnoreCase) || (!string.IsNullOrWhiteSpace(adminUsername) && string.Equals(name, adminUsername, StringComparison.OrdinalIgnoreCase))
+        );
+        return (userType is SyncUserType.All or SyncUserType.Admin || (userType == SyncUserType.Mapped && adminShokoUser != null), adminShokoUser, mappedUsers);
+    }
+
+    /// <summary>Partitions configured user mappings into an optional admin Shoko user and a deduplicated list of non-admin Plex users.</summary>
+    /// <param name="configProvider">Configuration provider.</param>
+    /// <param name="userType">Active sync user mode.</param>
+    /// <param name="isAdminAlias">Predicate identifying Plex names that map to the owning admin.</param>
+    /// <returns>The resolved admin Shoko username (if mapped) and the list of extra mapped Plex users.</returns>
+    private static (string? AdminShokoUser, List<(string Name, string? Pin, string? ShokoUser)> MappedUsers) CollectUserMappings(
+        ConfigProvider configProvider,
+        SyncUserType userType,
+        Func<string, bool> isAdminAlias
+    )
+    {
         string? adminShokoUser = null;
         var mappedUsers = new List<(string Name, string? Pin, string? ShokoUser)>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var group in configProvider.GetUserMappingEntries())
-        foreach (var (plexUser, pin) in group.PlexUsers)
-        {
-            if (IsAdminAlias(plexUser))
-                adminShokoUser ??= group.ShokoUser;
-            else if (seen.Add(plexUser))
-                mappedUsers.Add((plexUser, pin, group.ShokoUser));
-        }
+        if (userType is SyncUserType.All or SyncUserType.Mapped)
+            foreach (var group in configProvider.GetUserMappingEntries())
+            foreach (var (plexUser, pin) in group.PlexUsers)
+            {
+                if (isAdminAlias(plexUser))
+                    adminShokoUser ??= group.ShokoUser;
+                else if (seen.Add(plexUser))
+                    mappedUsers.Add((plexUser, pin, group.ShokoUser));
+            }
 
-        bool includeAdmin = userType == SyncUserType.All || (userType == SyncUserType.Mapped && adminShokoUser != null);
-        return (includeAdmin, adminBucketName, adminShokoUser, mappedUsers);
+        return (adminShokoUser, mappedUsers);
     }
 
     /// <summary>Retrieves the cached Plex admin username or refreshes it from Plex.tv when user mappings require it.</summary>
@@ -152,43 +184,6 @@ public static class SyncUserHelper
             result = SyncHelper.RecordError(result, result.PerUser, plexUserName, message);
         }
         return resolved;
-    }
-
-    /// <summary>Builds the active list of mapped Plex users (with optional PINs and mapped Shoko usernames) according to the sync user mode.</summary>
-    /// <param name="configProvider">Configuration provider.</param>
-    /// <param name="userType">Active sync user mode.</param>
-    /// <param name="adminUsername">Optional resolved Plex admin username.</param>
-    /// <returns>A tuple indicating whether admin is included and the list of extra Plex users to fetch.</returns>
-    public static (bool IncludeAdmin, string? AdminShokoUser, List<(string Name, string? Pin, string? ShokoUser)> ExtraUsers) ResolveActiveSyncUsers(
-        ConfigProvider configProvider,
-        SyncUserType userType,
-        string? adminUsername
-    )
-    {
-        if (userType == SyncUserType.None)
-            return (false, null, []);
-
-        var mappingEntries = configProvider.GetUserMappingEntries();
-
-        bool IsAdminAlias(string name) =>
-            string.Equals(name, "admin", StringComparison.OrdinalIgnoreCase) || (!string.IsNullOrWhiteSpace(adminUsername) && string.Equals(name, adminUsername, StringComparison.OrdinalIgnoreCase));
-
-        string? adminShokoUser = null;
-        var mappedUsers = new List<(string Name, string? Pin, string? ShokoUser)>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        if (userType is SyncUserType.All or SyncUserType.Mapped)
-            foreach (var group in mappingEntries)
-            foreach (var (plexUser, pin) in group.PlexUsers)
-            {
-                if (IsAdminAlias(plexUser))
-                    adminShokoUser ??= group.ShokoUser;
-                else if (seen.Add(plexUser))
-                    mappedUsers.Add((plexUser, pin, group.ShokoUser));
-            }
-
-        bool includeAdmin = userType is SyncUserType.All or SyncUserType.Admin || (userType == SyncUserType.Mapped && adminShokoUser != null);
-        return (includeAdmin, adminShokoUser, mappedUsers);
     }
 
     /// <summary>Resolves a server-scoped Plex access token for a Home user or regular Shared Server friend.</summary>

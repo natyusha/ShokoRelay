@@ -1,5 +1,4 @@
 using System.Collections.Frozen;
-using System.Text;
 using Newtonsoft.Json;
 using Shoko.Abstractions.Extensions;
 using Shoko.Abstractions.Metadata.Containers;
@@ -53,7 +52,7 @@ public static class CastHelper
     /// <summary>Statically initializes default credit blacklist and merges from the embedded resource and pre-seeds canonical names.</summary>
     static CastHelper()
     {
-        var (blacklist, merges, _) = LoadDefaultCreditOverrides();
+        var (blacklist, merges, _) = TextHelper.LoadEmbeddedOverrides(ShokoRelayConstants.FileDefaultCreditOverrides, NormalizeCreditKey);
         s_creditBlacklist = blacklist.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
         s_creditMerges = merges.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
     }
@@ -61,27 +60,6 @@ public static class CastHelper
     #endregion
 
     #region Credit Overrides
-
-    /// <summary>Loads default credit blacklist and merge mappings directly from the embedded assembly resource.</summary>
-    /// <returns>A tuple containing default blacklisted keys, merge dictionary, and mentioned key set.</returns>
-    private static (HashSet<string> Blacklist, Dictionary<string, string> Merges, HashSet<string> MergeMentioned) LoadDefaultCreditOverrides()
-    {
-        try
-        {
-            var assembly = typeof(CastHelper).Assembly;
-            if (
-                assembly.GetManifestResourceNames().FirstOrDefault(static resourceName => resourceName.EndsWith(ShokoRelayConstants.FileDefaultCreditOverrides, StringComparison.OrdinalIgnoreCase))
-                    is { } resourceName
-                && assembly.GetManifestResourceStream(resourceName) is { } stream
-            )
-                using (stream)
-                using (var reader = new StreamReader(stream, Encoding.UTF8))
-                    return TextHelper.ParseOverrides(reader, NormalizeCreditKey);
-        }
-        catch { }
-
-        return (new HashSet<string>(StringComparer.OrdinalIgnoreCase), new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-    }
 
     /// <summary>Pre-warms the global credit, cast, crew, and studio display name cache across all series in Shoko.</summary>
     /// <param name="metadataService">The Shoko metadata service used to enumerate all series.</param>
@@ -202,6 +180,7 @@ public static class CastHelper
             var tmdbSeries = series.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault();
             var networkNames = tmdbSeries?.Networks?.Select(network => network.Name).Where(name => !string.IsNullOrWhiteSpace(name)).ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
 
+            // Records a single credit entry with canonical source priority ordering (AniDB -> AniList -> TMDB -> other)
             void Record(MetadataSource source, string? name, bool isPerson)
             {
                 if (string.IsNullOrWhiteSpace(name))
@@ -300,6 +279,7 @@ public static class CastHelper
         var finalRoles = new List<object>();
         string? originalLanguageCode = ResolveOriginalLanguageCode(item as IWithTitles);
 
+        // Deduplicates a single cast or crew role group by priority and appends formatted Plex role entries
         void ProcessRoleGroup<T>(IEnumerable<T> roles, Func<T, ICreator?> getCreator, Func<T, MetadataSource> getSource, Func<T, string?> getRole)
             where T : class
         {

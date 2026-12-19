@@ -36,6 +36,7 @@ public static class ActionScheduleHelper
     {
         int offset = Math.Clamp(settings.Automation.UtcOffsetHours, -12, 14);
 
+        // Builds the dashboard override status payload for a single scheduled action type
         object BuildStatus<TAction>(int freqHours)
             where TAction : class, IScheduledAction
         {
@@ -57,6 +58,34 @@ public static class ActionScheduleHelper
             sync = BuildStatus<PlexWatchedSyncAction>(settings.Automation.ShokoSyncWatchedFrequencyHours),
             import = BuildStatus<ShokoImportAction>(settings.Automation.ShokoImportFrequencyHours),
         };
+    }
+
+    /// <summary>Formats human-readable schedule status lines for the diagnostic summary report.</summary>
+    /// <param name="settings">The current relay configuration.</param>
+    /// <param name="scheduledActionService">The native scheduled action service.</param>
+    /// <returns>A list of formatted schedule status lines.</returns>
+    public static List<string> GetScheduleDiagnosticLines(RelayConfig settings, IScheduledActionService scheduledActionService)
+    {
+        int offset = Math.Clamp(settings.Automation.UtcOffsetHours, -12, 14);
+
+        // Formats a single aligned status line for the diagnostic text report
+        string FormatLine<TAction>(string label, int freqHours)
+            where TAction : class, IScheduledAction
+        {
+            var actionInfo = scheduledActionService.GetScheduledAction<TAction>();
+            var expected = BuildExpectedTriggers(freqHours, offset);
+            bool overridden = actionInfo != null && IsTrumped(actionInfo.Triggers, expected);
+            int triggerCount = actionInfo?.Triggers.Count ?? 0;
+            string nextRun = actionInfo?.NextRunAt is { } nextRunAt ? $"{nextRunAt:yyyy-MM-dd HH:mm:ss} UTC" : "None";
+            return $"  {label, -16} | Interval={freqHours}h | Overridden={overridden} | Triggers={triggerCount} | NextRun={nextRun}";
+        }
+
+        return
+        [
+            FormatLine<PlexAutomationAction>("Plex Automation", settings.Automation.PlexAutomationFrequencyHours),
+            FormatLine<PlexWatchedSyncAction>("Watch Sync", settings.Automation.ShokoSyncWatchedFrequencyHours),
+            FormatLine<ShokoImportAction>("Auto Import", settings.Automation.ShokoImportFrequencyHours),
+        ];
     }
 
     /// <summary>Translates a raw hour interval into optimal clock-aligned triggers and applies them unless trumped by Shoko WebUI.</summary>
@@ -117,33 +146,6 @@ public static class ActionScheduleHelper
     /// <returns><c>true</c> if both trigger sets are identical; otherwise, <c>false</c>.</returns>
     private static bool TriggersMatch(IReadOnlyList<ActionTrigger> actual, List<ActionTrigger> expected) => actual.Count == expected.Count && actual.ToHashSet().SetEquals(expected);
 
-    /// <summary>Formats human-readable schedule status lines for the diagnostic summary report.</summary>
-    /// <param name="settings">The current relay configuration.</param>
-    /// <param name="scheduledActionService">The native scheduled action service.</param>
-    /// <returns>A list of formatted schedule status lines.</returns>
-    public static List<string> GetScheduleDiagnosticLines(RelayConfig settings, IScheduledActionService scheduledActionService)
-    {
-        int offset = Math.Clamp(settings.Automation.UtcOffsetHours, -12, 14);
-
-        string FormatLine<TAction>(string label, int freqHours)
-            where TAction : class, IScheduledAction
-        {
-            var actionInfo = scheduledActionService.GetScheduledAction<TAction>();
-            var expected = BuildExpectedTriggers(freqHours, offset);
-            bool overridden = actionInfo != null && IsTrumped(actionInfo.Triggers, expected);
-            int triggerCount = actionInfo?.Triggers.Count ?? 0;
-            string nextRun = actionInfo?.NextRunAt is { } nextRunAt ? $"{nextRunAt:yyyy-MM-dd HH:mm:ss} UTC" : "None";
-            return $"  {label, -16} | Interval={freqHours}h | Overridden={overridden} | Triggers={triggerCount} | NextRun={nextRun}";
-        }
-
-        return
-        [
-            FormatLine<PlexAutomationAction>("Plex Automation", settings.Automation.PlexAutomationFrequencyHours),
-            FormatLine<PlexWatchedSyncAction>("Watch Sync", settings.Automation.ShokoSyncWatchedFrequencyHours),
-            FormatLine<ShokoImportAction>("Auto Import", settings.Automation.ShokoImportFrequencyHours),
-        ];
-    }
-
     #endregion
 
     #region Action Helpers
@@ -160,28 +162,9 @@ public static class ActionScheduleHelper
     public static ActionValidationResult? ValidateWatchedSync(PlexClient plexClient, ConfigProvider configProvider) =>
         ValidatePlexConfigured(plexClient) ?? (configProvider.GetSettings().Automation.ShokoSyncWatchedUserType == SyncUserType.None ? new("Watched sync is disabled because Sync Users is set to None.") : null);
 
-    /// <summary>Executes an action body under a concurrency semaphore while tracking task active state for the dashboard UI.</summary>
-    /// <param name="taskName">The unique task identifier registered in <see cref="TaskHelper"/>.</param>
-    /// <param name="semaphore">The concurrency semaphore protecting the operation.</param>
-    /// <param name="action">The asynchronous work to execute.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A task representing the synchronized execution.</returns>
-    private static async Task RunWithTaskLockAsync(string taskName, SemaphoreSlim semaphore, Func<Task> action, CancellationToken cancellationToken = default)
-    {
-        await semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
-        bool startedTask = false;
-        try
-        {
-            startedTask = TaskHelper.StartTask(taskName);
-            await action().ConfigureAwait(false);
-        }
-        finally
-        {
-            if (startedTask)
-                TaskHelper.FinishTask(taskName);
-            semaphore.Release();
-        }
-    }
+    /// <summary>Validates that VFS generation is not disabled in Shoko Relay settings.</summary>
+    /// <returns>An <see cref="ActionValidationResult"/> refusal if disabled; otherwise <c>null</c>.</returns>
+    public static ActionValidationResult? ValidateVfsEnabled() => Settings.Advanced.DisableVfsGeneration ? new("VFS generation is disabled in Shoko Relay settings.") : null;
 
     /// <summary>Executes a watched-state synchronization run under the sync lock and writes the resulting report.</summary>
     /// <param name="syncToShoko">Plex-to-Shoko sync service.</param>
@@ -281,10 +264,6 @@ public static class ActionScheduleHelper
         return new ShokoController.PurgeMissingResult(dryRun, trashOnly, removed.Count, removed, plexRemoved, plexMessages, skippedOfflineFolders, missingFromDiskCount, ignoredCount);
     }
 
-    /// <summary>Validates that VFS generation is not disabled in Shoko Relay settings.</summary>
-    /// <returns>An <see cref="ActionValidationResult"/> refusal if disabled; otherwise <c>null</c>.</returns>
-    public static ActionValidationResult? ValidateVfsEnabled() => Settings.Advanced.DisableVfsGeneration ? new("VFS generation is disabled in Shoko Relay settings.") : null;
-
     /// <summary>Executes a task under a concurrency semaphore, writes its report file, and updates dashboard active state and progress.</summary>
     /// <typeparam name="TResult">The task result payload type.</typeparam>
     /// <param name="taskName">The unique task identifier registered in <see cref="TaskHelper"/>.</param>
@@ -318,6 +297,29 @@ public static class ActionScheduleHelper
                 cancellationToken
             )
             .ConfigureAwait(false);
+    }
+
+    /// <summary>Executes an action body under a concurrency semaphore while tracking task active state for the dashboard UI.</summary>
+    /// <param name="taskName">The unique task identifier registered in <see cref="TaskHelper"/>.</param>
+    /// <param name="semaphore">The concurrency semaphore protecting the operation.</param>
+    /// <param name="action">The asynchronous work to execute.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task representing the synchronized execution.</returns>
+    private static async Task RunWithTaskLockAsync(string taskName, SemaphoreSlim semaphore, Func<Task> action, CancellationToken cancellationToken = default)
+    {
+        await semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+        bool startedTask = false;
+        try
+        {
+            startedTask = TaskHelper.StartTask(taskName);
+            await action().ConfigureAwait(false);
+        }
+        finally
+        {
+            if (startedTask)
+                TaskHelper.FinishTask(taskName);
+            semaphore.Release();
+        }
     }
 
     #endregion

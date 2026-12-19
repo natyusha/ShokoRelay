@@ -1,5 +1,4 @@
 using System.Collections.Frozen;
-using System.Text;
 using System.Text.RegularExpressions;
 using Shoko.Abstractions.Metadata.Anidb;
 using Shoko.Abstractions.Metadata.Containers;
@@ -53,7 +52,7 @@ public static partial class TagHelper
     /// <summary>Statically initializes the default tag blacklist and merges from the embedded resource.</summary>
     static TagHelper()
     {
-        var (blacklist, merges, _) = LoadDefaultTagOverrides();
+        var (blacklist, merges, _) = TextHelper.LoadEmbeddedOverrides(ShokoRelayConstants.FileDefaultTagOverrides, NormalizeTagKey);
         s_defaultTagBlacklist = blacklist.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
         s_defaultTagMerges = merges.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
     }
@@ -93,31 +92,6 @@ public static partial class TagHelper
 
     /// <summary>Lock object for synchronizing tag configuration compilation.</summary>
     private static readonly Lock s_configLock = new();
-
-    #endregion
-
-    #region Tag Override Loading
-
-    /// <summary>Loads default tag blacklist and merge mappings directly from the embedded assembly resource.</summary>
-    /// <returns>A tuple containing default blacklisted keys, merge dictionary, and mentioned tag set.</returns>
-    private static (HashSet<string> Blacklist, Dictionary<string, string> Merges, HashSet<string> MergeMentioned) LoadDefaultTagOverrides()
-    {
-        try
-        {
-            var assembly = typeof(TagHelper).Assembly;
-            if (
-                assembly.GetManifestResourceNames().FirstOrDefault(static resourceName => resourceName.EndsWith(ShokoRelayConstants.FileDefaultTagOverrides, StringComparison.OrdinalIgnoreCase))
-                    is { } resourceName
-                && assembly.GetManifestResourceStream(resourceName) is { } stream
-            )
-                using (stream)
-                using (var reader = new StreamReader(stream, Encoding.UTF8))
-                    return TextHelper.ParseOverrides(reader, NormalizeTagKey);
-        }
-        catch { }
-
-        return (new HashSet<string>(StringComparer.OrdinalIgnoreCase), new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-    }
 
     #endregion
 

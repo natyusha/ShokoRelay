@@ -176,6 +176,7 @@ public partial class ConfigProvider : IDisposable
     private static FileSystemWatcher SetupWatcher(string path, Func<bool> shouldHandle, Action onChanged)
     {
         var watcher = new FileSystemWatcher(Path.GetDirectoryName(path)!, Path.GetFileName(path)) { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.CreationTime };
+        // Invokes the invalidation callback only when the write was not initiated by this plugin
         void HandleEvent(object sender, FileSystemEventArgs eventArgs)
         {
             if (shouldHandle())

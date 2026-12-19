@@ -212,6 +212,7 @@ public class PlexController(
             var results = new List<object>();
             var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+            // Formats a discovered Plex user entry with a combined display label when title and username differ
             static object CreateUserEntry(string name, string title, string role) =>
                 new
                 {
@@ -239,6 +240,7 @@ public class PlexController(
                     if (!string.IsNullOrWhiteSpace(server.Id))
                         sharedUsers.AddRange(await plexAuth.GetSharedServersAsync(server.Id, account.Token, cancellationToken).ConfigureAwait(false));
 
+                // Deduplicates and appends a discovered Home or Friend user, skipping duplicate admin title entries
                 void AddDiscoveredUser(string? rawUsername, string? rawTitle, string role)
                 {
                     string? identifier = !string.IsNullOrWhiteSpace(rawUsername) ? rawUsername.Trim() : rawTitle?.Trim();
@@ -375,19 +377,16 @@ public class PlexController(
         [FromQuery] bool queue = false
     )
     {
-        if (ValidatePlexFilterRequest(filter, out _, out var filterIds) is { } guard)
-            return Task.FromResult(guard);
-
-        string normalizedFilter = string.Join(",", filterIds.Order());
-        string filterKey = RelayJobBase.ComputeFilterKey(normalizedFilter);
-        return ExecuteFilteredJobAsync<PlexCollectionsJob>(ShokoRelayConstants.TaskPlexCollectionsBuild, queue, filterIds, (job, normalizedFilter, filterKey) =>
-        {
-            job.Filter = normalizedFilter;
-            job.FilterKey = filterKey;
-            job.Assignment = assignment;
-            job.Clean = clean;
-            job.DryRun = dryRun;
-        });
+        return ValidatePlexFilterRequest(filter, out _, out var filterIds) is { } guard
+            ? Task.FromResult(guard)
+            : ExecuteFilteredJobAsync<PlexCollectionsJob>(ShokoRelayConstants.TaskPlexCollectionsBuild, queue, filterIds, (job, normalizedFilter, filterKey) =>
+            {
+                job.Filter = normalizedFilter;
+                job.FilterKey = filterKey;
+                job.Assignment = assignment;
+                job.Clean = clean;
+                job.DryRun = dryRun;
+            });
     }
 
     /// <summary>Sets or removes lock flags on Plex collection metadata fields (<c>title</c>, <c>titleSort</c>, <c>summary</c>, <c>contentRating</c>, and <c>theme</c>).</summary>
@@ -483,17 +482,14 @@ public class PlexController(
     [HttpGet("plex/ratings/apply")]
     public Task<IActionResult> ApplyAudienceRatings([FromQuery] string? filter = null, [FromQuery] bool dryRun = false, [FromQuery] bool queue = false)
     {
-        if (ValidatePlexFilterRequest(filter, out _, out var filterIds) is { } guard)
-            return Task.FromResult(guard);
-
-        string normalizedFilter = string.Join(",", filterIds.Order());
-        string filterKey = RelayJobBase.ComputeFilterKey(normalizedFilter);
-        return ExecuteFilteredJobAsync<PlexRatingsJob>(ShokoRelayConstants.TaskPlexRatingsApply, queue, filterIds, (job, normalizedFilter, filterKey) =>
-        {
-            job.Filter = normalizedFilter;
-            job.FilterKey = filterKey;
-            job.DryRun = dryRun;
-        });
+        return ValidatePlexFilterRequest(filter, out _, out var filterIds) is { } guard
+            ? Task.FromResult(guard)
+            : ExecuteFilteredJobAsync<PlexRatingsJob>(ShokoRelayConstants.TaskPlexRatingsApply, queue, filterIds, (job, normalizedFilter, filterKey) =>
+            {
+                job.Filter = normalizedFilter;
+                job.FilterKey = filterKey;
+                job.DryRun = dryRun;
+            });
     }
 
     /// <summary>Synchronizes Plex-generated episode screenshots back to Shoko.</summary>
@@ -503,16 +499,13 @@ public class PlexController(
     [HttpGet("plex/images/sync")]
     public Task<IActionResult> SyncPlexImages([FromQuery] string? filter = null, [FromQuery] bool queue = false)
     {
-        if (ValidatePlexFilterRequest(filter, out _, out var filterIds) is { } guard)
-            return Task.FromResult(guard);
-
-        string normalizedFilter = string.Join(",", filterIds.Order());
-        string filterKey = RelayJobBase.ComputeFilterKey(normalizedFilter);
-        return ExecuteFilteredJobAsync<PlexImagesSyncJob>(ShokoRelayConstants.TaskPlexImagesSync, queue, filterIds, static (job, normalizedFilter, filterKey) =>
-        {
-            job.Filter = normalizedFilter;
-            job.FilterKey = filterKey;
-        });
+        return ValidatePlexFilterRequest(filter, out _, out var filterIds) is { } guard
+            ? Task.FromResult(guard)
+            : ExecuteFilteredJobAsync<PlexImagesSyncJob>(ShokoRelayConstants.TaskPlexImagesSync, queue, filterIds, static (job, normalizedFilter, filterKey) =>
+            {
+                job.Filter = normalizedFilter;
+                job.FilterKey = filterKey;
+            });
     }
 
     /// <summary>Triggers collection, rating, and image sync automation back-to-back.</summary>
