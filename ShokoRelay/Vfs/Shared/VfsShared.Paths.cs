@@ -18,7 +18,17 @@ internal static partial class VfsShared
     /// <param name="BaseNames">Single-segment folder names to ignore excluding auto-added Plex local extra folders.</param>
     /// <param name="MultiSegments">Multi-segment relative path exclusions normalized with platform separators.</param>
     /// <param name="ManagedExclusions">Managed folder names or IDs excluded from VFS generation.</param>
-    private sealed record IgnoreCacheEntry(RelayConfig Settings, HashSet<string> Names, HashSet<string> BaseNames, string[] MultiSegments, HashSet<string> ManagedExclusions);
+    /// <param name="AbsoluteThemePath">Cached absolute AnimeThemes directory path when active, or <c>null</c>.</param>
+    /// <param name="AbsoluteCollectionPath">Cached absolute Collection Metadata directory path when active, or <c>null</c>.</param>
+    private sealed record IgnoreCacheEntry(
+        RelayConfig Settings,
+        HashSet<string> Names,
+        HashSet<string> BaseNames,
+        string[] MultiSegments,
+        HashSet<string> ManagedExclusions,
+        string? AbsoluteThemePath,
+        string? AbsoluteCollectionPath
+    );
 
     /// <summary>The cached ignored folder names and multi-segment path exclusions resolved during the last lookup.</summary>
     private static volatile IgnoreCacheEntry? s_ignoreCache;
@@ -359,10 +369,12 @@ internal static partial class VfsShared
             if (s_ignoreCache is { } rechecked && ReferenceEquals(rechecked.Settings, settings))
                 return rechecked;
 
+            string? absoluteThemePath = ResolveAnimeThemesAbsolutePath(settings);
+            string? absoluteCollectionPath = ResolveCollectionMetadataAbsolutePath(settings);
             var baseIgnored = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ResolveRootFolderName(settings), ResolveMovieRootFolderName(settings) };
-            if (ResolveAnimeThemesAbsolutePath(settings) is null)
+            if (absoluteThemePath is null)
                 baseIgnored.Add(ResolveAnimeThemesFolderName(settings));
-            if (ResolveCollectionMetadataAbsolutePath(settings) is null)
+            if (absoluteCollectionPath is null)
                 baseIgnored.Add(ResolveCollectionMetadataFolderName(settings));
             var multi = new List<string>();
             foreach (var folder in (settings.Advanced.FolderExclusions ?? "").Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -386,7 +398,7 @@ internal static partial class VfsShared
                 .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            return s_ignoreCache = new IgnoreCacheEntry(settings, ignored, baseIgnored, [.. multi], managedExclusions);
+            return s_ignoreCache = new IgnoreCacheEntry(settings, ignored, baseIgnored, [.. multi], managedExclusions, absoluteThemePath, absoluteCollectionPath);
         }
     }
 
@@ -465,21 +477,19 @@ internal static partial class VfsShared
                 path = relativePath;
         }
 
-        var plexLocalExtras = settings.Advanced.PlexLocalExtras && ignorePlexLocalExtras;
-        var absThemePath = ResolveAnimeThemesAbsolutePath(settings);
-        var absCollectionPath = ResolveCollectionMetadataAbsolutePath(settings);
-        if ((absThemePath != null || absCollectionPath != null) && Path.IsPathRooted(originalPath))
-        {
-            var managedRoots = (videoService.GetAllManagedFolders() ?? [])
-                .Select(static folder => TrimRoot(folder.Path))
-                .Where(static folderPath => !string.IsNullOrWhiteSpace(folderPath))
-                .ToHashSet(PathComparer);
-            if (absThemePath != null && !managedRoots.Contains(absThemePath) && IsPathUnderDirectory(originalPath, absThemePath, allowEqual: true))
-                return true;
-            if (absCollectionPath != null && !managedRoots.Contains(absCollectionPath) && IsPathUnderDirectory(originalPath, absCollectionPath, allowEqual: true))
-                return true;
-        }
         var ignoreCache = GetIgnoredCache(settings);
+        var plexLocalExtras = settings.Advanced.PlexLocalExtras && ignorePlexLocalExtras;
+        if (Path.IsPathRooted(originalPath) && (ignoreCache.AbsoluteThemePath != null || ignoreCache.AbsoluteCollectionPath != null))
+        {
+            bool matchesAbsTheme = ignoreCache.AbsoluteThemePath != null && IsPathUnderDirectory(originalPath, ignoreCache.AbsoluteThemePath, allowEqual: true);
+            bool matchesAbsCollection = ignoreCache.AbsoluteCollectionPath != null && IsPathUnderDirectory(originalPath, ignoreCache.AbsoluteCollectionPath, allowEqual: true);
+            if (matchesAbsTheme || matchesAbsCollection)
+            {
+                var managedRoots = (videoService.GetAllManagedFolders() ?? []).Select(static folder => TrimRoot(folder.Path)).OfType<string>().ToHashSet(PathComparer);
+                if ((matchesAbsTheme && !managedRoots.Contains(ignoreCache.AbsoluteThemePath!)) || (matchesAbsCollection && !managedRoots.Contains(ignoreCache.AbsoluteCollectionPath!)))
+                    return true;
+            }
+        }
         var names = ignoredNames ?? (ignorePlexLocalExtras ? ignoreCache.Names : ignoreCache.BaseNames);
         var alternateLookup = names.GetAlternateLookup<ReadOnlySpan<char>>();
         int lastSeparatorIndex = -1;

@@ -61,6 +61,7 @@ internal static partial class VfsShared
     /// <param name="useHardLinks">Optional override forcing hard links (<c>true</c>) or symlinks (<c>false</c>); defaults to <see cref="ShouldUseHardLinks"/> when <paramref name="checkVfsDisabled"/> is <c>true</c>.</param>
     /// <param name="onError">Optional callback invoked with the concise error reason when link creation fails.</param>
     /// <param name="onLinkCreated">Optional callback invoked with <c>true</c> for a hard link or <c>false</c> for a symbolic link when the link is created or verified.</param>
+    /// <param name="skipParentDirCheck">When <c>true</c>, skips the parent <c>DirectoryExists</c> check because the caller already created the destination directory.</param>
     /// <returns>True if the link exists and is correct, or was successfully created.</returns>
     public static bool TryCreateLink(
         string source,
@@ -73,7 +74,8 @@ internal static partial class VfsShared
         bool checkVfsDisabled = true,
         bool? useHardLinks = null,
         Action<string>? onError = null,
-        Action<bool>? onLinkCreated = null
+        Action<bool>? onLinkCreated = null,
+        bool skipParentDirCheck = false
     )
     {
         if (checkVfsDisabled && Settings.Advanced.DisableVfsGeneration)
@@ -90,7 +92,7 @@ internal static partial class VfsShared
 
         string effectiveSource = createHardLink ? (fileSystem!.ResolveSymbolicLink(source) ?? source) : source;
 
-        if (!string.IsNullOrWhiteSpace(linkDir) && !(fileSystem?.DirectoryExists(linkDir) ?? Directory.Exists(linkDir)))
+        if (!skipParentDirCheck && !string.IsNullOrWhiteSpace(linkDir) && !(fileSystem?.DirectoryExists(linkDir) ?? Directory.Exists(linkDir)))
             try
             {
                 if (fileSystem != null)

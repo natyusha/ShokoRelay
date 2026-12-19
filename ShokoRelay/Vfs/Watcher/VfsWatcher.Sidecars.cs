@@ -254,7 +254,7 @@ public partial class VfsWatcher
             return;
 
         EnsureSidecarDirectoryIndex();
-        if (_collectionDirs.Any(directory => VfsShared.IsPathUnderDirectory(fullPath, directory)))
+        if (_collectionDirs.Any(directoryPrefix => fullPath.StartsWith(directoryPrefix, VfsShared.PathComparison)))
         {
             OnCollectionWatcherEvent(fullPath);
             return;
@@ -508,7 +508,12 @@ public partial class VfsWatcher
                     AddDirectorySeries(parentDir, primaryIds);
             }
 
-            _collectionDirs = VfsShared.GetCollectionMetadataDirectories(videoService, onlyVfsEnabled: true);
+            _collectionDirs =
+            [
+                .. VfsShared
+                    .GetCollectionMetadataDirectories(videoService, onlyVfsEnabled: true)
+                    .Select(static directory => Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar),
+            ];
             _managedRootSet = rootSet;
             _dirToSeriesIds = dirMap;
             _dirIndexDirty = false;

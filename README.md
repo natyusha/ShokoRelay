@@ -86,7 +86,7 @@ Enable the following options in Shoko to ensure that Plex has at least one sourc
 - **Settings > AniDB > Download Options**
   - [x] Creator Images
 - **Settings > Metadata**
-  - **Source Defaults** (can also be set user "Use Own Image Options" per source)
+  - **Source Defaults** (can also be set under "Use Own Image Options" per source)
     - [x] Download Backdrops
     - [x] Download Posters
     - [x] Download Logos

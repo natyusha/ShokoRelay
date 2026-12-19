@@ -249,12 +249,14 @@ public class MetadataController(
         SafeRequest(() =>
         {
             bool isMovieEndpoint = IsMovieRoute();
-            if (IsMovieRequestKey(ratingKey, isMovieEndpoint))
+            bool isExplicitMovieKey = PlexHelper.IsMovieKey(ratingKey);
+            if (isExplicitMovieKey || isMovieEndpoint)
             {
                 var (episode, movieContext, tmdbMovie) = TryResolveMovieContext(ratingKey, allowNumeric: isMovieEndpoint);
-                return episode != null && movieContext != null
-                    ? WrapInContainer(mapper.MapMovie(episode, movieContext, tmdbMovie), ConfigProvider.GetEffectiveAgentScheme(isMovie: true))
-                    : TryResolveFallbackNumericMovie(ratingKey);
+                if (episode != null && movieContext != null)
+                    return WrapInContainer(mapper.MapMovie(episode, movieContext, tmdbMovie), ConfigProvider.GetEffectiveAgentScheme(isMovie: true));
+                if (isExplicitMovieKey)
+                    return TryResolveFallbackNumericMovie(ratingKey);
             }
 
             var context = mapper.GetSeriesContext(ratingKey);
@@ -340,6 +342,7 @@ public class MetadataController(
     public IActionResult GetMetadataImages(string ratingKey) =>
         SafeRequest(() =>
         {
+            // Wraps a pre-built image array in Plex's Image MediaContainer envelope
             IActionResult OkImages(object[] imageList, string identifier) =>
                 Ok(
                     new
@@ -357,10 +360,14 @@ public class MetadataController(
 
             object[] images;
             bool isMovieEndpoint = IsMovieRoute();
-            if (IsMovieRequestKey(ratingKey, isMovieEndpoint))
+            bool isExplicitMovieKey = PlexHelper.IsMovieKey(ratingKey);
+            if (isExplicitMovieKey || isMovieEndpoint)
             {
                 var (episode, movieContext, tmdbMovie) = TryResolveMovieContext(ratingKey, allowNumeric: isMovieEndpoint);
-                return episode == null || movieContext == null ? NotFound() : OkImages(ExtractImages(mapper.MapMovie(episode, movieContext, tmdbMovie)), ConfigProvider.GetEffectiveAgentScheme(isMovie: true));
+                if (episode != null && movieContext != null)
+                    return OkImages(mapper.MapMovieImages(episode, movieContext, tmdbMovie), ConfigProvider.GetEffectiveAgentScheme(isMovie: true));
+                if (isExplicitMovieKey)
+                    return NotFound();
             }
 
             var context = mapper.GetSeriesContext(ratingKey);
@@ -369,22 +376,22 @@ public class MetadataController(
                 var (fallbackEpisode, fallbackContext, fallbackTmdbMovie) = TryResolveMovieContext(ratingKey, allowNumeric: true);
                 return fallbackEpisode == null || fallbackContext == null
                     ? NotFound()
-                    : OkImages(ExtractImages(mapper.MapMovie(fallbackEpisode, fallbackContext, fallbackTmdbMovie)), ConfigProvider.GetEffectiveAgentScheme(isMovie: true));
+                    : OkImages(mapper.MapMovieImages(fallbackEpisode, fallbackContext, fallbackTmdbMovie), ConfigProvider.GetEffectiveAgentScheme(isMovie: true));
             }
 
             if (PlexHelper.IsEpisodeKey(ratingKey))
             {
-                var (episode, partIndex, mapping) = TryResolveEpisodeContext(context, ratingKey);
-                images = (episode != null && mapping != null) ? ExtractImages(mapper.MapEpisode(episode, mapping.Coords, context, partIndex, mapping.TmdbEpisode)) : [];
+                var (episode, _, mapping) = TryResolveEpisodeContext(context, ratingKey);
+                images = (episode != null && mapping != null) ? mapper.MapEpisodeImages(episode, context, mapping.TmdbEpisode) : [];
             }
             else if (TryParseSeasonNumber(ratingKey, out int seasonNumber, out bool isSeasonKey))
             {
                 if (!isSeasonKey)
                     return NotFound();
-                images = ExtractImages(mapper.MapSeason(context, seasonNumber));
+                images = mapper.MapSeasonImages(context, seasonNumber);
             }
             else
-                images = ExtractImages(mapper.MapSeries(context));
+                images = mapper.MapSeriesImages(context);
 
             return OkImages(images, ConfigProvider.GetEffectiveAgentScheme());
         });
@@ -496,19 +503,6 @@ public class MetadataController(
 
         return null;
     }
-
-    /// <summary>Determines whether a rating key on the current route should resolve as a standalone movie.</summary>
-    /// <param name="ratingKey">The Plex rating key.</param>
-    /// <param name="isMovieEndpoint">Whether the request arrived via a <c>/movie</c> route.</param>
-    /// <returns><c>true</c> if the key targets a movie item; otherwise, <c>false</c>.</returns>
-    private bool IsMovieRequestKey(string ratingKey, bool isMovieEndpoint) =>
-        PlexHelper.IsMovieKey(ratingKey)
-        || (
-            isMovieEndpoint
-            && int.TryParse(ratingKey, out int movieEpisodeId)
-            && MetadataService.GetShokoEpisodeByID(movieEpisodeId) is { ShokoSeriesID: var movieSeriesId }
-            && mapper.GetSeriesContext(movieSeriesId.ToString()) is not null
-        );
 
     /// <summary>Parses the ratingKey and resolves the corresponding episode, series context, and TMDB movie metadata for a standalone movie.</summary>
     /// <param name="ratingKey">The custom Plex rating key for the movie.</param>
@@ -625,11 +619,6 @@ public class MetadataController(
         isValid = int.TryParse(ratingKey[(seasonIndex + PlexConstants.SeasonPrefix.Length)..], out seasonNumber);
         return true;
     }
-
-    /// <summary>Extracts the Image array from a mapped metadata object.</summary>
-    /// <param name="metadata">The mapped metadata dictionary.</param>
-    /// <returns>An array of image metadata objects.</returns>
-    private static object[] ExtractImages(object metadata) => metadata is IDictionary<string, object?> dict && dict.TryGetValue("Image", out var image) && image is object[] arrayValue ? arrayValue : [];
 
     #endregion
 }

@@ -335,6 +335,12 @@ public static class CastHelper
 
             var studioGroups = new Dictionary<string, (string Name, bool IsAnimationStudio, string? Thumb)>(StringComparer.OrdinalIgnoreCase);
 
+            // Resolves a studio logo URL, reusing the warmed global TMDB cache when available
+            string? ResolveStudioLogo(IStudio studioEntity, string normalizedKey) =>
+                studioEntity.ID.Source == MetadataSource.TMDB && s_globalStudioThumbs.TryGetValue(normalizedKey, out var cachedThumb)
+                    ? cachedThumb
+                    : studioEntity.GetPreferredImageUrl(ImageEntityType.Primary, Settings.TmdbImageLanguage, forceRemote: true);
+
             foreach (var studio in allStudios)
             {
                 string rawName = studio.Name.Trim();
@@ -344,15 +350,9 @@ public static class CastHelper
                 string key = NormalizeCreditKey(preferredName);
 
                 if (!studioGroups.TryGetValue(key, out var existing))
-                {
-                    string? thumb = studio.GetPreferredImageUrl(ImageEntityType.Primary, Settings.TmdbImageLanguage, forceRemote: true);
-                    studioGroups[key] = (preferredName, isAnimation, thumb);
-                }
+                    studioGroups[key] = (preferredName, isAnimation, ResolveStudioLogo(studio, key));
                 else
-                {
-                    string? thumb = existing.Thumb ?? studio.GetPreferredImageUrl(ImageEntityType.Primary, Settings.TmdbImageLanguage, forceRemote: true);
-                    studioGroups[key] = (preferredName, existing.IsAnimationStudio || isAnimation, thumb);
-                }
+                    studioGroups[key] = (preferredName, existing.IsAnimationStudio || isAnimation, existing.Thumb ?? ResolveStudioLogo(studio, key));
             }
 
             var ordered = studioGroups.Values.OrderByDescending(studioItem => studioItem.IsAnimationStudio).ThenBy(studioItem => studioItem.Name);

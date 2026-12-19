@@ -386,7 +386,8 @@ public partial class VfsBuilder
                 fileSystem,
                 skipExistenceCheck: state.SkipCheck,
                 onError: reason => linkError = reason,
-                onLinkCreated: isHardLink => RecordLinkType(state, isHardLink)
+                onLinkCreated: isHardLink => RecordLinkType(state, isHardLink),
+                skipParentDirCheck: true
             )
         )
         {

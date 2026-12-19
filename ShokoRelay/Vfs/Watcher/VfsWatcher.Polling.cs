@@ -243,7 +243,13 @@ public partial class VfsWatcher
     private Dictionary<string, long> CaptureCollectionSnapshots(CancellationToken cancellationToken)
     {
         var collectionFiles = new Dictionary<string, long>(VfsShared.PathComparer);
-        foreach (var (_, entries) in fileSystem.GetFileEntriesByDirectory(VfsShared.GetCollectionMetadataDirectories(videoService, onlyVfsEnabled: true), s_collectionMetadataListingOptions, cancellationToken))
+        foreach (
+            var (_, entries) in fileSystem.GetFileEntriesByDirectory(
+                VfsShared.GetCollectionMetadataDirectories(videoService, onlyVfsEnabled: true, requireExists: true, fileSystem: fileSystem),
+                s_collectionMetadataListingOptions,
+                cancellationToken
+            )
+        )
         foreach (var entry in entries)
             if (!IsSuppressedOrTempPath(entry.Path))
                 collectionFiles[entry.Path] = entry.FileStat?.LastWriteTime.Ticks ?? 0;
@@ -373,7 +379,9 @@ public partial class VfsWatcher
 
             nfoTitleGroups = new Dictionary<string, IShokoGroup>(StringComparer.Ordinal);
             var nfoOptions = new FileSystemListingOptions { Extensions = [".nfo"] };
-            foreach (var (_, entries) in fileSystem.GetFileEntriesByDirectory(VfsShared.GetCollectionMetadataDirectories(videoService, onlyVfsEnabled: true), nfoOptions))
+            foreach (
+                var (_, entries) in fileSystem.GetFileEntriesByDirectory(VfsShared.GetCollectionMetadataDirectories(videoService, onlyVfsEnabled: true, requireExists: true, fileSystem: fileSystem), nfoOptions)
+            )
             foreach (var entry in entries)
                 if (
                     PlexHelper.ParseCollectionNfo(entry.Path, fileSystem)?.Title is { Length: > 0 } nfoTitle

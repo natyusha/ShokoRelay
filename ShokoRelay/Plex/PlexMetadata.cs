@@ -36,6 +36,9 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
     /// <summary>Lock object used to prevent cache stampedes (thundering herd) when cache entries expire during high-traffic bursts.</summary>
     private readonly Lock _cacheLock = new();
 
+    /// <summary>Monotonic UTC tick timestamp of the last stale context cache prune sweep.</summary>
+    private long _lastCachePruneTicks;
+
     /// <summary>Invalidates the cached SeriesContext for a specific series or override group.</summary>
     /// <param name="seriesId">The Shoko series ID to invalidate.</param>
     public void InvalidateCache(int seriesId)
@@ -97,6 +100,9 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
 
         /// <summary>Caches resolved display titles for secondary override series within this context.</summary>
         public ConcurrentDictionary<int, string> SecondarySeriesTitles { get; } = new();
+
+        /// <summary>Caches sorted episode descriptor lists per season number for O(pageSize) pagination.</summary>
+        public ConcurrentDictionary<int, List<EpisodeDescriptor>> EpisodeDescriptorCache { get; } = new();
     }
 
     /// <summary>Resolves a Plex-style ratingKey into a <see cref="SeriesContext"/>.</summary>
@@ -150,11 +156,14 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
         var cache = _contextCaches.GetOrCreateValue(currentSettings);
         long now = DateTime.UtcNow.Ticks;
 
-        // Purge stale cache entries to prevent unbounded growth during extended uptime
-        if (cache.Count > 50)
+        // Purge stale cache entries at most once every 15 seconds to avoid full dictionary scans on every request
+        if (cache.Count > 50 && now - Volatile.Read(ref _lastCachePruneTicks) > TimeSpan.FromSeconds(15).Ticks)
+        {
+            Volatile.Write(ref _lastCachePruneTicks, now);
             foreach (var entry in cache)
                 if (entry.Value.ExpirationTicks < now)
                     cache.TryRemove(entry.Key, out _);
+        }
 
         var cached = cache.GetOrAdd(primaryId, _ => new ContextCacheEntry(CreateSeriesContext));
 
@@ -604,14 +613,64 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
     /// <param name="RatingKey">The Plex rating key used for deduplication.</param>
     /// <param name="Episode">The Shoko episode metadata.</param>
     /// <param name="TmdbEpisode">Optional TMDB episode metadata override.</param>
-    private sealed record EpisodeDescriptor(PlexCoords Coords, int? Part, string RatingKey, IEpisode Episode, IEpisode? TmdbEpisode);
+    public sealed record EpisodeDescriptor(PlexCoords Coords, int? Part, string RatingKey, IEpisode Episode, IEpisode? TmdbEpisode);
+
+    /// <summary>Builds only the Plex image array for a series without evaluating cast, crew, tags, ratings, or summaries.</summary>
+    /// <param name="context">The resolved series context.</param>
+    /// <returns>An array of series image metadata objects.</returns>
+    public object[] MapSeriesImages(SeriesContext context) => ImageHelper.GenerateImageArray(context.Series, context.Titles.DisplayTitle, Settings.AddEveryImage, Settings.TmdbImageLanguage);
+
+    /// <summary>Builds only the Plex image array for a standalone movie without evaluating cast, crew, tags, ratings, or summaries.</summary>
+    /// <param name="episode">The movie episode metadata.</param>
+    /// <param name="context">The resolved series context.</param>
+    /// <param name="episodeTmdbMovie">Optional episode-specific TMDB movie metadata override.</param>
+    /// <returns>An array of movie image metadata objects.</returns>
+    public object[] MapMovieImages(IEpisode episode, SeriesContext context, IMovie? episodeTmdbMovie = null)
+    {
+        var tmdbMovie = episodeTmdbMovie ?? context.TmdbMovie;
+        var (movieDisplayTitle, _, _) = tmdbMovie != null && tmdbMovie.ID != context.TmdbMovie?.ID ? TextHelper.ResolveFullSeriesTitles(context.Series, tmdbMovie) : context.Titles;
+        string title = ResolveMovieTitle(episode, context.Series, tmdbMovie, isStandaloneMovie: true, seriesTitle: movieDisplayTitle);
+        return GenerateMovieImageArray(context.Series, tmdbMovie, episode.EpisodeNumber, title, Settings.AddEveryImage, Settings.TmdbImageLanguage, out _);
+    }
+
+    /// <summary>Builds only the Plex image array for a season without resolving air dates or full season dictionaries.</summary>
+    /// <param name="context">The resolved series context.</param>
+    /// <param name="seasonNumber">The season index.</param>
+    /// <returns>An array of season poster metadata objects.</returns>
+    public object[] MapSeasonImages(SeriesContext context, int seasonNumber)
+    {
+        var seasonCache = GetOrResolveSeasonCache(context, seasonNumber);
+        return BuildCoverPosterArray(context.Series, seasonCache.SeasonTitle, seasonCache.Posters is { Count: > 0 } || Settings.AddEveryImage, Settings.TmdbImageLanguage, seasonCache.Posters);
+    }
+
+    /// <summary>Builds only the Plex snapshot array for an episode, returning empty immediately when <see cref="RelayConfig.TmdbThumbnails"/> is disabled.</summary>
+    /// <param name="episode">The episode metadata.</param>
+    /// <param name="context">The resolved series context.</param>
+    /// <param name="tmdbEpisode">Optional TMDB episode metadata override.</param>
+    /// <returns>An array of episode snapshot image objects.</returns>
+    public object[] MapEpisodeImages(IEpisode episode, SeriesContext context, IEpisode? tmdbEpisode = null)
+    {
+        if (!Settings.TmdbThumbnails)
+            return [];
+
+        var actualSeries = (episode as IShokoEpisode)?.Series ?? context.Series;
+        var resolvedTmdbEpisode = tmdbEpisode ?? (episode as IShokoEpisode)?.GetLinkedEpisodes(MetadataSource.TMDB)?.FirstOrDefault() ?? AsTmdb(episode);
+        var tmdbMovie = (episode as IShokoEpisode)?.GetLinkedMovies(MetadataSource.TMDB)?.FirstOrDefault() ?? actualSeries.GetLinkedMovies(MetadataSource.TMDB)?.FirstOrDefault();
+        bool isMovieOverride = episode.Type == EpisodeType.Episode && (tmdbMovie != null || actualSeries.Type == AnimeType.Movie);
+        string? inheritedTitle = actualSeries.LocalID == context.Series.LocalID && (tmdbMovie == null || tmdbMovie.ID == context.TmdbMovie?.ID) ? context.Titles.DisplayTitle : null;
+        string resolvedActualTitle = inheritedTitle ?? context.SecondarySeriesTitles.GetOrAdd(actualSeries.LocalID, _ => actualSeries.GetDisplayTitle() ?? context.Titles.DisplayTitle);
+        string episodeTitle = isMovieOverride
+            ? ResolveMovieTitle(episode, actualSeries, tmdbMovie, seriesTitle: inheritedTitle)
+            : TextHelper.ResolveEpisodeTitle(episode, resolvedActualTitle, resolvedTmdbEpisode, metadataService);
+        return BuildSnapshotArray(episode, episodeTitle, Settings.AddEveryImage, Settings.TmdbImageLanguage);
+    }
 
     /// <summary>Builds a sorted list of mapped episode metadata objects for a given season.</summary>
     /// <param name="context">Series context containing file data and title information.</param>
     /// <param name="seasonNumber">Season number whose episodes should be returned.</param>
     /// <returns>An ordered list of episode metadata objects for the season.</returns>
     public List<object> BuildEpisodeList(SeriesContext context, int seasonNumber) =>
-        [.. GetEpisodeDescriptors(context, seasonNumber).Select(descriptor => (object)MapEpisode(descriptor.Episode, descriptor.Coords, context, descriptor.Part, descriptor.TmdbEpisode))];
+        [.. GetOrBuildEpisodeDescriptors(context, seasonNumber).Select(descriptor => (object)MapEpisode(descriptor.Episode, descriptor.Coords, context, descriptor.Part, descriptor.TmdbEpisode))];
 
     /// <summary>Slices sorted episode descriptors across one or more seasons before mapping full episode metadata dictionaries.</summary>
     /// <param name="context">Series context containing file data and title information.</param>
@@ -622,10 +681,17 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
     /// <returns>The mapped episode metadata objects for the requested page slice.</returns>
     public List<object> GetPagedEpisodeList(SeriesContext context, IEnumerable<int> seasonNumbers, int start, int size, out int totalCount)
     {
-        var descriptors = seasonNumbers.SelectMany(season => GetEpisodeDescriptors(context, season)).ToList();
+        var descriptors = seasonNumbers.SelectMany(season => GetOrBuildEpisodeDescriptors(context, season)).ToList();
         totalCount = descriptors.Count;
         return [.. descriptors.Skip(start).Take(size).Select(descriptor => (object)MapEpisode(descriptor.Episode, descriptor.Coords, context, descriptor.Part, descriptor.TmdbEpisode))];
     }
+
+    /// <summary>Returns cached sorted episode descriptors for a season, building them once per <see cref="SeriesContext"/> lifetime.</summary>
+    /// <param name="context">Series context containing file data and descriptor cache.</param>
+    /// <param name="seasonNumber">Target season number.</param>
+    /// <returns>The cached sorted list of <see cref="EpisodeDescriptor"/> records.</returns>
+    private List<EpisodeDescriptor> GetOrBuildEpisodeDescriptors(SeriesContext context, int seasonNumber) =>
+        context.EpisodeDescriptorCache.GetOrAdd(seasonNumber, season => GetEpisodeDescriptors(context, season));
 
     /// <summary>Resolves and caches season metadata, titles, summaries, and poster URLs on <paramref name="context"/>.</summary>
     /// <param name="context">The active series context.</param>

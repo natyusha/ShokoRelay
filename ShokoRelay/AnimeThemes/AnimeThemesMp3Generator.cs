@@ -669,7 +669,7 @@ public partial class AnimeThemesMp3Generator(
         };
         return fileSystem
             .GetFilePaths(folder, listingOptions, cancellationToken)
-            .FirstOrDefault(file => videoService.IsAllowedVideoExtension(file) && !VfsShared.IsPathIgnored(file, videoService, Settings, fileSystem: fileSystem));
+            .FirstOrDefault(file => videoService.IsAllowedVideoExtension(file) && !VfsShared.IsPathIgnored(file, videoService, Settings, relativeTo: folder, fileSystem: fileSystem));
     }
 
     /// <summary>Checks if a slug corresponds to an Opening theme.</summary>
