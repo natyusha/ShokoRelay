@@ -299,7 +299,7 @@ public class RelayConfig
     public bool TmdbThumbnails { get; set; } = false;
 
     /// <summary>Whether to provide all images to Plex or just the preferred ones.</summary>
-    [Display(Name = "Add Every Image", Description = "Enable to add all images instead of Shoko's preferred one (seasons always do this)")]
+    [Display(Name = "Add Every Image", Description = "Enable to add all images instead of Shoko's preferred one")]
     [DefaultValue(false)]
     public bool AddEveryImage { get; set; } = false;
 

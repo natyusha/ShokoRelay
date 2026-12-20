@@ -485,8 +485,7 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
             ["parentArt"]             = context.PrimaryArtUrl,
             ["index"]                 = seasonNumber,
 
-            // Force addEveryImage to true if TMDB season posters are present, otherwise fallback to the configuration. (Remove this once Shoko's WebUI supports selecting the preferred poster)
-            ["Image"]                 = BuildCoverPosterArray(series, seasonCache.SeasonTitle, seasonCache.Posters is { Count: > 0 } || settings.AddEveryImage, settings.TmdbImageLanguage, seasonCache.Posters),
+            ["Image"]                 = BuildCoverPosterArray(series, seasonCache.SeasonTitle, settings.AddEveryImage, settings.TmdbImageLanguage, seasonCache.Posters),
             ["Guid"]                  = BuildSeasonXrefGuidArray(seasonCache.TmdbSeason),
             //["OriginalImage"]       = Should be able to implement this but might make more sense to leave it to Shoko
         };
@@ -640,7 +639,7 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
     public object[] MapSeasonImages(SeriesContext context, int seasonNumber)
     {
         var seasonCache = GetOrResolveSeasonCache(context, seasonNumber);
-        return BuildCoverPosterArray(context.Series, seasonCache.SeasonTitle, seasonCache.Posters is { Count: > 0 } || Settings.AddEveryImage, Settings.TmdbImageLanguage, seasonCache.Posters);
+        return BuildCoverPosterArray(context.Series, seasonCache.SeasonTitle, Settings.AddEveryImage, Settings.TmdbImageLanguage, seasonCache.Posters);
     }
 
     /// <summary>Builds only the Plex snapshot array for an episode, returning empty immediately when <see cref="RelayConfig.TmdbThumbnails"/> is disabled.</summary>
@@ -703,16 +702,17 @@ public partial class PlexMetadata(IMetadataService metadataService, ConfigProvid
             var (activeSeason, tmdbSeason, useSeasonArt) = ResolveActiveSeason(context, number);
             string seasonTitle = activeSeason != null && TextHelper.GetTitleByLanguage(activeSeason, settings.TmdbSeasonTitleLanguage) is { Length: > 0 } resolvedTitle ? resolvedTitle : GetSeasonFolder(number);
             string seasonSummary = activeSeason != null ? TextHelper.GetSanitizedDescription(activeSeason) : string.Empty;
-            List<string>? posters =
-                activeSeason != null && useSeasonArt
-                    ?
-                    [
-                        .. ImageHelper
-                            .FilterImagesByLanguage(activeSeason.GetAvailableImages(ImageEntityType.Primary), settings.TmdbImageLanguage, true)
-                            .Select(static image => ImageHelper.GetImageUrl(image, forceRemote: true)),
-                    ]
-                    : null;
-            string? thumb = activeSeason != null && useSeasonArt ? activeSeason.GetPreferredImageUrl(ImageEntityType.Primary, settings.TmdbImageLanguage) : null;
+            string? thumb = null;
+            List<string>? posters = null;
+            if (activeSeason != null && useSeasonArt)
+            {
+                var seasonImages = ImageHelper.FilterImagesByLanguage(activeSeason.GetAvailableImages(ImageEntityType.Primary), settings.TmdbImageLanguage, settings.AddEveryImage).ToList();
+                if (seasonImages.Count > 0)
+                {
+                    thumb = ImageHelper.GetImageUrl(seasonImages[0], forceRemote: false);
+                    posters = settings.AddEveryImage ? [.. seasonImages.Select(static image => ImageHelper.GetImageUrl(image, forceRemote: true))] : [thumb];
+                }
+            }
             return new SeasonMetadataCache(activeSeason, tmdbSeason, useSeasonArt, seasonTitle, seasonSummary, thumb, posters);
         });
 
