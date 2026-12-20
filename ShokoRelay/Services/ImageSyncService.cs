@@ -18,6 +18,9 @@ internal enum ImageSyncCategory
     /// <summary>Local series artwork (poster, backdrop, or logo).</summary>
     SeriesArt,
 
+    /// <summary>Local TMDB season poster image.</summary>
+    SeasonPoster,
+
     /// <summary>Local episode or movie thumbnail image.</summary>
     LocalThumb,
 
@@ -38,6 +41,7 @@ internal enum ImageSyncCategory
 /// <param name="SeriesArtUploaded">Number of local series artwork files uploaded.</param>
 /// <param name="LocalThumbsUploaded">Number of local episode or movie thumbnails uploaded.</param>
 /// <param name="PlexThumbsUploaded">Number of Plex-generated thumbnails uploaded.</param>
+/// <param name="SeasonPostersUploaded">Number of local season posters uploaded to default TMDB seasons.</param>
 public sealed record ImageSyncResult(
     int Processed,
     int Uploaded,
@@ -50,7 +54,8 @@ public sealed record ImageSyncResult(
     int CollectionPostersUploaded = 0,
     int SeriesArtUploaded = 0,
     int LocalThumbsUploaded = 0,
-    int PlexThumbsUploaded = 0
+    int PlexThumbsUploaded = 0,
+    int SeasonPostersUploaded = 0
 );
 
 #endregion
@@ -124,7 +129,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
             var errorsBag = new ConcurrentBag<string>();
             var uploadedBag = new ConcurrentBag<string>();
             var (processed, uploaded, skipped, purged, errors) = (0, 0, 0, 0, 0);
-            var (collectionPostersUploaded, seriesArtUploaded, localThumbsUploaded, plexThumbsUploaded) = (0, 0, 0, 0);
+            var (collectionPostersUploaded, seriesArtUploaded, seasonPostersUploaded, localThumbsUploaded, plexThumbsUploaded) = (0, 0, 0, 0, 0);
 
             // Thread-safely updates processed, uploaded, skipped, error, purged, and per-category counters
             void AddStats(ImageSyncCategory category, bool handled, bool wasUploaded, bool wasSkipped, bool hasError, int purgedCount = 0)
@@ -140,6 +145,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
                     {
                         ImageSyncCategory.CollectionPoster => Interlocked.Increment(ref collectionPostersUploaded),
                         ImageSyncCategory.SeriesArt => Interlocked.Increment(ref seriesArtUploaded),
+                        ImageSyncCategory.SeasonPoster => Interlocked.Increment(ref seasonPostersUploaded),
                         ImageSyncCategory.LocalThumb => Interlocked.Increment(ref localThumbsUploaded),
                         ImageSyncCategory.PlexThumb => Interlocked.Increment(ref plexThumbsUploaded),
                         _ => 0,
@@ -181,7 +187,8 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
                 collectionPostersUploaded,
                 seriesArtUploaded,
                 localThumbsUploaded,
-                plexThumbsUploaded
+                plexThumbsUploaded,
+                seasonPostersUploaded
             );
         }
         finally

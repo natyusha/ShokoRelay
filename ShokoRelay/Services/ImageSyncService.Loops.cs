@@ -364,7 +364,7 @@ public partial class ImageSyncService
         }
     }
 
-    /// <summary>Scans local series artwork (posters, backdrops, logos) to upload and mark them as preferred in Shoko.</summary>
+    /// <summary>Scans local series artwork (posters, backdrops, logos) and default TMDB season posters to upload and mark them as preferred in Shoko.</summary>
     /// <param name="allSeries">List of all Shoko series metadata.</param>
     /// <param name="errorsBag">Bag to collect error messages.</param>
     /// <param name="uploadedBag">Bag to collect uploaded item names.</param>
@@ -380,6 +380,21 @@ public partial class ImageSyncService
         IProgress<decimal>? progress = null
     )
     {
+        bool syncSeasonPosters = EnforceTmdbNumbering;
+        HashSet<string>? existingSeasonPosterIds = syncSeasonPosters
+            ? imageManager
+                .GetAllImageCrossReferences(
+                    new ImageCrossReferenceFilteringOptions
+                    {
+                        ImageType = ImageEntityType.Primary,
+                        XrefSource = ServiceRegistration.RelaySource,
+                        EntityType = MetadataEntityType.Season,
+                    }
+                )
+                .Select(static xref => xref.EntityID.ID)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : null;
+
         var itemProgress = progress.Throttle().ForItems(allSeries.Count);
         itemProgress.Report(0);
 
@@ -436,6 +451,58 @@ public partial class ImageSyncService
                             .ConfigureAwait(false);
 
                         addStats(ImageSyncCategory.SeriesArt, fileExists, wasUploaded, wasSkipped, hasError, purgedCount);
+                    }
+
+                    // Sync local season posters only when using default TMDB seasons (skip custom Shoko or alternate TMDB orderings)
+                    if (!syncSeasonPosters || MapHelper.GetPreferredShokoOrdering(series) != null || !string.IsNullOrEmpty(MapHelper.GetPreferredTmdbOrderingId(series)))
+                        return;
+
+                    var localSeasonPosters = new Dictionary<int, string>();
+                    foreach (var file in candidateFiles)
+                    {
+                        if (!VfsHelper.TryParseSeasonPoster(Path.GetFileNameWithoutExtension(file), out int seasonNumber))
+                            continue;
+
+                        if (!localSeasonPosters.TryGetValue(seasonNumber, out var currentPath) || string.Compare(file, currentPath, StringComparison.OrdinalIgnoreCase) < 0)
+                            localSeasonPosters[seasonNumber] = file;
+                    }
+
+                    if (localSeasonPosters.Count == 0 && existingSeasonPosterIds?.Count is not > 0)
+                        return;
+
+                    var tmdbSeasons = OverrideHelper
+                        .GetGroup(series.LocalID, metadataService)
+                        .Select(metadataService.GetShokoSeriesByID)
+                        .OfType<IShokoSeries>()
+                        .SelectMany(static groupSeries => groupSeries.GetLinkedSeasons(MetadataSource.TMDB) ?? [])
+                        .Where(static tmdbSeason => tmdbSeason.SeasonNumber >= 0)
+                        .GroupBy(static tmdbSeason => tmdbSeason.SeasonNumber)
+                        .Select(static seasonGroup => (SeasonNumber: seasonGroup.Key, Season: seasonGroup.First()))
+                        .OrderBy(static entry => entry.SeasonNumber)
+                        .ToList();
+
+                    foreach (var (seasonNumber, tmdbSeason) in tmdbSeasons)
+                    {
+                        string? seasonPosterPath = localSeasonPosters.GetValueOrDefault(seasonNumber);
+                        if (seasonPosterPath == null && existingSeasonPosterIds?.Contains(tmdbSeason.ID.ID) != true)
+                            continue;
+
+                        string seasonLabel = PlexMapping.GetSeasonFolder(seasonNumber);
+                        string seriesTitle = series.GetDisplayTitle() ?? series.LocalID.ToString();
+                        var (fileExists, wasUploaded, wasSkipped, hasError, purgedCount) = await ProcessLocalAssetAsync(
+                                seasonPosterPath,
+                                tmdbSeason,
+                                ImageEntityType.Primary,
+                                "season poster",
+                                $"{seriesTitle} [{series.LocalID}] - {seasonLabel}",
+                                $"[Local Season Poster] {seriesTitle} - {seasonLabel}",
+                                uploadedBag,
+                                errorsBag,
+                                token
+                            )
+                            .ConfigureAwait(false);
+
+                        addStats(ImageSyncCategory.SeasonPoster, fileExists, wasUploaded, wasSkipped, hasError, purgedCount);
                     }
                 }
                 finally

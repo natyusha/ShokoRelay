@@ -273,14 +273,19 @@ public static partial class Report
     /// <param name="result">Image sync result data.</param>
     public static void BuildImageSyncReport(StringBuilder builder, ImageSyncResult result)
     {
+        string[] uploadBreakdown =
+        [
+            $"Collection={result.CollectionPostersUploaded}",
+            $"Series={result.SeriesArtUploaded}",
+            $"Season={result.SeasonPostersUploaded}",
+            $"LocalThumb={result.LocalThumbsUploaded}",
+            $"PlexThumb={result.PlexThumbsUploaded}",
+        ];
         var stats = new Dictionary<string, object>
         {
             ["Elapsed Time"] = $"{result.TotalElapsed.TotalSeconds:F2}s",
             ["Images Processed"] = result.Processed,
-            ["Images Uploaded"] =
-                result.Uploaded > 0
-                    ? $"{result.Uploaded} (Collection={result.CollectionPostersUploaded}, Series={result.SeriesArtUploaded}, LocalThumb={result.LocalThumbsUploaded}, PlexThumb={result.PlexThumbsUploaded})"
-                    : 0,
+            ["Images Uploaded"] = result.Uploaded > 0 ? $"{result.Uploaded} ({string.Join(", ", uploadBreakdown)})" : 0,
             ["Images Already Uploaded"] = result.Skipped,
             ["Stale Images Purged"] = result.Purged,
             ["Errors"] = result.Errors,

@@ -33,6 +33,10 @@ public static partial class VfsHelper
     [GeneratedRegex(@"^(?:Season\s*\d+|Specials|S\d+)$", RegexOptions.IgnoreCase)]
     private static partial Regex SeasonSubfolderRegex();
 
+    /// <summary>Regex to match Plex-standard local season poster filenames (<c>Season##</c> or <c>Season-Specials-Poster</c>).</summary>
+    [GeneratedRegex(@"^season(?:(?<special>-specials-poster)|0*(?<number>[1-9]\d*))$", RegexOptions.IgnoreCase)]
+    private static partial Regex SeasonPosterRegex();
+
     /// <summary>Array of styled text replacements for cleaning episode titles.</summary>
     private static readonly (string Find, string Replace)[] s_styledReplacements = [("1/2", "½"), ("1/6", "⅙"), ("-->", "→"), ("<--", "←"), ("->", "→"), ("<-", "←")];
 
@@ -235,6 +239,29 @@ public static partial class VfsHelper
     /// <returns><c>true</c> if the folder is an attachment folder; otherwise, <c>false</c>.</returns>
     public static bool IsAttachmentFolder(string folderName) =>
         !string.IsNullOrEmpty(folderName) && PlexConstants.LocalMediaAssets.AttachmentFolderSuffixes.Any(suffix => folderName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Attempts to parse a Plex-standard local season poster base filename into its season number.</summary>
+    /// <param name="baseName">The filename without extension.</param>
+    /// <param name="seasonNumber">Outputs the parsed season number (<c>0</c> for specials).</param>
+    /// <returns><c>true</c> if the filename matches <c>Season##</c> or <c>Season-Specials-Poster</c>; otherwise, <c>false</c>.</returns>
+    public static bool TryParseSeasonPoster(string? baseName, out int seasonNumber)
+    {
+        seasonNumber = 0;
+        if (string.IsNullOrWhiteSpace(baseName) || !baseName.StartsWith("season", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var match = SeasonPosterRegex().Match(baseName);
+        if (!match.Success)
+            return false;
+
+        if (match.Groups["special"].Success)
+        {
+            seasonNumber = PlexConstants.SeasonSpecials;
+            return true;
+        }
+
+        return int.TryParse(match.Groups["number"].Value, out seasonNumber) && seasonNumber > 0;
+    }
 
     #endregion
 }

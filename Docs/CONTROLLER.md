@@ -270,6 +270,7 @@ GET    /plex/automation/run?queue={true|false}                   -> RunPlexAutom
   - `dryRun`: (default false) if true, previews rating changes without modifying Plex.
 - `SyncPlexImages` queries Plex for generated episode thumbnails and scans VFS/collection paths for all local images, uploading and marking them as preferred in Shoko.
   - The generated episode thumbnails will not be uploaded if `TmdbThumbnails` is enabled or a local thumbnail is present.
+  - This includes season posters when using default TMDB seasons.
 - `RunPlexAutomationNow` triggers collection building, rating application, and image sync (if enabled) back-to-back for all series.
 
 ##### Notes:

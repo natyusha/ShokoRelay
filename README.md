@@ -310,6 +310,7 @@ Applying a hyphenated suffix to artwork or theme files allows additional assets 
 - An optional Plex automation which syncs the following types of local metadata images back to Shoko and marks them as preferred:
   - Collection Posters in the configured **Collection Metadata Path**
   - Local posters from the VFS Root of a series (`poster.ext`, `folder.ext` or `show.ext`)
+  - Local season posters from the VFS Root of a series (`Season##.ext` or `Season-Specials-Poster.ext`) when using default TMDB seasons
   - Local backdrops from the VFS Root of a series (`art.ext`, `backdrop.ext`, `background.ext` or `fanart.ext`)
   - Local logos from the VFS Root of a series (`clearlogo.ext` or `logo.ext`)
   - Local episode thumbnails from the VFS Root of a series (with the same base filename as the corresponding episode)
