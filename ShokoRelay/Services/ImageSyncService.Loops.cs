@@ -1,3 +1,4 @@
+using Shoko.Abstractions.Metadata.CrossReferences;
 using Shoko.Abstractions.Metadata.Image.Options;
 
 namespace ShokoRelay.Services;
@@ -381,19 +382,27 @@ public partial class ImageSyncService
     )
     {
         bool syncSeasonPosters = EnforceTmdbNumbering;
-        HashSet<string>? existingSeasonPosterIds = syncSeasonPosters
-            ? imageManager
-                .GetAllImageCrossReferences(
-                    new ImageCrossReferenceFilteringOptions
-                    {
-                        ImageType = ImageEntityType.Primary,
-                        XrefSource = ServiceRegistration.RelaySource,
-                        EntityType = MetadataEntityType.Season,
-                    }
-                )
-                .Select(static xref => xref.EntityID.ID)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase)
-            : null;
+        var existingSeasonPosterIds = new HashSet<MetadataGuid>();
+        var seriesWithExistingSeasonPosters = new HashSet<int>();
+        if (syncSeasonPosters)
+        {
+            var seasonPosterXrefs = imageManager.GetAllImageCrossReferences(
+                new ImageCrossReferenceFilteringOptions
+                {
+                    ImageType = ImageEntityType.Primary,
+                    XrefSource = ServiceRegistration.RelaySource,
+                    EntityType = MetadataEntityType.Season,
+                }
+            );
+
+            foreach (var xref in seasonPosterXrefs)
+            {
+                existingSeasonPosterIds.Add(xref.EntityID);
+                foreach (var seasonXref in metadataService.GetCrossReferencesForProviderEntry(xref.EntityID).OfType<IMetadataSeasonCrossReference>())
+                    if (metadataService.GetShokoSeriesByAnidbID(seasonXref.AnidbAnimeID) is { } linkedSeries)
+                        seriesWithExistingSeasonPosters.Add(OverrideHelper.GetPrimary(linkedSeries.LocalID, metadataService));
+            }
+        }
 
         var itemProgress = progress.Throttle().ForItems(allSeries.Count);
         itemProgress.Report(0);
@@ -467,7 +476,7 @@ public partial class ImageSyncService
                             localSeasonPosters[seasonNumber] = file;
                     }
 
-                    if (localSeasonPosters.Count == 0 && existingSeasonPosterIds?.Count is not > 0)
+                    if (localSeasonPosters.Count == 0 && !seriesWithExistingSeasonPosters.Contains(series.LocalID))
                         return;
 
                     var tmdbSeasons = OverrideHelper
@@ -484,7 +493,7 @@ public partial class ImageSyncService
                     foreach (var (seasonNumber, tmdbSeason) in tmdbSeasons)
                     {
                         string? seasonPosterPath = localSeasonPosters.GetValueOrDefault(seasonNumber);
-                        if (seasonPosterPath == null && existingSeasonPosterIds?.Contains(tmdbSeason.ID.ID) != true)
+                        if (seasonPosterPath == null && !existingSeasonPosterIds.Contains(tmdbSeason.ID))
                             continue;
 
                         string seasonLabel = PlexMapping.GetSeasonFolder(seasonNumber);
