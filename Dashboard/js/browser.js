@@ -3,7 +3,22 @@
  * @description Logic for the Shoko Relay VFS Browser, providing a hierarchical view of the virtual filesystem.
  */
 (() => {
-  const { base, shokoBase, element, esc, fetchJson, showToast, toastOperation, getData, initSearchInteractions, TOAST_MS } = window._sr;
+  const {
+    base,
+    shokoBase,
+    element,
+    fetchJson,
+    showToast,
+    toastOperation,
+    getData,
+    initSearchInteractions,
+    createTreeDetailsTemplate,
+    setTreeLink,
+    initTreeDelegation,
+    createChunkedTreeRenderer,
+    initLiveTreePolling,
+    TOAST_MS,
+  } = window._sr;
 
   /** @type {HTMLElement} The container element for the VFS tree. */
   const vfsTree = element("tree");
@@ -25,19 +40,15 @@
   let displayRoots = [];
   /** @type {string} The name of the currently selected VFS root tab. */
   let activeTabName = localStorage.getItem(TABS_KEY) || "All";
-  /** @type {string} Last ETag returned by /vfs/tree for cheap 304 live-update checks. */
-  let lastTreeEtag = "";
-  /** @type {boolean} Prevents overlapping background tree checks. */
-  let isCheckingTree = false;
   const initialQuery = new URLSearchParams(window.location.search);
   /** @type {number|null} Optional Shoko Series ID requested via query string to auto-expand and scroll to on initial load. */
   let pendingJumpSeriesId = Number.parseInt(initialQuery.get("seriesId") || "", 10) || null;
   /** @type {number|null} Optional AniDB ID requested via query string to auto-expand and scroll to on initial load. */
   let pendingJumpAnidbId = Number.parseInt(initialQuery.get("anidbId") || "", 10) || null;
-  /** @type {number} Monotonically incremented token cancelling stale progressive render batches. */
-  let activeRenderGen = 0;
   /** @type {Map<number, Object>} Maps Shoko Series IDs in the active tab to their summary objects for delegated handlers. */
   const activeSeriesById = new Map();
+  /** @type {{render: Function, flush: Function}} Shared progressive chunked renderer for the VFS tree. */
+  const treeRenderer = createChunkedTreeRenderer(vfsTree);
 
   // #region Helpers
   /**
@@ -290,18 +301,11 @@
   }
 
   /** @type {HTMLLIElement} Pre-built reusable series row template cloned during tree rendering to avoid per-row HTML parsing. */
-  const seriesRowTemplate = (() => {
-    const listItem = document.createElement("li");
-    listItem.innerHTML =
-      '<details><summary><span class="tree-icon expand"></span><span class="tree-icon collapse"></span>' +
-      '<span class="refresh-btn" title="Refresh VFS Folder">⟳</span><span class="theme-btn">♬</span>' +
-      '<a class="vfs-link vfs-id-link" target="_blank" rel="noopener noreferrer"></a><span class="vfs-sep">❯</span>' +
-      '<span class="vfs-title" data-tooltip-overflow-only="true"></span>' +
-      '<a class="vfs-link small vfs-anidb-link" target="_blank" rel="noopener noreferrer" hidden></a>' +
-      '<a class="vfs-link small vfs-meta-link" target="_blank" rel="noopener noreferrer"></a>' +
-      "</summary><ul></ul></details>";
-    return listItem;
-  })();
+  const seriesRowTemplate = createTreeDetailsTemplate(
+    '<span class="refresh-btn" title="Refresh VFS Folder">⟳</span><span class="theme-btn">♬</span>' +
+      '<a class="vfs-link vfs-id-link" target="_blank" rel="noopener noreferrer"></a><span class="vfs-sep">❯</span>',
+    ["vfs-anidb-link", "vfs-meta-link"],
+  );
 
   /**
    * Constructs a single top-level series row by cloning <see cref="seriesRowTemplate"/> without HTML parsing or per-row listeners.
@@ -322,20 +326,11 @@
     themeBtn.className = `theme-btn ${themeInfo.hasTheme ? (themeInfo.state === "exists" ? "exists" : `exists ${themeInfo.state}`) : "missing"}`;
     themeBtn.title = themeInfo.tooltip;
 
-    shokoLink.href = `${shokoBase}/webui/collection/series/${series.id}/overview`;
-    shokoLink.textContent = series._idStr;
-
+    setTreeLink(shokoLink, `${shokoBase}/webui/collection/series/${series.id}/overview`, series._idStr);
     titleSpan.textContent = series.title;
     titleSpan.title = series.title;
-
-    if (series.anidbId) {
-      anidbLink.hidden = false;
-      anidbLink.href = `https://anidb.net/a${series.anidbId}`;
-      anidbLink.textContent = `[a${series.anidbId}]`;
-    }
-
-    metaLink.href = `${base}/metadata/${series.id}?includeChildren=1`;
-    metaLink.textContent = `[m${series.id}]`;
+    setTreeLink(anidbLink, series.anidbId ? `https://anidb.net/a${series.anidbId}` : null, series.anidbId ? `[a${series.anidbId}]` : "");
+    setTreeLink(metaLink, `${base}/metadata/${series.id}?includeChildren=1`, `[m${series.id}]`);
 
     details.dataset.seriesId = series._idStr;
     if (series._anidbStr) details.dataset.anidbId = series._anidbStr;
@@ -345,11 +340,11 @@
   /**
    * Renders the hierarchical tree for the currently active VFS root progressively in frames so huge libraries never freeze the UI.
    * @param {Set<string>|null} [openSeriesIds=null] - Optional set of Shoko Series IDs to re-expand after rendering.
+   * @param {number} [initialBatchSize=80] - Optional minimum number of top-level rows rendered synchronously.
    * @returns {void}
    */
-  function renderActiveRoot(openSeriesIds = null) {
+  function renderActiveRoot(openSeriesIds = null, initialBatchSize = 80) {
     if (!vfsTree) return;
-    const renderGen = ++activeRenderGen;
     const root = displayRoots.find((rootItem) => rootItem.name === activeTabName);
     if (!root) {
       vfsTree.innerHTML = '<div class="placeholder">No VFS roots found. Ensure you have generated the VFS once.</div>';
@@ -361,60 +356,21 @@
     for (const series of items) activeSeriesById.set(series.id, series);
 
     if (vfsCount) vfsCount.textContent = `${items.length} Series`;
-    window._sr.hideTooltip?.(vfsTree);
-    vfsTree.innerHTML = "";
-    if (!items.length) {
-      vfsTree.innerHTML = `<div class="placeholder">${uiFilter?.value ? "No matching folders" : "This root is empty"}</div>`;
-      return;
-    }
-
-    const rootUl = document.createElement("ul");
-    rootUl.className = "tree";
-    vfsTree.appendChild(rootUl);
-
-    const firstBatchSize = Math.min(items.length, 80);
-    const firstFragment = document.createDocumentFragment();
-    for (let index = 0; index < firstBatchSize; index++) firstFragment.appendChild(createSeriesRow(items[index]));
-    rootUl.appendChild(firstFragment);
-
-    let nextIndex = firstBatchSize;
-
-    /**
-     * Restores expanded series rows after all target nodes have been appended.
-     * @returns {void}
-     */
-    const restoreExpandedSeries = () => {
-      if (!openSeriesIds?.size || renderGen !== activeRenderGen) return;
-      openSeriesIds.forEach((seriesId) => {
-        const details = vfsTree?.querySelector(`details[data-series-id="${seriesId}"]`);
-        if (details) {
-          details.open = true;
-          loadAndRenderSeriesDetails(details);
-        }
-      });
-    };
-
-    if (nextIndex >= items.length) {
-      restoreExpandedSeries();
-      return;
-    }
-
-    /**
-     * Appends the remaining series rows in 200-item animation-frame chunks.
-     * @returns {void}
-     */
-    const appendChunk = () => {
-      if (renderGen !== activeRenderGen) return;
-      const fragment = document.createDocumentFragment();
-      const endIndex = Math.min(items.length, nextIndex + 200);
-      for (; nextIndex < endIndex; nextIndex++) fragment.appendChild(createSeriesRow(items[nextIndex]));
-      rootUl.appendChild(fragment);
-
-      if (nextIndex < items.length) requestAnimationFrame(appendChunk);
-      else restoreExpandedSeries();
-    };
-
-    requestAnimationFrame(appendChunk);
+    treeRenderer.render(items, createSeriesRow, {
+      emptyHtml: `<div class="placeholder">${uiFilter?.value ? "No matching folders" : "This root is empty"}</div>`,
+      initialBatchSize,
+      onComplete: openSeriesIds?.size
+        ? () => {
+            openSeriesIds.forEach((seriesId) => {
+              const details = vfsTree?.querySelector(`details[data-series-id="${seriesId}"]`);
+              if (details) {
+                details.open = true;
+                loadAndRenderSeriesDetails(details);
+              }
+            });
+          }
+        : null,
+    });
   }
 
   /**
@@ -491,19 +447,8 @@
       return;
     }
 
-    // Cancel any progressive batching and render directly up through the target row so it is immediately present in the DOM
-    ++activeRenderGen;
-    activeSeriesById.clear();
-    for (const series of activeItems) activeSeriesById.set(series.id, series);
     const targetIndex = activeItems.indexOf(targetSeries);
-    const rootUl = document.createElement("ul");
-    rootUl.className = "tree";
-    const initialCount = Math.min(activeItems.length, Math.max(80, targetIndex + 20));
-    const fragment = document.createDocumentFragment();
-    for (let index = 0; index < initialCount; index++) fragment.appendChild(createSeriesRow(activeItems[index]));
-    rootUl.appendChild(fragment);
-    vfsTree.innerHTML = "";
-    vfsTree.appendChild(rootUl);
+    renderActiveRoot(null, Math.max(80, targetIndex + 20));
 
     const selector = targetSeriesId ? `details[data-series-id="${targetSeriesId}"]` : `details[data-anidb-id="${targetAnidbId}"]`;
     const details = vfsTree.querySelector(selector);
@@ -515,65 +460,69 @@
   }
 
   /**
+   * Applies a newly fetched summary tree payload, optionally preserving scroll position and expanded series nodes.
+   * @param {Object} treePayload - Parsed JSON response from /vfs/tree?summary=true.
+   * @param {boolean} [preserveState=false] - Whether to preserve scroll offset and expanded series nodes.
+   * @returns {Promise<void>}
+   */
+  async function applyTreePayload(treePayload, preserveState = false) {
+    const roots = treePayload?.roots || [];
+    indexRootSeries(roots);
+
+    const prevScrollTop = preserveState && vfsTree ? vfsTree.scrollTop : 0;
+    const openSeriesIds = preserveState ? new Set([...(vfsTree?.querySelectorAll("details[open][data-series-id]") || [])].map((details) => details.dataset.seriesId)) : null;
+
+    displayRoots = roots;
+    renderTabs();
+    if (roots.length === 0) {
+      activeSeriesById.clear();
+      if (vfsCount) vfsCount.textContent = "0 Series";
+      if (vfsTree) vfsTree.innerHTML = '<div class="placeholder">No VFS directories found. Click the "Generate" button under the "Shoko: VFS" section on the dashboard to build your virtual folders.</div>';
+      return;
+    }
+
+    renderActiveRoot(openSeriesIds);
+    if (preserveState && vfsTree) vfsTree.scrollTop = prevScrollTop;
+
+    if (pendingJumpSeriesId || pendingJumpAnidbId) {
+      const targetSeriesId = pendingJumpSeriesId;
+      const targetAnidbId = pendingJumpAnidbId;
+      pendingJumpSeriesId = null;
+      pendingJumpAnidbId = null;
+      await locateSeriesInTree(targetSeriesId, targetAnidbId);
+    }
+  }
+
+  let livePoller = null;
+
+  /**
    * Fetches the lightweight VFS summary tree (with pre-built All tab and Theme.mp3 status) and renders the tabs and tree view.
    * @param {boolean} [showLoading=true] - If true, displays the loading spinner before fetching.
    * @param {boolean} [refresh=false] - If true, asks the server to re-resolve series titles from current settings before returning the tree.
-   * @param {boolean} [conditional=false] - If true, sends If-None-Match and skips re-rendering on 304 Not Modified.
    * @returns {Promise<void>}
    */
-  async function loadVfsTree(showLoading = true, refresh = false, conditional = false) {
-    if (conditional && isCheckingTree) return;
-    isCheckingTree = true;
+  async function loadVfsTree(showLoading = true, refresh = false) {
     try {
       if (showLoading) showLoadingSpinner();
 
       const treeEndpoint = refresh ? `${base}/vfs/tree?summary=true&refresh=true` : `${base}/vfs/tree?summary=true`;
-      const headers = conditional && lastTreeEtag ? { "If-None-Match": lastTreeEtag } : {};
-      const rawResponse = await fetch(treeEndpoint, { headers });
-      if (rawResponse.status === 304) return;
+      const rawResponse = await fetch(treeEndpoint);
       if (!rawResponse.ok) {
-        if (!conditional && vfsTree) vfsTree.innerHTML = '<div class="placeholder">Failed to load VFS blueprint.</div>';
+        if (vfsTree) vfsTree.innerHTML = '<div class="placeholder">Failed to load VFS blueprint.</div>';
         return;
       }
 
-      lastTreeEtag = rawResponse.headers.get("ETag") || "";
-      const treePayload = await rawResponse.json();
-      const roots = treePayload?.roots || [];
-      indexRootSeries(roots);
-
-      const prevScrollTop = conditional && vfsTree ? vfsTree.scrollTop : 0;
-      const openSeriesIds = conditional ? new Set([...(vfsTree?.querySelectorAll("details[open][data-series-id]") || [])].map((details) => details.dataset.seriesId)) : null;
-
-      displayRoots = roots;
-      if (roots.length === 0 && vfsTree)
-        vfsTree.innerHTML = '<div class="placeholder">No VFS directories found. Click the "Generate" button under the "Shoko: VFS" section on the dashboard to build your virtual folders.</div>';
-      renderTabs();
-      renderActiveRoot(openSeriesIds);
-      if (conditional && vfsTree) vfsTree.scrollTop = prevScrollTop;
-
-      if (pendingJumpSeriesId || pendingJumpAnidbId) {
-        const targetSeriesId = pendingJumpSeriesId;
-        const targetAnidbId = pendingJumpAnidbId;
-        pendingJumpSeriesId = null;
-        pendingJumpAnidbId = null;
-        await locateSeriesInTree(targetSeriesId, targetAnidbId);
-      }
+      livePoller?.setEtag(rawResponse.headers.get("ETag") || "");
+      await applyTreePayload(await rawResponse.json(), false);
     } catch {
-      if (!conditional && vfsTree) vfsTree.innerHTML = '<div class="placeholder">Failed to load VFS blueprint.</div>';
-    } finally {
-      isCheckingTree = false;
+      if (vfsTree) vfsTree.innerHTML = '<div class="placeholder">Failed to load VFS blueprint.</div>';
     }
   }
   // #endregion
 
   // #region Initialization
-  if (vfsTree) {
-    vfsTree.addEventListener("click", (event) => {
-      if (event.target.closest(".vfs-link")) {
-        event.stopPropagation();
-        return;
-      }
-
+  initTreeDelegation(vfsTree, {
+    onClick: (event) => {
       const refreshBtn = event.target.closest(".refresh-btn");
       if (refreshBtn) {
         event.preventDefault();
@@ -591,30 +540,19 @@
         const series = details ? activeSeriesById.get(Number(details.dataset.seriesId)) : null;
         if (series) generateSeriesTheme(series.id, series.theme?.sourceDir || null);
       }
-    });
-
-    vfsTree.addEventListener(
-      "toggle",
-      (event) => {
-        const details = event.target;
-        if (details instanceof HTMLDetailsElement && details.open && details.dataset.seriesId && !details.dataset.rendered) loadAndRenderSeriesDetails(details);
-      },
-      true,
-    );
-  }
+    },
+    onExpand: loadAndRenderSeriesDetails,
+  });
 
   initSearchInteractions(uiFilter, uiFilterClear, () => renderActiveRoot());
   if (vfsRefresh) vfsRefresh.onclick = () => loadVfsTree(true, true);
 
   (async () => {
     await window._sr.authReady;
-    await loadVfsTree(true);
-    setInterval(() => {
-      if (document.visibilityState === "visible") loadVfsTree(false, false, true);
-    }, 5000);
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") loadVfsTree(false, false, true);
+    livePoller = initLiveTreePolling(`${base}/vfs/tree?summary=true`, {
+      onUpdate: (payload) => applyTreePayload(payload, true),
     });
+    await loadVfsTree(true);
   })();
   // #endregion
 })();

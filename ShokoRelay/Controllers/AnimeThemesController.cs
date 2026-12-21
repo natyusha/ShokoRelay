@@ -256,9 +256,8 @@ public class AnimeThemesController(
     [HttpGet("animethemes/webm/tree")]
     public IActionResult AnimeThemesWebmTree([FromQuery] bool refresh = false)
     {
-        var (notModified, etag, jsonPayload) = animeThemesMapping.GetWebmTreeJson(Request.Headers.IfNoneMatch, refresh);
-        Response.Headers.ETag = etag;
-        return !refresh && notModified ? StatusCode(304) : Content(jsonPayload!, "application/json");
+        var (_, etag, jsonPayload) = animeThemesMapping.GetWebmTreeJson(refresh, MatchesIfNoneMatch);
+        return OkConditionalJson(etag, jsonPayload, refresh);
     }
 
     /// <summary>Streams a WebM theme file from the VFS.</summary>

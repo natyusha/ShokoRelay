@@ -449,6 +449,30 @@ public abstract class ShokoRelayBaseController(ConfigProvider configProvider, IM
             }
         );
 
+    /// <summary>Determines whether any <c>If-None-Match</c> request header matches the supplied <paramref name="etag"/>.</summary>
+    /// <param name="etag">The current entity tag string.</param>
+    /// <returns><c>true</c> if the client holds the matching entity tag; otherwise, <c>false</c>.</returns>
+    protected bool MatchesIfNoneMatch(string etag) => Request.Headers.IfNoneMatch.Any(tag => string.Equals(tag, etag, StringComparison.Ordinal));
+
+    /// <summary>Sets the <c>ETag</c> response header and returns <c>304 Not Modified</c> when unmodified, or <c>200 OK</c> with raw pre-serialized JSON.</summary>
+    /// <remarks>Bypass MVC's default Newtonsoft.Json formatter and return explicit System.Text.Json to preserve attribute-based casing.</remarks>
+    /// <param name="etag">The active entity tag string.</param>
+    /// <param name="jsonPayload">The pre-serialized JSON payload, or <c>null</c> when already matched as unmodified.</param>
+    /// <param name="bypassCache">When <c>true</c>, ignores <c>If-None-Match</c> checks and always returns the JSON payload.</param>
+    /// <returns><c>304 Not Modified</c> or a <c>200 OK</c> JSON content result.</returns>
+    protected IActionResult OkConditionalJson(string etag, string? jsonPayload, bool bypassCache = false)
+    {
+        Response.Headers.ETag = etag;
+        return !bypassCache && (jsonPayload == null || MatchesIfNoneMatch(etag))
+            ? StatusCode(304)
+            : Content(
+                jsonPayload
+                    ?? /*lang=json,strict*/
+                    "{}",
+                "application/json"
+            );
+    }
+
     #endregion
 
     #region Plex Pagination

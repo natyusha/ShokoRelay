@@ -119,26 +119,23 @@ public class ShokoController(
         SetNoCacheHeaders();
 
         if (!IoFile.Exists(VfsShared.BlueprintFilePath))
-            return Content( /*lang=json,strict*/
+            return OkConditionalJson(
+                "\"vfs-empty\"",
+                /*lang=json,strict*/
                 "{\"roots\":[]}",
-                "application/json"
+                refresh
             );
 
         if (refresh)
             await RefreshBlueprintTitlesAsync(HttpContext.RequestAborted).ConfigureAwait(false);
 
         var (fullJson, summaryJson, _, currentEtag) = await EnsureVfsTreeCacheAsync(summary, HttpContext.RequestAborted).ConfigureAwait(false);
-        Response.Headers.ETag = currentEtag;
-        if (!refresh && Request.Headers.IfNoneMatch.Any(tag => string.Equals(tag, currentEtag, StringComparison.Ordinal)))
-            return StatusCode(304);
-
-        string? payload = summary ? summaryJson : fullJson;
-        // Bypass MVC's default Newtonsoft.Json formatter and return explicit System.Text.Json to preserve attribute-based casing
-        return Content(
-            payload
+        return OkConditionalJson(
+            currentEtag,
+            (summary ? summaryJson : fullJson)
                 ?? /*lang=json,strict*/
                 "{\"roots\":[]}",
-            "application/json"
+            refresh
         );
     }
 

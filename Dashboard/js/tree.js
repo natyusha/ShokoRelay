@@ -108,5 +108,223 @@
     }
     return details;
   };
+
+  /**
+   * Builds a reusable <li><details><summary>...</summary><ul></ul></details></li> template node for high-speed tree cloning.
+   * @param {string} [prefixHtml=""] - Optional HTML inserted between the toggle icons and the .vfs-title span.
+   * @param {string[]} [suffixLinkClasses=[]] - Optional CSS class suffixes for hidden trailing metadata/external links.
+   * @returns {HTMLLIElement} The constructed reusable template list item node.
+   */
+  window._sr.createTreeDetailsTemplate = (prefixHtml = "", suffixLinkClasses = []) => {
+    const linksHtml = suffixLinkClasses.map((linkClass) => `<a class="vfs-link small${linkClass ? ` ${linkClass}` : ""}" target="_blank" rel="noopener noreferrer" hidden></a>`).join("");
+    const listItem = document.createElement("li");
+    listItem.innerHTML = `<details><summary><span class="tree-icon expand"></span><span class="tree-icon collapse"></span>${prefixHtml}<span class="vfs-title" data-tooltip-overflow-only="true"></span>${linksHtml}</summary><ul></ul></details>`;
+    return listItem;
+  };
+
+  /**
+   * Populates a pre-rendered anchor link inside a cloned tree row or hides it when href is empty.
+   * @param {HTMLAnchorElement|null} anchor - Target anchor element.
+   * @param {string|null} href - Destination URL, or null/empty to hide.
+   * @param {string} [text=""] - Visible link text.
+   * @returns {void}
+   */
+  window._sr.setTreeLink = (anchor, href, text = "") => {
+    if (!anchor) return;
+    if (!href) {
+      anchor.hidden = true;
+      return;
+    }
+    anchor.hidden = false;
+    anchor.href = href;
+    anchor.textContent = text;
+  };
+
+  /**
+   * Attaches shared delegated click link-guarding and capturing lazy-expand toggle listeners to a tree container.
+   * @param {HTMLElement|null} treeElement - The root #tree container element.
+   * @param {Object} handlers - Event handler callbacks.
+   * @param {Function} [handlers.onClick] - Invoked on non-.vfs-link clicks inside the tree.
+   * @param {Function} [handlers.onExpand] - Invoked when an unrendered <details> element opens.
+   * @returns {void}
+   */
+  window._sr.initTreeDelegation = (treeElement, { onClick, onExpand } = {}) => {
+    if (!treeElement) return;
+    if (onClick) {
+      treeElement.addEventListener("click", (event) => {
+        if (event.target.closest(".vfs-link")) {
+          event.stopPropagation();
+          return;
+        }
+        onClick(event);
+      });
+    }
+    if (onExpand) {
+      treeElement.addEventListener(
+        "toggle",
+        (event) => {
+          const details = event.target;
+          if (details instanceof HTMLDetailsElement && details.open && !details.dataset.rendered) onExpand(details);
+        },
+        true,
+      );
+    }
+  };
+
+  /**
+   * Creates a progressive animation-frame chunked renderer for large top-level trees with cancellation and synchronous flush support.
+   * @param {HTMLElement|null} treeElement - The root #tree container element.
+   * @returns {{render: Function, flush: Function}} Renderer controller with render() and flush() methods.
+   */
+  window._sr.createChunkedTreeRenderer = (treeElement) => {
+    let activeGen = 0;
+    let activeRootUl = null;
+    let pendingItems = [];
+    let pendingCreateItem = null;
+    let pendingOnComplete = null;
+
+    /**
+     * Clears pending progressive state and increments the active render generation token.
+     * @returns {number} The new generation token.
+     */
+    const resetRender = () => {
+      activeRootUl = null;
+      pendingItems = [];
+      pendingCreateItem = null;
+      pendingOnComplete = null;
+      return ++activeGen;
+    };
+
+    /**
+     * Renders a list of top-level entries progressively (first batch synchronously, remainder in 200-item animation-frame chunks).
+     * @param {Array<*>} items - Top-level entries to render.
+     * @param {Function} createItem - Factory returning an HTMLLIElement for each entry.
+     * @param {Object} [options] - Optional rendering configuration.
+     * @param {string} [options.emptyHtml=""] - Placeholder HTML displayed when items is empty.
+     * @param {number} [options.initialBatchSize=80] - Number of top-level rows to append synchronously in frame 1.
+     * @param {Function|null} [options.onComplete=null] - Invoked with the root <ul> once all items have been appended.
+     * @returns {void}
+     */
+    const render = (items, createItem, { emptyHtml = "", initialBatchSize = 80, onComplete = null } = {}) => {
+      if (!treeElement) return;
+      const renderGen = resetRender();
+      window._sr.hideTooltip?.(treeElement);
+      treeElement.innerHTML = "";
+
+      if (!items.length) {
+        if (emptyHtml) treeElement.innerHTML = emptyHtml;
+        return;
+      }
+
+      const rootUl = document.createElement("ul");
+      rootUl.className = "tree";
+      const firstBatch = Math.min(items.length, initialBatchSize);
+      const firstFragment = document.createDocumentFragment();
+      for (let index = 0; index < firstBatch; index++) firstFragment.appendChild(createItem(items[index]));
+      rootUl.appendChild(firstFragment);
+      treeElement.appendChild(rootUl);
+
+      if (firstBatch >= items.length) {
+        onComplete?.(rootUl);
+        return;
+      }
+
+      activeRootUl = rootUl;
+      pendingItems = items.slice(firstBatch);
+      pendingCreateItem = createItem;
+      pendingOnComplete = onComplete;
+
+      /**
+       * Appends remaining top-level rows in 200-item animation-frame chunks until complete or superseded.
+       * @returns {void}
+       */
+      const appendChunk = () => {
+        if (renderGen !== activeGen || !activeRootUl || !pendingCreateItem) return;
+        const chunkCount = Math.min(pendingItems.length, 200);
+        const fragment = document.createDocumentFragment();
+        for (let index = 0; index < chunkCount; index++) fragment.appendChild(pendingCreateItem(pendingItems[index]));
+        pendingItems.splice(0, chunkCount);
+        activeRootUl.appendChild(fragment);
+
+        if (pendingItems.length > 0) {
+          requestAnimationFrame(appendChunk);
+        } else {
+          const completedUl = activeRootUl;
+          const finishCallback = pendingOnComplete;
+          resetRender();
+          finishCallback?.(completedUl);
+        }
+      };
+
+      requestAnimationFrame(appendChunk);
+    };
+
+    /**
+     * Synchronously appends all remaining progressive rows so programmatic tree navigation or restore always finds target elements.
+     * @returns {void}
+     */
+    const flush = () => {
+      if (!activeRootUl || !pendingCreateItem || pendingItems.length === 0) return;
+      const completedUl = activeRootUl;
+      const createItem = pendingCreateItem;
+      const remaining = pendingItems;
+      const finishCallback = pendingOnComplete;
+      resetRender();
+
+      const fragment = document.createDocumentFragment();
+      for (let index = 0; index < remaining.length; index++) fragment.appendChild(createItem(remaining[index]));
+      completedUl.appendChild(fragment);
+      finishCallback?.(completedUl);
+    };
+
+    return { render, flush };
+  };
+
+  /**
+   * Starts visibility-aware conditional ETag polling (304 Not Modified fast-path) for live tree updates.
+   * @param {string} url - Endpoint URL supporting ETag / If-None-Match headers.
+   * @param {Object} options - Polling callbacks and timing configuration.
+   * @param {Function} options.onUpdate - Invoked with parsed JSON payload when the server returns 200 OK.
+   * @param {string} [options.initialEtag=""] - Initial ETag from the page's initial fetch.
+   * @param {number} [options.intervalMs=5000] - Foreground polling interval in milliseconds.
+   * @returns {{setEtag: Function, checkNow: Function}} Controls to update the cached ETag or trigger an immediate check.
+   */
+  window._sr.initLiveTreePolling = (url, { onUpdate, initialEtag = "", intervalMs = 5000 }) => {
+    let lastEtag = initialEtag;
+    let isChecking = false;
+
+    /**
+     * Performs a conditional GET request with If-None-Match and applies updates only when modified.
+     * @returns {Promise<void>}
+     */
+    const checkNow = async () => {
+      if (isChecking || !lastEtag) return;
+      isChecking = true;
+      try {
+        const response = await fetch(url, { headers: { "If-None-Match": lastEtag } });
+        if (response.status === 304 || !response.ok) return;
+        lastEtag = response.headers.get("ETag") || "";
+        const payload = await response.json();
+        await onUpdate(payload);
+      } catch {
+      } finally {
+        isChecking = false;
+      }
+    };
+
+    setInterval(() => {
+      if (document.visibilityState === "visible") checkNow();
+    }, intervalMs);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") checkNow();
+    });
+
+    return {
+      setEtag: (etag) => {
+        lastEtag = etag || "";
+      },
+      checkNow,
+    };
+  };
   // #endregion
 })();

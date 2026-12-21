@@ -71,10 +71,10 @@ public partial class AnimeThemesMapping
     #region Player Tree & Favourites
 
     /// <summary>Returns the pre-serialized WebM player tree JSON payload alongside an ETag and <c>304 Not Modified</c> check.</summary>
-    /// <param name="ifNoneMatch">Optional <c>If-None-Match</c> header values supplied by the client.</param>
     /// <param name="refresh">When <c>true</c>, forces an immediate rebuild of cached items from disk.</param>
+    /// <param name="matchesIfNoneMatch">Optional predicate checking whether the client's <c>If-None-Match</c> header matches the active ETag.</param>
     /// <returns>A tuple describing whether the client copy matched, the active ETag, and the serialized JSON response string.</returns>
-    public (bool NotModified, string ETag, string? JsonPayload) GetWebmTreeJson(IEnumerable<string?>? ifNoneMatch = null, bool refresh = false)
+    public (bool NotModified, string ETag, string? JsonPayload) GetWebmTreeJson(bool refresh = false, Func<string, bool>? matchesIfNoneMatch = null)
     {
         var currentSettings = Settings;
         long mapVersion = MappingVersion;
@@ -127,7 +127,7 @@ public partial class AnimeThemesMapping
         }
 
         string etag = $"\"wt{cachedTreeVersion}-fav{favsVersion}-{playbackMode}\"";
-        if (!refresh && ifNoneMatch?.Any(tag => string.Equals(tag, etag, StringComparison.Ordinal)) == true)
+        if (!refresh && matchesIfNoneMatch?.Invoke(etag) == true)
             return (true, etag, null);
 
         string responseJson = $"{{\"items\":{cachedItemsJson},\"favourites\":{JsonSerializer.Serialize(GetFavouriteIds())},\"playbackMode\":{JsonSerializer.Serialize(playbackMode)}}}";
