@@ -16,6 +16,8 @@
     setTreeLink,
     initTreeDelegation,
     createChunkedTreeRenderer,
+    captureTreeState,
+    restoreTreeState,
     initLiveTreePolling,
     TOAST_MS,
   } = window._sr;
@@ -339,11 +341,10 @@
 
   /**
    * Renders the hierarchical tree for the currently active VFS root progressively in frames so huge libraries never freeze the UI.
-   * @param {Set<string>|null} [openSeriesIds=null] - Optional set of Shoko Series IDs to re-expand after rendering.
    * @param {number} [initialBatchSize=80] - Optional minimum number of top-level rows rendered synchronously.
    * @returns {void}
    */
-  function renderActiveRoot(openSeriesIds = null, initialBatchSize = 80) {
+  function renderActiveRoot(initialBatchSize = 80) {
     if (!vfsTree) return;
     const root = displayRoots.find((rootItem) => rootItem.name === activeTabName);
     if (!root) {
@@ -359,17 +360,6 @@
     treeRenderer.render(items, createSeriesRow, {
       emptyHtml: `<div class="placeholder">${uiFilter?.value ? "No matching folders" : "This root is empty"}</div>`,
       initialBatchSize,
-      onComplete: openSeriesIds?.size
-        ? () => {
-            openSeriesIds.forEach((seriesId) => {
-              const details = vfsTree?.querySelector(`details[data-series-id="${seriesId}"]`);
-              if (details) {
-                details.open = true;
-                loadAndRenderSeriesDetails(details);
-              }
-            });
-          }
-        : null,
     });
   }
 
@@ -448,7 +438,7 @@
     }
 
     const targetIndex = activeItems.indexOf(targetSeries);
-    renderActiveRoot(null, Math.max(80, targetIndex + 20));
+    renderActiveRoot(Math.max(80, targetIndex + 20));
 
     const selector = targetSeriesId ? `details[data-series-id="${targetSeriesId}"]` : `details[data-anidb-id="${targetAnidbId}"]`;
     const details = vfsTree.querySelector(selector);
@@ -469,8 +459,7 @@
     const roots = treePayload?.roots || [];
     indexRootSeries(roots);
 
-    const prevScrollTop = preserveState && vfsTree ? vfsTree.scrollTop : 0;
-    const openSeriesIds = preserveState ? new Set([...(vfsTree?.querySelectorAll("details[open][data-series-id]") || [])].map((details) => details.dataset.seriesId)) : null;
+    const treeState = preserveState ? captureTreeState(vfsTree, "details[open][data-series-id]", (details) => details.dataset.seriesId) : null;
 
     displayRoots = roots;
     renderTabs();
@@ -481,8 +470,8 @@
       return;
     }
 
-    renderActiveRoot(openSeriesIds);
-    if (preserveState && vfsTree) vfsTree.scrollTop = prevScrollTop;
+    renderActiveRoot();
+    if (treeState) restoreTreeState(vfsTree, treeState, treeRenderer.flush, (seriesId) => vfsTree?.querySelector(`details[data-series-id="${seriesId}"]`), loadAndRenderSeriesDetails);
 
     if (pendingJumpSeriesId || pendingJumpAnidbId) {
       const targetSeriesId = pendingJumpSeriesId;

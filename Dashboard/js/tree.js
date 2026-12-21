@@ -281,6 +281,40 @@
   };
 
   /**
+   * Captures scroll offset and currently expanded <details> keys before a tree re-render.
+   * @param {HTMLElement|null} treeElement - The root #tree container element.
+   * @param {string} openSelector - CSS selector matching expanded <details> elements.
+   * @param {Function} getKey - Callback returning a string key for each matched <details> element.
+   * @returns {{scrollTop: number, openKeys: Set<string>}} Captured scroll and expansion state.
+   */
+  window._sr.captureTreeState = (treeElement, openSelector, getKey) => ({
+    scrollTop: treeElement ? treeElement.scrollTop : 0,
+    openKeys: new Set([...(treeElement?.querySelectorAll(openSelector) || [])].map(getKey).filter(Boolean)),
+  });
+
+  /**
+   * Flushes pending progressive chunks, re-opens previously expanded <details> nodes, and restores scroll position.
+   * @param {HTMLElement|null} treeElement - The root #tree container element.
+   * @param {{scrollTop: number, openKeys: Set<string>}|null} state - State returned by captureTreeState.
+   * @param {Function} flushFn - Callback flushing remaining progressive render chunks before querying or scrolling.
+   * @param {Function} findDetails - Callback mapping a saved key back to its new <details> element.
+   * @param {Function} [onExpand] - Optional callback invoked after re-opening each restored <details> element.
+   * @returns {void}
+   */
+  window._sr.restoreTreeState = (treeElement, state, flushFn, findDetails, onExpand) => {
+    if (!treeElement || !state) return;
+    if (state.openKeys.size > 0 || state.scrollTop > 0) flushFn?.();
+    state.openKeys.forEach((key) => {
+      const details = findDetails(key);
+      if (details) {
+        details.open = true;
+        onExpand?.(details);
+      }
+    });
+    treeElement.scrollTop = state.scrollTop;
+  };
+
+  /**
    * Starts visibility-aware conditional ETag polling (304 Not Modified fast-path) for live tree updates.
    * @param {string} url - Endpoint URL supporting ETag / If-None-Match headers.
    * @param {Object} options - Polling callbacks and timing configuration.

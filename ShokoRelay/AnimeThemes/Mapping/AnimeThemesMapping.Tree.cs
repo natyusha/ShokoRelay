@@ -68,7 +68,7 @@ public partial class AnimeThemesMapping
 
     #endregion
 
-    #region Player Tree & Favourites
+    #region Tree & Favourites
 
     /// <summary>Returns the pre-serialized WebM player tree JSON payload alongside an ETag and <c>304 Not Modified</c> check.</summary>
     /// <param name="refresh">When <c>true</c>, forces an immediate rebuild of cached items from disk.</param>
