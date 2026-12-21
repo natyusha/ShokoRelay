@@ -119,7 +119,7 @@
   };
 
   /**
-   * Dynamically renders and appends file nodes inside a season container, automatically nesting subdirectories.
+   * Dynamically renders and appends file nodes inside a season container, automatically nesting subdirectories and tagging local subfolders.
    * @param {Object} season - The season data object.
    * @param {HTMLUListElement} seasonUl - The sub-list container element to append file nodes to.
    * @returns {void}
@@ -145,7 +145,13 @@
       .forEach(([subFolderName, files]) => {
         const subFolderItem = document.createElement("li");
         const subList = document.createElement("ul");
-        const subDetails = window._sr.createLazyDetails(subFolderName, subList, (container) => renderSeasonContents({ files }, container), false);
+        const isLocalSubFolder =
+          !!season.isLocal ||
+          !season.isMovie ||
+          subFolderName.toLowerCase().endsWith("_attach") ||
+          files.some((file) => !/^[CTPOU]\d+(?:-pt\d+|-dup\d+)?\s❯/u.test(file.name) && !(subFolderName.toLowerCase() === "shorts" && file.name.toLowerCase().endsWith(".webm")));
+        const subBadge = isLocalSubFolder ? ' <span class="vfs-local">[local]</span>' : "";
+        const subDetails = window._sr.createLazyDetails(subFolderName, subList, (container) => renderSeasonContents({ files, isLocal: isLocalSubFolder, isMovie: season.isMovie }, container), false, subBadge);
         subFolderItem.appendChild(subDetails);
         seasonUl.appendChild(subFolderItem);
       });

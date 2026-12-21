@@ -250,23 +250,15 @@ public class AnimeThemesController(
 
     /// <summary>Returns the pre-sorted, pre-indexed tree of WebM files and favourites for the standalone player.</summary>
     /// <remarks>Restricted-tag visibility (<c>IUser.IsAllowedToSee</c>) is intentionally not enforced here so <see cref="AllowPlayerAccessAttribute"/> remains usable without a user session.</remarks>
+    /// <param name="refresh">When <c>true</c>, forces an immediate rescan of cached items and local unmapped WebM files.</param>
     /// <returns>A JSON object containing the sorted theme list, favourites, and configured playback mode.</returns>
     [AllowPlayerAccess]
     [HttpGet("animethemes/webm/tree")]
-    public IActionResult AnimeThemesWebmTree()
+    public IActionResult AnimeThemesWebmTree([FromQuery] bool refresh = false)
     {
-        var (notModified, etag, items, favourites, playbackMode) = animeThemesMapping.GetWebmTree(Request.Headers.IfNoneMatch);
+        var (notModified, etag, jsonPayload) = animeThemesMapping.GetWebmTreeJson(Request.Headers.IfNoneMatch, refresh);
         Response.Headers.ETag = etag;
-        return notModified
-            ? StatusCode(304)
-            : Ok(
-                new
-                {
-                    items,
-                    favourites,
-                    playbackMode,
-                }
-            );
+        return !refresh && notModified ? StatusCode(304) : Content(jsonPayload!, "application/json");
     }
 
     /// <summary>Streams a WebM theme file from the VFS.</summary>

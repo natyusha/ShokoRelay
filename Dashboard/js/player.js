@@ -34,10 +34,16 @@
   let activeModalClose = null;
   /** @type {Object[]} The pre-sorted list of WebM themes from the server. */
   let webmTreeData = [];
+  /** @type {Object[]} Pre-sorted copy ordered by folderOrder for zero-sort source-folder filtering. */
+  let webmTreeDataByFolder = [];
   /** @type {string} Last ETag returned by /animethemes/webm/tree for cheap 304 live-update checks. */
   let lastWebmTreeEtag = "";
   /** @type {boolean} Prevents overlapping background WebM tree checks. */
   let isCheckingWebmTree = false;
+  /** @type {number} Monotonically incremented token cancelling stale progressive render batches. */
+  let activeRenderGen = 0;
+  /** @type {WeakMap<HTMLDetailsElement, {node: Object, autoExpand: boolean}>} Tracks lazy folder node data for delegated toggle rendering. */
+  const folderNodeData = new WeakMap();
   /** @type {string} The relative VFS path of the currently playing theme. */
   let currentWebmPath = "";
   /** @type {Set<number>} Set of video IDs marked as favourite. */
@@ -152,33 +158,41 @@
   };
 
   /**
+   * Stores the server theme list and pre-builds its folder-ordered copy so view switching and filtering require zero sorting.
+   * @param {Object[]} items - Theme entries returned by /animethemes/webm/tree.
+   * @returns {void}
+   */
+  const setWebmTreeItems = (items) => {
+    webmTreeData = items || [];
+    webmTreeDataByFolder = [...webmTreeData].sort((left, right) => left.folderOrder - right.folderOrder);
+  };
+
+  /**
    * Evaluates the full list of themes against active search terms, heart status, and pre-indexed server tags, ordered to match the active tree view.
    * @returns {Object[]} The filtered and view-ordered list of theme entries.
    */
   const getFilteredItems = () => {
     const rawFilter = (uiFilter?.value || "").toLowerCase().trim();
-    let items = webmTreeData;
-    if (rawFilter) {
-      const words = rawFilter.split(/\s+/).filter(Boolean);
-      const isFavQuery = words.includes("favs");
-      const tagExclusions = [];
-      const tagInclusions = [];
-      const searchTerms = [];
+    const sourceItems = useFolderView ? webmTreeDataByFolder : webmTreeData;
+    if (!rawFilter) return sourceItems;
 
-      words.forEach((word) => {
-        if (word === "favs") return;
-        word.startsWith("-") ? tagExclusions.push(word.substring(1)) : word.startsWith("+") ? tagInclusions.push(word.substring(1)) : searchTerms.push(word);
-      });
+    const words = rawFilter.split(/\s+/).filter(Boolean);
+    const isFavQuery = words.includes("favs");
+    const tagExclusions = [];
+    const tagInclusions = [];
+    const searchTerms = [];
 
-      items = webmTreeData.filter((item) => {
-        if (isFavQuery && (!item.videoId || !favourites.has(item.videoId))) return false;
-        const tags = item.tags || [];
-        if (tagExclusions.some((tag) => tags.includes(tag)) || tagInclusions.some((tag) => !tags.includes(tag))) return false;
-        return searchTerms.every((word) => item.searchIndex.includes(word));
-      });
-    }
+    words.forEach((word) => {
+      if (word === "favs") return;
+      word.startsWith("-") ? tagExclusions.push(word.substring(1)) : word.startsWith("+") ? tagInclusions.push(word.substring(1)) : searchTerms.push(word);
+    });
 
-    return useFolderView ? [...items].sort((left, right) => (left.folderSortKey < right.folderSortKey ? -1 : left.folderSortKey > right.folderSortKey ? 1 : 0)) : items;
+    return sourceItems.filter((item) => {
+      if (isFavQuery && (!item.videoId || !favourites.has(item.videoId))) return false;
+      const tags = item.tags || [];
+      if (tagExclusions.some((tag) => tags.includes(tag)) || tagInclusions.some((tag) => !tags.includes(tag))) return false;
+      return searchTerms.every((word) => item.searchIndex.includes(word));
+    });
   };
 
   /**
@@ -224,7 +238,7 @@
     syncSortUI();
     localStorage.setItem("player-folder-view", useFolderView);
     renderTree(getFilteredItems());
-    setTimeout(locateCurrentInTree, 100);
+    locateCurrentInTree();
   }
 
   /**
@@ -309,6 +323,140 @@
     }
   }
 
+  /** @type {HTMLLIElement} Reusable folder row template cloned during tree rendering to avoid per-node HTML parsing. */
+  const folderRowTemplate = (() => {
+    const listItem = document.createElement("li");
+    listItem.innerHTML =
+      '<details><summary><span class="tree-icon expand"></span><span class="tree-icon collapse"></span>' +
+      '<span class="vfs-title" data-tooltip-overflow-only="true"></span>' +
+      '<a class="vfs-link small vfs-series-link" target="_blank" rel="noopener noreferrer" hidden></a>' +
+      '<a class="vfs-link small vfs-anidb-link" target="_blank" rel="noopener noreferrer" hidden></a>' +
+      "</summary><ul></ul></details>";
+    return listItem;
+  })();
+
+  /** @type {HTMLLIElement} Reusable leaf row template cloned during tree rendering to avoid per-node listeners. */
+  const leafRowTemplate = (() => {
+    const listItem = document.createElement("li");
+    listItem.innerHTML = '<div class="leaf"><span class="fav-icon">❤</span><span data-tooltip-overflow-only="true"></span></div>';
+    return listItem;
+  })();
+
+  /**
+   * Expands a lazy player folder <details> node and renders its direct child folders and theme leaves once.
+   * @param {HTMLDetailsElement} details - The folder <details> element to populate.
+   * @returns {void}
+   */
+  function expandFolderDetails(details) {
+    if (!details || details.dataset.rendered) return;
+    const entry = folderNodeData.get(details);
+    if (!entry) return;
+
+    details.dataset.rendered = "true";
+    const list = details.querySelector(":scope > ul");
+    if (list) renderHierarchy(entry.node, list, entry.autoExpand);
+  }
+
+  /**
+   * Constructs a single theme leaf list item by cloning <see cref="leafRowTemplate"/>.
+   * @param {Object} item - The theme entry metadata.
+   * @param {boolean} favAllowed - Whether modifying favourites is permitted in the current session.
+   * @returns {HTMLLIElement} The completed file list item node.
+   */
+  function createPlayerFileLeaf(item, favAllowed) {
+    const listItem = leafRowTemplate.cloneNode(true);
+    const leaf = listItem.firstElementChild;
+    const heart = leaf.children[0];
+    const text = leaf.children[1];
+
+    leaf.className = `leaf ${item.path === currentWebmPath ? "active" : ""}`;
+    leaf.dataset.path = item.path;
+    if (item.videoId) leaf.dataset.videoId = String(item.videoId);
+
+    heart.className = `fav-icon ${favourites.has(item.videoId) ? "favourited" : ""}`;
+    heart.setAttribute("aria-disabled", String(!favAllowed));
+    if (!favAllowed) heart.title = "Authentication Required to Modify Favourites";
+
+    text.textContent = item.file;
+    text.title = item.file;
+    if (item.group === MISSING_LABEL) text.classList.add("tree-missing");
+    return listItem;
+  }
+
+  /**
+   * Constructs a single collapsible folder list item by cloning <see cref="folderRowTemplate"/>.
+   * @param {string} folderName - The visible folder title.
+   * @param {Object} childNode - The child hierarchy node.
+   * @param {boolean} autoExpand - Whether nested children should expand immediately.
+   * @returns {HTMLLIElement} The completed folder list item node.
+   */
+  function createPlayerFolderItem(folderName, childNode, autoExpand) {
+    const listItem = folderRowTemplate.cloneNode(true);
+    const details = listItem.firstElementChild;
+    const summary = details.firstElementChild;
+    const titleSpan = summary.children[2];
+    const seriesLink = summary.children[3];
+    const anidbLink = summary.children[4];
+
+    if (folderName) details.dataset.name = folderName;
+    titleSpan.textContent = folderName;
+    titleSpan.title = folderName;
+    if (childNode.isMissing || folderName === MISSING_LABEL) titleSpan.classList.add("tree-missing");
+
+    if (childNode.isSeries) {
+      if (childNode.seriesId) {
+        seriesLink.hidden = false;
+        seriesLink.href = `${shokoBase}/webui/collection/series/${childNode.seriesId}/overview`;
+        seriesLink.textContent = `[${childNode.seriesId}]`;
+      }
+      if (childNode.anidbId) {
+        anidbLink.hidden = false;
+        anidbLink.href = `https://anidb.net/a${childNode.anidbId}`;
+        anidbLink.textContent = `[a${childNode.anidbId}]`;
+      }
+    }
+
+    folderNodeData.set(details, { node: childNode, autoExpand });
+    if (autoExpand) {
+      details.open = true;
+      expandFolderDetails(details);
+    }
+    return listItem;
+  }
+
+  /**
+   * Renders a pre-ordered hierarchy node into the target list container.
+   * @param {Object} node - The current hierarchy node.
+   * @param {HTMLUListElement} container - The target unordered list element.
+   * @param {boolean} autoExpand - Whether child folders should expand immediately.
+   * @returns {void}
+   */
+  function renderHierarchy(node, container, autoExpand) {
+    const favAllowed = canModifyServerState();
+    const fragment = document.createDocumentFragment();
+    node.folders.forEach((childNode, folderName) => fragment.appendChild(createPlayerFolderItem(folderName, childNode, autoExpand)));
+    node.files.forEach((file) => fragment.appendChild(createPlayerFileLeaf(file, favAllowed)));
+    container.appendChild(fragment);
+  }
+
+  /** @type {Array<{folderName: string, childNode: Object, autoExpand: boolean}>} Remaining top-level folder entries queued for progressive rendering. */
+  let pendingTopFolders = [];
+  /** @type {HTMLUListElement|null} Active root tree list receiving progressive chunks. */
+  let activePlayerRootUl = null;
+
+  /**
+   * Synchronously appends any remaining progressively queued top-level folder nodes so programmatic navigation always finds its target.
+   * @returns {void}
+   */
+  function flushPendingTopFolders() {
+    if (!activePlayerRootUl || pendingTopFolders.length === 0) return;
+    ++activeRenderGen;
+    const fragment = document.createDocumentFragment();
+    for (const entry of pendingTopFolders) fragment.appendChild(createPlayerFolderItem(entry.folderName, entry.childNode, entry.autoExpand));
+    activePlayerRootUl.appendChild(fragment);
+    pendingTopFolders = [];
+  }
+
   /**
    * Silently checks for updated WebM themes or favourites using If-None-Match, re-rendering only when the server returns new data.
    * @returns {Promise<void>}
@@ -322,14 +470,22 @@
 
       lastWebmTreeEtag = response.headers.get("ETag") || "";
       const treePayload = await response.json();
+      const prevScrollTop = playerTree ? playerTree.scrollTop : 0;
       const openFolders = new Set([...(playerTree?.querySelectorAll("details[open]") || [])].map((details) => details.dataset.name).filter(Boolean));
       favourites = new Set(treePayload?.favourites || []);
-      webmTreeData = treePayload?.items || [];
+      setWebmTreeItems(treePayload?.items || []);
       renderTree(getFilteredItems());
-      openFolders.forEach((folderName) => {
-        const details = playerTree?.querySelector(`details[data-name="${CSS.escape(folderName)}"]`);
-        if (details) details.open = true;
-      });
+      if (openFolders.size > 0) {
+        flushPendingTopFolders();
+        openFolders.forEach((folderName) => {
+          const details = playerTree?.querySelector(`details[data-name="${CSS.escape(folderName)}"]`);
+          if (details) {
+            details.open = true;
+            expandFolderDetails(details);
+          }
+        });
+      }
+      if (playerTree) playerTree.scrollTop = prevScrollTop;
     } catch {
     } finally {
       isCheckingWebmTree = false;
@@ -337,12 +493,16 @@
   }
 
   /**
-   * Constructs the hierarchical DOM for the theme list using server-computed sort keys and segments.
+   * Constructs the hierarchical DOM for the theme list progressively using template cloning and delegated handlers.
    * @param {Object[]} items - The filtered list of theme entries.
    * @returns {void}
    */
   function renderTree(items) {
     if (!playerTree) return;
+    const renderGen = ++activeRenderGen;
+    pendingTopFolders = [];
+    activePlayerRootUl = null;
+
     window._sr.hideTooltip?.(playerTree);
     playerTree.innerHTML = "";
     if (!items.length) {
@@ -353,8 +513,7 @@
 
     const rootUl = document.createElement("ul");
     rootUl.className = "tree";
-    const hasFilter = !!uiFilter?.value.trim();
-    const favAllowed = canModifyServerState();
+    const autoExpand = !!uiFilter?.value.trim() && items.length <= 500;
     const multiSeriesGroups = useFolderView ? null : getMultiSeriesGroups(items);
     const rootNode = { folders: new Map(), files: [] };
 
@@ -371,74 +530,46 @@
       current.files.push(item);
     });
 
-    /**
-     * Generates external links for a given series.
-     * @param {number} seriesId - The Shoko Series ID.
-     * @param {number} anidbId - The AniDB ID.
-     * @returns {string} The concatenated anchor HTML.
-     */
-    const buildSeriesLinks = (seriesId, anidbId) =>
-      `${seriesId ? `<a href="${shokoBase}/webui/collection/series/${seriesId}/overview" class="vfs-link small" target="_blank" rel="noopener noreferrer">[${seriesId}]</a>` : ""}` +
-      `${anidbId ? `<a href="https://anidb.net/a${anidbId}" class="vfs-link small" target="_blank" rel="noopener noreferrer">[a${anidbId}]</a>` : ""}`;
+    const topEntries = [];
+    rootNode.folders.forEach((childNode, folderName) => topEntries.push({ folderName, childNode, autoExpand }));
+
+    const favAllowed = canModifyServerState();
+    const firstBatchSize = Math.min(topEntries.length, 80);
+    const firstFragment = document.createDocumentFragment();
+    for (let index = 0; index < firstBatchSize; index++) {
+      const entry = topEntries[index];
+      firstFragment.appendChild(createPlayerFolderItem(entry.folderName, entry.childNode, entry.autoExpand));
+    }
+    if (firstBatchSize === topEntries.length) rootNode.files.forEach((file) => firstFragment.appendChild(createPlayerFileLeaf(file, favAllowed)));
+    rootUl.appendChild(firstFragment);
+    playerTree.appendChild(rootUl);
+
+    if (firstBatchSize >= topEntries.length) return;
+
+    activePlayerRootUl = rootUl;
+    pendingTopFolders = topEntries.slice(firstBatchSize);
 
     /**
-     * Constructs a single theme leaf node in the tree.
-     * @param {Object} item - The theme entry metadata.
-     * @returns {HTMLLIElement} The completed file list item node.
-     */
-    const createFileLeaf = (item) => {
-      const listItem = document.createElement("li");
-      const leaf = document.createElement("div");
-      leaf.className = `leaf ${item.path === currentWebmPath ? "active" : ""}`;
-      leaf.dataset.path = item.path;
-      if (item.videoId) leaf.dataset.videoId = String(item.videoId);
-
-      const heart = document.createElement("span");
-      heart.className = `fav-icon ${favourites.has(item.videoId) ? "favourited" : ""}`;
-      heart.textContent = "❤";
-      heart.setAttribute("aria-disabled", String(!favAllowed));
-      if (!favAllowed) heart.title = "Authentication Required to Modify Favourites";
-      heart.onclick = (event) => {
-        event.stopPropagation();
-        if (canModifyServerState()) toggleFavourite(item.videoId);
-      };
-
-      const text = document.createElement("span");
-      text.textContent = item.file;
-      text.title = item.file;
-      text.dataset.tooltipOverflowOnly = "true";
-      if (item.group === MISSING_LABEL) text.classList.add("tree-missing");
-
-      leaf.onclick = () => {
-        resetNavigationHistory();
-        playFile(item.path);
-      };
-      leaf.append(heart, text);
-      listItem.appendChild(leaf);
-      return listItem;
-    };
-
-    /**
-     * Recursively renders a pre-ordered folder hierarchy into the target list container.
-     * @param {Object} node - The current hierarchy node.
-     * @param {HTMLUListElement} container - The target unordered list element.
+     * Appends the remaining top-level folder nodes in 200-item animation-frame chunks.
      * @returns {void}
      */
-    const renderHierarchy = (node, container) => {
-      node.folders.forEach((childNode, folderName) => {
-        const listItem = document.createElement("li");
-        const childList = document.createElement("ul");
-        const extraHtml = childNode.isSeries ? buildSeriesLinks(childNode.seriesId, childNode.anidbId) : "";
-        const details = window._sr.createLazyDetails(folderName, childList, (subContainer) => renderHierarchy(childNode, subContainer), hasFilter, extraHtml);
-        if (childNode.isMissing || folderName === MISSING_LABEL) details.querySelector("summary .vfs-title")?.classList.add("tree-missing");
-        listItem.appendChild(details);
-        container.appendChild(listItem);
-      });
-      node.files.forEach((file) => container.appendChild(createFileLeaf(file)));
+    const appendChunk = () => {
+      if (renderGen !== activeRenderGen || !activePlayerRootUl) return;
+      const chunkCount = Math.min(pendingTopFolders.length, 200);
+      const fragment = document.createDocumentFragment();
+      for (let index = 0; index < chunkCount; index++) {
+        const entry = pendingTopFolders[index];
+        fragment.appendChild(createPlayerFolderItem(entry.folderName, entry.childNode, entry.autoExpand));
+      }
+      pendingTopFolders.splice(0, chunkCount);
+      if (pendingTopFolders.length === 0) rootNode.files.forEach((file) => fragment.appendChild(createPlayerFileLeaf(file, favAllowed)));
+      activePlayerRootUl.appendChild(fragment);
+
+      if (pendingTopFolders.length > 0) requestAnimationFrame(appendChunk);
+      else activePlayerRootUl = null;
     };
 
-    renderHierarchy(rootNode, rootUl);
-    playerTree.appendChild(rootUl);
+    requestAnimationFrame(appendChunk);
   }
 
   /**
@@ -450,17 +581,18 @@
     const currentItem = webmTreeData.find((themeItem) => themeItem.path === currentWebmPath);
     if (!currentItem) return;
 
+    flushPendingTopFolders();
     playerTree.querySelectorAll("details[open]").forEach((details) => (details.open = false));
     const multiSeriesGroups = useFolderView ? null : getMultiSeriesGroups(getFilteredItems());
 
     let currentScope = playerTree;
     getItemPathSegments(currentItem, multiSeriesGroups).forEach((segment) => {
-      const details = [...currentScope.querySelectorAll("details")].find(
+      const details = [...currentScope.querySelectorAll(":scope > ul > li > details")].find(
         (detailsElement) => (detailsElement.dataset.name || detailsElement.querySelector(":scope > summary .vfs-title")?.textContent || "") === segment,
       );
       if (details) {
         details.open = true;
-        if (!details.dataset.rendered) details.dispatchEvent(new Event("toggle"));
+        expandFolderDetails(details);
         currentScope = details;
       }
     });
@@ -615,6 +747,39 @@
   // #endregion
 
   // #region Initialization
+  if (playerTree) {
+    playerTree.addEventListener("click", (event) => {
+      if (event.target.closest(".vfs-link")) {
+        event.stopPropagation();
+        return;
+      }
+
+      const favIcon = event.target.closest(".leaf .fav-icon");
+      if (favIcon) {
+        event.stopPropagation();
+        const leaf = favIcon.closest(".leaf");
+        const videoId = Number(leaf?.dataset.videoId);
+        if (videoId && canModifyServerState()) toggleFavourite(videoId);
+        return;
+      }
+
+      const leaf = event.target.closest(".leaf");
+      if (leaf?.dataset.path) {
+        resetNavigationHistory();
+        playFile(leaf.dataset.path);
+      }
+    });
+
+    playerTree.addEventListener(
+      "toggle",
+      (event) => {
+        const details = event.target;
+        if (details instanceof HTMLDetailsElement && details.open && !details.dataset.rendered) expandFolderDetails(details);
+      },
+      true,
+    );
+  }
+
   if (playerSortBtn) {
     syncSortUI();
     playerSortBtn.onclick = toggleFolderView;
@@ -824,14 +989,14 @@
       if (treeRawResponse.ok && treePayload) {
         lastWebmTreeEtag = treeRawResponse.headers.get("ETag") || "";
         favourites = new Set(treePayload?.favourites || []);
-        webmTreeData = treePayload?.items || [];
+        setWebmTreeItems(treePayload?.items || []);
         renderTree(getFilteredItems());
 
         const savedPath = localStorage.getItem(PATH_KEY);
         if (savedPath && webmTreeData.some((item) => item.path === savedPath)) {
           currentWebmPath = savedPath;
           playFile(savedPath);
-          setTimeout(locateCurrentInTree, 500);
+          requestAnimationFrame(locateCurrentInTree);
         }
       }
       if (playerModeBtn) {

@@ -519,7 +519,7 @@ POST   /animethemes/vfs/import                                   -> ImportAnimeT
 ### WebM (Player Support & Download)
 
 ```
-GET    /animethemes/webm/tree                                    -> AnimeThemesWebmTree
+GET    /animethemes/webm/tree?refresh={true|false}               -> AnimeThemesWebmTree
 GET    /animethemes/webm/stream?path={path}                      -> AnimeThemesWebmStream
 HEAD   /animethemes/webm/stream?path={path}                      -> AnimeThemesWebmStream
 GET    /animethemes/webm/favourites                              -> GetAnimeThemesFavourites
@@ -529,11 +529,12 @@ POST   /animethemes/webm/download                                -> DownloadAnim
 ```
 
 - `AnimeThemesWebmTree` returns the pre-sorted, pre-indexed hierarchical tree (`items`), inlined `favourites`, and the configured `playbackMode`.
-  - Each item includes `tags`, `folderSegments`, `folderSortKey`, `searchIndex`, `videoId`, `relPath`, and bitmask boolean flags.
-  - Employs single-pass in-memory dictionary caching of physical files to avoid redundant disk I/O on large mapping catalogs.
+  - Each item includes `tags`, `folderSegments`, `folderOrder`, `searchIndex`, `path`, and `videoId`.
+  - `refresh`: (default false) set to true to force an immediate rebuild of cached items and unmapped local `.webm` files.
+  - Employs single-pass in-memory dictionary and pre-serialized JSON caching to avoid redundant disk I/O on large mapping catalogs.
   - Differentiates deterministically between TV and Movie VFS structures.
   - When `Advanced.RequireAuth` is set to `Allow Player Access`, this unauthenticated response includes full server filesystem paths (`path`) for streaming.
-  - Returns an `ETag` header and responds with `304 Not Modified` when `If-None-Match` matches.
+  - Returns an `ETag` header and responds with `304 Not Modified` when `If-None-Match` matches (ignored when `refresh=true`).
 - `AnimeThemesWebmStream` supports HTTP range requests for seekable browser playback.
   - Enforces `.webm` extension validation to prevent arbitrary file streaming.
 - `GetAnimeThemesFavourites` returns a list of `videoId` favourites from `favs_animethemes.csv` in the plugin's configuration directory.
