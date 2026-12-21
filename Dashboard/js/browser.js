@@ -230,7 +230,7 @@
    * @returns {Promise<void>}
    */
   async function loadAndRenderSeriesDetails(details) {
-    if (!details || details.dataset.rendered) return;
+    if (!details || !details.dataset.seriesId || details.dataset.rendered) return;
     details.dataset.rendered = "true";
 
     const seriesId = Number(details.dataset.seriesId);

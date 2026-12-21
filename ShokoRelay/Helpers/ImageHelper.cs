@@ -122,13 +122,12 @@ public static class ImageHelper
         if (all.Count == 0)
             return all;
 
-        static IImage? FindPreferred(IEnumerable<IImage> source) => source.FirstOrDefault(image => image.IsPreferred) ?? source.FirstOrDefault(image => image.CrossReference?.IsPreferred == true);
+        // Rely strictly on IImage.IsPreferred (not CrossReference.IsPreferred) because ImageStub sets IsPreferred=false for linkedXref entries; otherwise a linked TMDB season poster can override a series poster.
+        // Revisit/revert (restoring the CrossReference.IsPreferred == true fallback) if Shoko Server changes linked-image preference behavior.
+        static IImage? FindPreferred(IEnumerable<IImage> source) => source.FirstOrDefault(image => image.IsPreferred);
 
         if (string.IsNullOrWhiteSpace(imageLanguage) || imageLanguage.Trim().Equals("SHOKO", StringComparison.OrdinalIgnoreCase))
-            return addEveryImage
-                ? all.OrderByDescending(image => image.IsPreferred).ThenByDescending(image => image.CrossReference?.IsPreferred == true)
-                : (FindPreferred(all) is { } preferred ? [preferred] : all.Take(1));
-
+            return addEveryImage ? all.OrderByDescending(image => image.IsPreferred) : (FindPreferred(all) is { } preferred ? [preferred] : all.Take(1));
         var languages = imageLanguage.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         var ordered = new List<IImage>();
         var remaining = new List<IImage>(all);
@@ -164,7 +163,7 @@ public static class ImageHelper
         }
 
         if (addEveryImage)
-            ordered.AddRange(remaining.OrderByDescending(image => image.IsPreferred).ThenByDescending(image => image.CrossReference?.IsPreferred == true));
+            ordered.AddRange(remaining.OrderByDescending(image => image.IsPreferred));
         else if (ordered.Count == 0 && remaining.Count > 0)
             ordered.Add(FindPreferred(remaining) ?? remaining.First());
 
