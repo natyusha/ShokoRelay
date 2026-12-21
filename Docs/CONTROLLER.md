@@ -316,7 +316,8 @@ GET    /vfs/audit?queue={true|false}                             -> AuditVfs
 
 POST   /vfs/overrides                                            -> SaveVfsOverrides
 
-GET    /vfs/tree?refresh={true|false}                            -> GetVfsTree
+GET    /vfs/tree?refresh={true|false}&summary={true|false}       -> GetVfsTree
+GET    /vfs/tree/{seriesId}?root={name}                          -> GetVfsTreeSeries
 ```
 
 - `BuildVfs` (all query parameters are optional)
@@ -329,9 +330,12 @@ GET    /vfs/tree?refresh={true|false}                            -> GetVfsTree
 - `GetVfsTree` returns a hierarchical representation of the VFS structure by reading `vfs_blueprint.cache` in the plugin's `CachePath`.
   - This utilizes in-memory caching keyed to file modification time, blueprint version, and `Theme.mp3` cache version.
   - `refresh`: (default false) set to true to re-resolve series display titles from current provider settings and update the blueprint cache.
-  - Each series includes a pre-resolved `theme` object (`hasTheme`, `slug`, `upgrade`, `state`, `tooltip`, `sourceDir`), and each season includes pre-computed `displayName`, `isMovie`, `metadataKey`, and `metadataLabel` fields.
+  - `summary`: (default false) set to true to omit nested `rootFiles` and `seasons` for rapid VFS Browser loading.
+  - When `summary=false`, show-level local extra subfolders (such as `Scenes/` or `Shorts/`) are grouped into separate `isLocal` branches without `/metadata` links.
+  - Each series includes a pre-resolved `theme` object (`hasTheme`, `slug`, `upgrade`, `state`, `tooltip`, `sourceDir`), and each season includes pre-computed `displayName`, `isMovie`, `isLocal`, `metadataKey`, and `metadataLabel` fields.
   - When more than one root tab exists, a pre-merged virtual `All` tab is prepended.
   - Returns an `ETag` header and responds with `304 Not Modified` when `If-None-Match` matches (ignored when `refresh=true`).
+- `GetVfsTreeSeries` returns the pre-serialized `rootFiles` and `seasons` payload for a single series ID (optionally scoped to `root`), used for lazy row expansion in the VFS Browser.
 
 ##### Notes:
 

@@ -34,6 +34,10 @@
   let pendingJumpSeriesId = Number.parseInt(initialQuery.get("seriesId") || "", 10) || null;
   /** @type {number|null} Optional AniDB ID requested via query string to auto-expand and scroll to on initial load. */
   let pendingJumpAnidbId = Number.parseInt(initialQuery.get("anidbId") || "", 10) || null;
+  /** @type {number} Monotonically incremented token cancelling stale progressive render batches. */
+  let activeRenderGen = 0;
+  /** @type {Map<number, Object>} Maps Shoko Series IDs in the active tab to their summary objects for delegated handlers. */
+  const activeSeriesById = new Map();
 
   // #region Helpers
   /**
@@ -42,6 +46,21 @@
    */
   function showLoadingSpinner() {
     if (vfsTree) vfsTree.innerHTML = '<div class="placeholder"><svg class="loading-spinner"><use href="img/icons.svg#loading"></use></svg><div>Loading VFS tree...</div></div>';
+  }
+
+  /**
+   * Pre-indexes lowercase title and ID string properties on summary series entries for zero-allocation filtering.
+   * @param {Object[]} roots - Root tab payloads returned by /vfs/tree.
+   * @returns {void}
+   */
+  function indexRootSeries(roots) {
+    for (const root of roots) {
+      for (const series of root.series || []) {
+        series._lowerTitle = (series.title || "").toLowerCase();
+        series._idStr = String(series.id);
+        series._anidbStr = series.anidbId ? String(series.anidbId) : "";
+      }
+    }
   }
 
   /**
@@ -61,13 +80,13 @@
     const isExact = rawFilter.endsWith(" ");
     if (/^a\d+\s*$/.test(rawFilter.trimStart())) {
       const anidbId = filterText.substring(1);
-      return root.series.filter((series) => (isExact ? String(series.anidbId) === anidbId : String(series.anidbId).startsWith(anidbId)));
+      return root.series.filter((series) => (isExact ? series._anidbStr === anidbId : series._anidbStr.startsWith(anidbId)));
     }
     if (/^m\d+\s*$/.test(rawFilter.trimStart())) {
       const seriesId = filterText.substring(1);
-      return root.series.filter((series) => (isExact ? String(series.id) === seriesId : String(series.id).startsWith(seriesId)));
+      return root.series.filter((series) => (isExact ? series._idStr === seriesId : series._idStr.startsWith(seriesId)));
     }
-    return root.series.filter((series) => series.title.toLowerCase().includes(filterText) || String(series.id).includes(filterText));
+    return root.series.filter((series) => series._lowerTitle.includes(filterText) || series._idStr.includes(filterText));
   }
   // #endregion
 
@@ -133,27 +152,31 @@
   }
 
   /**
-   * Dynamically renders and appends the seasons and root files for a specific series.
-   * @param {Object} series - The series data object.
+   * Dynamically renders and appends movies, root files, local extra branches, and regular seasons for a specific series.
+   * @param {Object} seriesDetails - The series detail payload containing rootFiles and seasons.
    * @param {HTMLUListElement} unorderedList - The container element to append items to.
    * @param {boolean} [forceRender=false] - If true, forces nested season files to render immediately.
    * @returns {void}
    */
-  function renderSeriesContents(series, unorderedList, forceRender = false) {
-    const movieSeasons = (series.seasons || []).filter((season) => season.isMovie);
-    const regularSeasons = (series.seasons || []).filter((season) => !season.isMovie);
+  function renderSeriesContents(seriesDetails, unorderedList, forceRender = false) {
+    const seasons = seriesDetails.seasons || [];
+    const movieSeasons = seasons.filter((season) => season.isMovie);
+    const localSeasons = seasons.filter((season) => season.isLocal);
+    const regularSeasons = seasons.filter((season) => !season.isMovie && !season.isLocal);
 
     /**
-     * Renders a single season or movie branch into the series list.
+     * Renders a single season, movie, or local extra branch into the series list.
      * @param {Object} season - The season metadata object.
      * @returns {void}
      */
     const renderSeason = (season) => {
       const seasonListItem = document.createElement("li");
       const seasonList = document.createElement("ul");
-      const seasonLink = season.metadataKey
-        ? `<a href="${base}/metadata/${season.metadataKey}?includeChildren=1" class="vfs-link small" target="_blank" rel="noopener noreferrer">[${season.metadataLabel || season.metadataKey}]</a>`
-        : "";
+      const seasonBadge = season.isLocal
+        ? ' <span class="vfs-local">[local]</span>'
+        : season.metadataKey
+          ? ` <a href="${base}/metadata/${season.metadataKey}?includeChildren=1" class="vfs-link small" target="_blank" rel="noopener noreferrer">[${season.metadataLabel || season.metadataKey}]</a>`
+          : "";
 
       const seasonDetails = window._sr.createLazyDetails(
         season.displayName || season.name,
@@ -162,7 +185,7 @@
           renderSeasonContents(season, container);
         },
         forceRender,
-        seasonLink ? ` ${seasonLink}` : "",
+        seasonBadge,
       );
 
       seasonListItem.appendChild(seasonDetails);
@@ -172,11 +195,42 @@
     // Movie Branches First
     movieSeasons.forEach(renderSeason);
 
-    // Root Files Second (e.g. Theme.mp3)
-    (series.rootFiles || []).forEach((file) => unorderedList.appendChild(createFileLeaf(file)));
+    // Direct Root Files Second (e.g. Theme.mp3)
+    (seriesDetails.rootFiles || []).forEach((file) => unorderedList.appendChild(createFileLeaf(file)));
 
-    // Regular TV Seasons Third
+    // Show-Level Local Extra Branches Third (no /metadata link)
+    localSeasons.forEach(renderSeason);
+
+    // Regular TV Seasons Fourth
     regularSeasons.forEach(renderSeason);
+  }
+
+  /**
+   * Fetches (once per snapshot) and renders the nested folders and files for an expanded series <details> element.
+   * @param {HTMLDetailsElement} details - The expanded series <details> node.
+   * @returns {Promise<void>}
+   */
+  async function loadAndRenderSeriesDetails(details) {
+    if (!details || details.dataset.rendered) return;
+    details.dataset.rendered = "true";
+
+    const seriesId = Number(details.dataset.seriesId);
+    const series = activeSeriesById.get(seriesId);
+    const list = details.querySelector(":scope > ul");
+    if (!series || !list) return;
+
+    if (!series._details) {
+      const response = await fetchJson(`${base}/vfs/tree/${series.id}?root=${encodeURIComponent(activeTabName)}`);
+      if (!response.isOk || !response.data) {
+        delete details.dataset.rendered;
+        list.innerHTML = '<li><div class="placeholder">Failed to load series files.</div></li>';
+        return;
+      }
+      series._details = response.data;
+    }
+
+    list.innerHTML = "";
+    renderSeriesContents(series._details, list, false);
   }
 
   /**
@@ -196,11 +250,100 @@
   }
 
   /**
-   * Renders the hierarchical tree for the currently active VFS root.
+   * Generates a missing Theme.mp3 for a series from its summary button metadata.
+   * @param {number} seriesId - The Shoko Series ID.
+   * @param {string|null} sourceDir - Pre-resolved physical source directory.
+   * @returns {Promise<void>}
+   */
+  async function generateSeriesTheme(seriesId, sourceDir) {
+    if (!sourceDir) {
+      showToast("VFS: No physical source files found to resolve paths", "error", TOAST_MS);
+      return;
+    }
+
+    const label = `Theme MP3 [${seriesId}]`;
+    showToast(`${label}: Generating...`, "info", TOAST_MS, label);
+
+    const response = await fetchJson(`${base}/animethemes/mp3?path=${encodeURIComponent(sourceDir)}`);
+    const themeData = getData(response);
+    const themeStatus = themeData?.status;
+    const themeMessage = themeData?.message;
+
+    if (response.isOk && themeStatus === "skipped") {
+      const isNoTheme = themeData?.skipReason === "not-found";
+      toastOperation(response, label, {
+        summary: themeMessage || "Skipped",
+        hideOnSucceed: TOAST_MS,
+        type: isNoTheme ? "warning" : "info",
+        key: label,
+      });
+    } else {
+      toastOperation(response, label, { hideOnSucceed: TOAST_MS, key: label });
+      if (response.isOk && themeStatus === "ok") refreshSeries(seriesId);
+    }
+  }
+
+  /** @type {HTMLLIElement} Pre-built reusable series row template cloned during tree rendering to avoid per-row HTML parsing. */
+  const seriesRowTemplate = (() => {
+    const listItem = document.createElement("li");
+    listItem.innerHTML =
+      '<details><summary><span class="tree-icon expand"></span><span class="tree-icon collapse"></span>' +
+      '<span class="refresh-btn" title="Refresh VFS Folder">⟳</span><span class="theme-btn">♬</span>' +
+      '<a class="vfs-link vfs-id-link" target="_blank" rel="noopener noreferrer"></a><span class="vfs-sep">❯</span>' +
+      '<span class="vfs-title" data-tooltip-overflow-only="true"></span>' +
+      '<a class="vfs-link small vfs-anidb-link" target="_blank" rel="noopener noreferrer" hidden></a>' +
+      '<a class="vfs-link small vfs-meta-link" target="_blank" rel="noopener noreferrer"></a>' +
+      "</summary><ul></ul></details>";
+    return listItem;
+  })();
+
+  /**
+   * Constructs a single top-level series row by cloning <see cref="seriesRowTemplate"/> without HTML parsing or per-row listeners.
+   * @param {Object} series - Summary series entry.
+   * @returns {HTMLLIElement} Populated series list item node.
+   */
+  function createSeriesRow(series) {
+    const listItem = seriesRowTemplate.cloneNode(true);
+    const details = listItem.firstElementChild;
+    const summary = details.firstElementChild;
+    const themeBtn = summary.children[3];
+    const shokoLink = summary.children[4];
+    const titleSpan = summary.children[6];
+    const anidbLink = summary.children[7];
+    const metaLink = summary.children[8];
+
+    const themeInfo = series.theme || { hasTheme: false, state: "missing", tooltip: "Theme.mp3 Missing (Click to Generate)", sourceDir: null };
+    themeBtn.className = `theme-btn ${themeInfo.hasTheme ? (themeInfo.state === "exists" ? "exists" : `exists ${themeInfo.state}`) : "missing"}`;
+    themeBtn.title = themeInfo.tooltip;
+
+    shokoLink.href = `${shokoBase}/webui/collection/series/${series.id}/overview`;
+    shokoLink.textContent = series._idStr;
+
+    titleSpan.textContent = series.title;
+    titleSpan.title = series.title;
+
+    if (series.anidbId) {
+      anidbLink.hidden = false;
+      anidbLink.href = `https://anidb.net/a${series.anidbId}`;
+      anidbLink.textContent = `[a${series.anidbId}]`;
+    }
+
+    metaLink.href = `${base}/metadata/${series.id}?includeChildren=1`;
+    metaLink.textContent = `[m${series.id}]`;
+
+    details.dataset.seriesId = series._idStr;
+    if (series._anidbStr) details.dataset.anidbId = series._anidbStr;
+    return listItem;
+  }
+
+  /**
+   * Renders the hierarchical tree for the currently active VFS root progressively in frames so huge libraries never freeze the UI.
+   * @param {Set<string>|null} [openSeriesIds=null] - Optional set of Shoko Series IDs to re-expand after rendering.
    * @returns {void}
    */
-  function renderActiveRoot() {
+  function renderActiveRoot(openSeriesIds = null) {
     if (!vfsTree) return;
+    const renderGen = ++activeRenderGen;
     const root = displayRoots.find((rootItem) => rootItem.name === activeTabName);
     if (!root) {
       vfsTree.innerHTML = '<div class="placeholder">No VFS roots found. Ensure you have generated the VFS once.</div>';
@@ -208,6 +351,9 @@
     }
 
     const items = getFilteredItems();
+    activeSeriesById.clear();
+    for (const series of items) activeSeriesById.set(series.id, series);
+
     if (vfsCount) vfsCount.textContent = `${items.length} Series`;
     window._sr.hideTooltip?.(vfsTree);
     vfsTree.innerHTML = "";
@@ -218,87 +364,51 @@
 
     const rootUl = document.createElement("ul");
     rootUl.className = "tree";
-
-    items.forEach((series) => {
-      const listItem = document.createElement("li");
-      const unorderedList = document.createElement("ul");
-      const details = window._sr.createLazyDetails(
-        "",
-        unorderedList,
-        (container) => {
-          renderSeriesContents(series, container, false);
-        },
-        false,
-      );
-      const summary = details.querySelector("summary");
-
-      const refresh = document.createElement("span");
-      refresh.className = "refresh-btn";
-      refresh.textContent = "⟳";
-      refresh.title = "Refresh VFS Folder";
-      refresh.onclick = (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        refreshSeries(series.id);
-      };
-
-      const themeInfo = series.theme || { hasTheme: false, state: "missing", tooltip: "Theme.mp3 Missing (Click to Generate)", sourceDir: null };
-      const theme = document.createElement("span");
-      theme.className = `theme-btn ${themeInfo.hasTheme ? (themeInfo.state === "exists" ? "exists" : `exists ${themeInfo.state}`) : "missing"}`;
-      theme.textContent = "♬";
-      theme.title = themeInfo.tooltip;
-
-      if (!themeInfo.hasTheme) {
-        theme.onclick = async (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-
-          if (!themeInfo.sourceDir) {
-            showToast("VFS: No physical source files found to resolve paths", "error", TOAST_MS);
-            return;
-          }
-
-          const label = `Theme MP3 [${series.id}]`;
-          showToast(`${label}: Generating...`, "info", TOAST_MS, label);
-
-          const response = await fetchJson(`${base}/animethemes/mp3?path=${encodeURIComponent(themeInfo.sourceDir)}`);
-          const themeData = getData(response);
-          const themeStatus = themeData?.status;
-          const themeMessage = themeData?.message;
-
-          if (response.isOk && themeStatus === "skipped") {
-            const isNoTheme = themeData?.skipReason === "not-found";
-            toastOperation(response, label, {
-              summary: themeMessage || "Skipped",
-              hideOnSucceed: TOAST_MS,
-              type: isNoTheme ? "warning" : "info",
-              key: label,
-            });
-          } else {
-            toastOperation(response, label, { hideOnSucceed: TOAST_MS, key: label });
-            if (response.isOk && themeStatus === "ok") refreshSeries(series.id);
-          }
-        };
-      }
-
-      const anidbLink = series.anidbId ? `<a href="https://anidb.net/a${series.anidbId}" class="vfs-link small" target="_blank" rel="noopener noreferrer">[a${series.anidbId}]</a>` : "";
-      const titleHtml =
-        `<a href="${shokoBase}/webui/collection/series/${series.id}/overview" class="vfs-link vfs-id-link" target="_blank" rel="noopener noreferrer">${series.id}</a><span class="vfs-sep">❯</span>` +
-        `<span class="vfs-title" title="${esc(series.title)}" data-tooltip-overflow-only="true">${esc(series.title)}</span>` +
-        anidbLink +
-        `<a href="${base}/metadata/${series.id}?includeChildren=1" class="vfs-link small" target="_blank" rel="noopener noreferrer">[m${series.id}]</a>`;
-
-      details.dataset.seriesId = String(series.id);
-      if (series.anidbId) details.dataset.anidbId = String(series.anidbId);
-      summary.appendChild(refresh);
-      summary.appendChild(theme);
-      summary.insertAdjacentHTML("beforeend", titleHtml);
-      listItem.appendChild(details);
-      rootUl.appendChild(listItem);
-    });
-
     vfsTree.appendChild(rootUl);
-    if (vfsCount) vfsCount.textContent = `${items.length} Series`;
+
+    const firstBatchSize = Math.min(items.length, 80);
+    const firstFragment = document.createDocumentFragment();
+    for (let index = 0; index < firstBatchSize; index++) firstFragment.appendChild(createSeriesRow(items[index]));
+    rootUl.appendChild(firstFragment);
+
+    let nextIndex = firstBatchSize;
+
+    /**
+     * Restores expanded series rows after all target nodes have been appended.
+     * @returns {void}
+     */
+    const restoreExpandedSeries = () => {
+      if (!openSeriesIds?.size || renderGen !== activeRenderGen) return;
+      openSeriesIds.forEach((seriesId) => {
+        const details = vfsTree?.querySelector(`details[data-series-id="${seriesId}"]`);
+        if (details) {
+          details.open = true;
+          loadAndRenderSeriesDetails(details);
+        }
+      });
+    };
+
+    if (nextIndex >= items.length) {
+      restoreExpandedSeries();
+      return;
+    }
+
+    /**
+     * Appends the remaining series rows in 200-item animation-frame chunks.
+     * @returns {void}
+     */
+    const appendChunk = () => {
+      if (renderGen !== activeRenderGen) return;
+      const fragment = document.createDocumentFragment();
+      const endIndex = Math.min(items.length, nextIndex + 200);
+      for (; nextIndex < endIndex; nextIndex++) fragment.appendChild(createSeriesRow(items[nextIndex]));
+      rootUl.appendChild(fragment);
+
+      if (nextIndex < items.length) requestAnimationFrame(appendChunk);
+      else restoreExpandedSeries();
+    };
+
+    requestAnimationFrame(appendChunk);
   }
 
   /**
@@ -340,9 +450,9 @@
    * Switches tabs if needed, clears blocking filters, expands the target series node, and scrolls it smoothly into view.
    * @param {number|null} targetSeriesId - The Shoko Series ID to locate.
    * @param {number|null} targetAnidbId - The fallback AniDB ID to locate.
-   * @returns {void}
+   * @returns {Promise<void>}
    */
-  function locateSeriesInTree(targetSeriesId, targetAnidbId) {
+  async function locateSeriesInTree(targetSeriesId, targetAnidbId) {
     if (!vfsTree || (!targetSeriesId && !targetAnidbId)) return;
 
     /**
@@ -361,32 +471,45 @@
       activeTabName = targetRoot.name;
       localStorage.setItem(TABS_KEY, activeTabName);
       renderTabs();
-      renderActiveRoot();
     }
 
     if (uiFilter && uiFilter.value) {
       uiFilter.value = "";
       if (uiFilterClear) uiFilterClear.hidden = true;
-      renderActiveRoot();
     }
 
-    const selector = targetSeriesId ? `details[data-series-id="${targetSeriesId}"]` : `details[data-anidb-id="${targetAnidbId}"]`;
-    const details = vfsTree.querySelector(selector);
-    if (!details) {
+    const activeItems = getFilteredItems();
+    const targetSeries = activeItems.find(matchesTarget);
+    if (!targetSeries) {
       showToast("VFS Browser: Series not found in current VFS blueprint.", "warning", TOAST_MS);
       return;
     }
 
-    vfsTree.querySelectorAll("details").forEach((other) => {
-      if (other !== details) other.open = false;
-    });
+    // Cancel any progressive batching and render directly up through the target row so it is immediately present in the DOM
+    ++activeRenderGen;
+    activeSeriesById.clear();
+    for (const series of activeItems) activeSeriesById.set(series.id, series);
+    const targetIndex = activeItems.indexOf(targetSeries);
+    const rootUl = document.createElement("ul");
+    rootUl.className = "tree";
+    const initialCount = Math.min(activeItems.length, Math.max(80, targetIndex + 20));
+    const fragment = document.createDocumentFragment();
+    for (let index = 0; index < initialCount; index++) fragment.appendChild(createSeriesRow(activeItems[index]));
+    rootUl.appendChild(fragment);
+    vfsTree.innerHTML = "";
+    vfsTree.appendChild(rootUl);
+
+    const selector = targetSeriesId ? `details[data-series-id="${targetSeriesId}"]` : `details[data-anidb-id="${targetAnidbId}"]`;
+    const details = vfsTree.querySelector(selector);
+    if (!details) return;
+
     details.open = true;
-    if (!details.dataset.rendered) details.dispatchEvent(new Event("toggle"));
+    await loadAndRenderSeriesDetails(details);
     details.querySelector("summary")?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
   /**
-   * Fetches the latest VFS blueprint (including pre-built All tab and Theme.mp3 status) from the server and renders the tabs and tree view.
+   * Fetches the lightweight VFS summary tree (with pre-built All tab and Theme.mp3 status) and renders the tabs and tree view.
    * @param {boolean} [showLoading=true] - If true, displays the loading spinner before fetching.
    * @param {boolean} [refresh=false] - If true, asks the server to re-resolve series titles from current settings before returning the tree.
    * @param {boolean} [conditional=false] - If true, sends If-None-Match and skips re-rendering on 304 Not Modified.
@@ -398,7 +521,7 @@
     try {
       if (showLoading) showLoadingSpinner();
 
-      const treeEndpoint = refresh ? `${base}/vfs/tree?refresh=true` : `${base}/vfs/tree`;
+      const treeEndpoint = refresh ? `${base}/vfs/tree?summary=true&refresh=true` : `${base}/vfs/tree?summary=true`;
       const headers = conditional && lastTreeEtag ? { "If-None-Match": lastTreeEtag } : {};
       const rawResponse = await fetch(treeEndpoint, { headers });
       if (rawResponse.status === 304) return;
@@ -410,27 +533,24 @@
       lastTreeEtag = rawResponse.headers.get("ETag") || "";
       const treePayload = await rawResponse.json();
       const roots = treePayload?.roots || [];
+      indexRootSeries(roots);
+
+      const prevScrollTop = conditional && vfsTree ? vfsTree.scrollTop : 0;
       const openSeriesIds = conditional ? new Set([...(vfsTree?.querySelectorAll("details[open][data-series-id]") || [])].map((details) => details.dataset.seriesId)) : null;
 
       displayRoots = roots;
       if (roots.length === 0 && vfsTree)
         vfsTree.innerHTML = '<div class="placeholder">No VFS directories found. Click the "Generate" button under the "Shoko: VFS" section on the dashboard to build your virtual folders.</div>';
       renderTabs();
-      renderActiveRoot();
-
-      if (openSeriesIds?.size) {
-        openSeriesIds.forEach((seriesId) => {
-          const details = vfsTree?.querySelector(`details[data-series-id="${seriesId}"]`);
-          if (details) details.open = true;
-        });
-      }
+      renderActiveRoot(openSeriesIds);
+      if (conditional && vfsTree) vfsTree.scrollTop = prevScrollTop;
 
       if (pendingJumpSeriesId || pendingJumpAnidbId) {
         const targetSeriesId = pendingJumpSeriesId;
         const targetAnidbId = pendingJumpAnidbId;
         pendingJumpSeriesId = null;
         pendingJumpAnidbId = null;
-        locateSeriesInTree(targetSeriesId, targetAnidbId);
+        await locateSeriesInTree(targetSeriesId, targetAnidbId);
       }
     } catch {
       if (!conditional && vfsTree) vfsTree.innerHTML = '<div class="placeholder">Failed to load VFS blueprint.</div>';
@@ -441,6 +561,42 @@
   // #endregion
 
   // #region Initialization
+  if (vfsTree) {
+    vfsTree.addEventListener("click", (event) => {
+      if (event.target.closest(".vfs-link")) {
+        event.stopPropagation();
+        return;
+      }
+
+      const refreshBtn = event.target.closest(".refresh-btn");
+      if (refreshBtn) {
+        event.preventDefault();
+        event.stopPropagation();
+        const details = refreshBtn.closest("details[data-series-id]");
+        if (details) refreshSeries(Number(details.dataset.seriesId));
+        return;
+      }
+
+      const themeBtn = event.target.closest(".theme-btn.missing");
+      if (themeBtn) {
+        event.preventDefault();
+        event.stopPropagation();
+        const details = themeBtn.closest("details[data-series-id]");
+        const series = details ? activeSeriesById.get(Number(details.dataset.seriesId)) : null;
+        if (series) generateSeriesTheme(series.id, series.theme?.sourceDir || null);
+      }
+    });
+
+    vfsTree.addEventListener(
+      "toggle",
+      (event) => {
+        const details = event.target;
+        if (details instanceof HTMLDetailsElement && details.open && details.dataset.seriesId && !details.dataset.rendered) loadAndRenderSeriesDetails(details);
+      },
+      true,
+    );
+  }
+
   initSearchInteractions(uiFilter, uiFilterClear, () => renderActiveRoot());
   if (vfsRefresh) vfsRefresh.onclick = () => loadVfsTree(true, true);
 

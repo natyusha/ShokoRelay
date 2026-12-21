@@ -39,8 +39,14 @@ public class ShokoController(
 {
     #region Virtual File System
 
-    /// <summary>Cached serialized JSON payload of the VFS tree to bypass redundant disk and LINQ processing.</summary>
+    /// <summary>Cached serialized JSON payload of the full VFS tree to bypass redundant disk and LINQ processing.</summary>
     private static string? s_cachedTreeJson;
+
+    /// <summary>Cached serialized lightweight summary JSON payload (without nested files/seasons) for fast VFS Browser initial loads.</summary>
+    private static string? s_cachedSummaryJson;
+
+    /// <summary>Pre-serialized per-series detail JSON keyed by <c>(RootName, SeriesId)</c> for instant lazy expansion.</summary>
+    private static Dictionary<(string RootName, int SeriesId), string> s_cachedSeriesNodesJson = [];
 
     /// <summary>Last write timestamp of the blueprint file used to invalidate the cached JSON.</summary>
     private static DateTime s_lastBlueprintWriteUtc = DateTime.MinValue;
@@ -105,61 +111,111 @@ public class ShokoController(
 
     /// <summary>Returns a hierarchical representation of the VFS structure grouped by import root friendly names, including a virtual All tab and Theme.mp3 status.</summary>
     /// <param name="refresh">When <c>true</c>, re-resolves series display titles from current provider settings and updates the blueprint cache before returning.</param>
+    /// <param name="summary">When <c>true</c>, omits nested <c>rootFiles</c> and <c>seasons</c> so the VFS Browser loads rapidly and fetches details lazily on expand.</param>
     /// <returns>A JSON object containing the folder and file hierarchy.</returns>
     [HttpGet("vfs/tree")]
-    public async Task<IActionResult> GetVfsTree([FromQuery] bool refresh = false)
+    public async Task<IActionResult> GetVfsTree([FromQuery] bool refresh = false, [FromQuery] bool summary = false)
     {
         SetNoCacheHeaders();
 
-        IActionResult EmptyTree() =>
-            Content( /*lang=json,strict*/
+        if (!IoFile.Exists(VfsShared.BlueprintFilePath))
+            return Content( /*lang=json,strict*/
                 "{\"roots\":[]}",
                 "application/json"
             );
 
-        if (!IoFile.Exists(VfsShared.BlueprintFilePath))
-            return EmptyTree();
-
         if (refresh)
-        {
-            await VfsShared.VfsLock.WaitAsync(HttpContext.RequestAborted).ConfigureAwait(false);
-            try
-            {
-                var blueprint = VfsShared.LoadBlueprint();
-                bool updated = false;
-                foreach (var rootDict in blueprint.Values)
-                foreach (var seriesEntry in rootDict.ToList())
-                    if (MetadataService.GetShokoSeriesByID(seriesEntry.Key) is { } shokoSeries)
-                    {
-                        string latestTitle = TextHelper.ResolveFullSeriesTitles(shokoSeries).DisplayTitle;
-                        if (!string.Equals(seriesEntry.Value.Title, latestTitle, StringComparison.Ordinal))
-                        {
-                            rootDict[seriesEntry.Key] = seriesEntry.Value with { Title = latestTitle };
-                            updated = true;
-                        }
-                    }
+            await RefreshBlueprintTitlesAsync(HttpContext.RequestAborted).ConfigureAwait(false);
 
-                if (updated)
-                    VfsShared.SaveBlueprint(blueprint);
-            }
-            finally
-            {
-                VfsShared.VfsLock.Release();
-            }
-        }
-
-        var mp3Cache = animeThemesMp3Generator.GetCachedThemeMp3s();
-        var mp3CacheVersion = animeThemesMp3Generator.CacheVersion;
-        var lastWrite = IoFile.GetLastWriteTimeUtc(VfsShared.BlueprintFilePath);
-        var version = VfsShared.BlueprintVersion;
-        string currentEtag = $"\"vfs-{version}-{mp3CacheVersion}-{lastWrite.Ticks}\"";
+        var (fullJson, summaryJson, _, currentEtag) = await EnsureVfsTreeCacheAsync(summary, HttpContext.RequestAborted).ConfigureAwait(false);
         Response.Headers.ETag = currentEtag;
         if (!refresh && Request.Headers.IfNoneMatch.Any(tag => string.Equals(tag, currentEtag, StringComparison.Ordinal)))
             return StatusCode(304);
 
+        string? payload = summary ? summaryJson : fullJson;
+        // Bypass MVC's default Newtonsoft.Json formatter and return explicit System.Text.Json to preserve attribute-based casing
+        return Content(
+            payload
+                ?? /*lang=json,strict*/
+                "{\"roots\":[]}",
+            "application/json"
+        );
+    }
+
+    /// <summary>Returns the pre-serialized <c>rootFiles</c> and <c>seasons</c> detail JSON for a single VFS series when expanding a row in summary mode.</summary>
+    /// <param name="seriesId">The primary Shoko Series ID.</param>
+    /// <param name="root">Optional root tab name (defaults to <c>All</c> on multi-root setups).</param>
+    /// <returns>A JSON object containing <c>rootFiles</c> and <c>seasons</c>, or <c>404 Not Found</c>.</returns>
+    [HttpGet("vfs/tree/{seriesId:int}")]
+    public async Task<IActionResult> GetVfsTreeSeries(int seriesId, [FromQuery] string? root = null)
+    {
+        SetNoCacheHeaders();
+
+        if (!IoFile.Exists(VfsShared.BlueprintFilePath))
+            return NotFound();
+
+        var (_, _, seriesNodes, _) = await EnsureVfsTreeCacheAsync(summaryEtag: false, HttpContext.RequestAborted).ConfigureAwait(false);
+        if (seriesNodes == null)
+            return NotFound();
+
+        if (!string.IsNullOrWhiteSpace(root) && seriesNodes.TryGetValue((root, seriesId), out string? exactJson))
+            return Content(exactJson, "application/json");
+
+        if (seriesNodes.TryGetValue(("All", seriesId), out string? allJson))
+            return Content(allJson, "application/json");
+
+        string? fallbackJson = seriesNodes.FirstOrDefault(entry => entry.Key.SeriesId == seriesId).Value;
+        return fallbackJson != null ? Content(fallbackJson, "application/json") : NotFound();
+    }
+
+    /// <summary>Re-resolves series display titles in <c>vfs_blueprint.cache</c> against current provider settings.</summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    private async Task RefreshBlueprintTitlesAsync(CancellationToken cancellationToken)
+    {
+        await VfsShared.VfsLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var blueprint = VfsShared.LoadBlueprint();
+            bool updated = false;
+            foreach (var rootDict in blueprint.Values)
+            foreach (var seriesEntry in rootDict.ToList())
+                if (MetadataService.GetShokoSeriesByID(seriesEntry.Key) is { } shokoSeries)
+                {
+                    string latestTitle = TextHelper.ResolveFullSeriesTitles(shokoSeries).DisplayTitle;
+                    if (!string.Equals(seriesEntry.Value.Title, latestTitle, StringComparison.Ordinal))
+                    {
+                        rootDict[seriesEntry.Key] = seriesEntry.Value with { Title = latestTitle };
+                        updated = true;
+                    }
+                }
+
+            if (updated)
+                VfsShared.SaveBlueprint(blueprint);
+        }
+        finally
+        {
+            VfsShared.VfsLock.Release();
+        }
+    }
+
+    /// <summary>Ensures the full tree, summary tree, and per-series detail JSON caches are current and returns them alongside the active ETag.</summary>
+    /// <param name="summaryEtag">Whether to generate the ETag for summary mode or full mode.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>Cached JSON payloads and the active ETag string.</returns>
+    private async Task<(string? FullJson, string? SummaryJson, Dictionary<(string RootName, int SeriesId), string>? SeriesNodes, string ETag)> EnsureVfsTreeCacheAsync(
+        bool summaryEtag,
+        CancellationToken cancellationToken
+    )
+    {
+        var mp3Cache = animeThemesMp3Generator.GetCachedThemeMp3s();
+        var mp3CacheVersion = animeThemesMp3Generator.CacheVersion;
+        var lastWrite = IoFile.GetLastWriteTimeUtc(VfsShared.BlueprintFilePath);
+        var version = VfsShared.BlueprintVersion;
+        string currentEtag = $"\"vfs-{(summaryEtag ? "s-" : "")}{version}-{mp3CacheVersion}-{lastWrite.Ticks}\"";
+
         lock (s_treeCacheLock)
-            if (s_cachedTreeJson != null && s_lastBlueprintWriteUtc == lastWrite && s_lastBlueprintVersion == version && s_lastMp3CacheVersion == mp3CacheVersion)
-                return Content(s_cachedTreeJson, "application/json");
+            if (s_cachedTreeJson != null && s_cachedSummaryJson != null && s_lastBlueprintWriteUtc == lastWrite && s_lastBlueprintVersion == version && s_lastMp3CacheVersion == mp3CacheVersion)
+                return (s_cachedTreeJson, s_cachedSummaryJson, s_cachedSeriesNodesJson, currentEtag);
 
         try
         {
@@ -170,6 +226,7 @@ public class ShokoController(
                 normalizedMp3Cache[folderPath.Replace('\\', '/').TrimEnd('/')] = (parts[0], parts.Length > 1 ? parts[1] : string.Empty);
             }
 
+            // Steps out of a Season/Specials subfolder to locate the series' physical directory for Theme.mp3 cache lookups
             static string? ResolveSeriesPhysicalDir(string? sourcePath)
             {
                 if (string.IsNullOrWhiteSpace(sourcePath))
@@ -186,6 +243,7 @@ public class ShokoController(
                 return parentSlashIndex > 0 && VfsHelper.IsSeasonSubfolder(folderName) ? directDir[..parentSlashIndex] : directDir;
             }
 
+            // Resolves Theme.mp3 existence, slug, upgrade status, tooltip text, and physical source directory
             object BuildThemeInfo(List<VfsBlueprintFile> rootFiles, List<VfsBlueprintSeason> seasons)
             {
                 bool hasTheme = rootFiles.Any(static file => string.Equals(file.Name, "Theme.mp3", StringComparison.Ordinal));
@@ -230,6 +288,7 @@ public class ShokoController(
                 };
             }
 
+            // Deduplicates root files and season files across multiple blueprint entries for the same series
             static (List<VfsBlueprintFile> RootFiles, List<VfsBlueprintSeason> Seasons) MergeSeriesEntries(IEnumerable<VfsBlueprintSeries> entries)
             {
                 var rootFiles = entries.SelectMany(static series => series.RootFiles).DistinctBy(static file => (file.Name, file.Source)).ToList();
@@ -245,11 +304,45 @@ public class ShokoController(
                 return (rootFiles, seasons);
             }
 
-            static List<object> ProjectSeasons(List<VfsBlueprintSeason> seasons, int seriesId)
+            // Separates flat root files from show-level local extra subfolder entries (e.g. "Scenes/extra.mkv")
+            static (List<VfsBlueprintFile> DirectFiles, List<(string Folder, List<VfsBlueprintFile> Files)> LocalExtraGroups) PartitionRootFiles(List<VfsBlueprintFile> rawRootFiles)
+            {
+                var directFiles = new List<VfsBlueprintFile>();
+                var extraGroups = new Dictionary<string, List<VfsBlueprintFile>>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var file in rawRootFiles)
+                {
+                    string normalizedName = file.Name.Replace('\\', '/').TrimStart('/');
+                    int slashIndex = normalizedName.IndexOf('/');
+                    if (slashIndex <= 0)
+                    {
+                        directFiles.Add(file);
+                        continue;
+                    }
+
+                    string folderName = normalizedName[..slashIndex];
+                    string innerName = normalizedName[(slashIndex + 1)..];
+                    if (!extraGroups.TryGetValue(folderName, out var list))
+                        extraGroups[folderName] = list = [];
+                    list.Add(new VfsBlueprintFile(innerName, file.Source));
+                }
+
+                return (
+                    directFiles,
+                    [
+                        .. extraGroups
+                            .OrderBy(static pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+                            .Select(static pair => (pair.Key, pair.Value.OrderBy(static file => file.Name, StringComparer.OrdinalIgnoreCase).ToList())),
+                    ]
+                );
+            }
+
+            // Projects movie, local extra, and standard season branches with display labels and metadata route keys
+            static List<object> ProjectSeasons(List<VfsBlueprintSeason> seasons, List<(string Folder, List<VfsBlueprintFile> Files)> localExtraGroups, int seriesId)
             {
                 var movieSeasons = seasons.Where(static season => season.Name.StartsWith("Movie ❯ ", StringComparison.Ordinal)).ToList();
                 var regularSeasons = seasons.Where(static season => !season.Name.StartsWith("Movie ❯ ", StringComparison.Ordinal)).ToList();
-                var projected = new List<object>(seasons.Count);
+                var projected = new List<object>(seasons.Count + localExtraGroups.Count);
 
                 for (int movieIndex = 0; movieIndex < movieSeasons.Count; movieIndex++)
                 {
@@ -262,6 +355,7 @@ public class ShokoController(
                             name = movieSeason.Name,
                             displayName = movieSeasons.Count > 1 ? $"Movie {movieIndex + 1}" : "Movie",
                             isMovie = true,
+                            isLocal = false,
                             seasonId = movieSeason.SeasonId,
                             metadataKey,
                             metadataLabel = metadataKey,
@@ -270,6 +364,21 @@ public class ShokoController(
                     );
                 }
 
+                foreach (var (folderName, extraFiles) in localExtraGroups)
+                    projected.Add(
+                        new
+                        {
+                            name = folderName,
+                            displayName = folderName,
+                            isMovie = false,
+                            isLocal = true,
+                            seasonId = (int?)null,
+                            metadataKey = (string?)null,
+                            metadataLabel = (string?)null,
+                            files = extraFiles,
+                        }
+                    );
+
                 foreach (var regularSeason in regularSeasons)
                     projected.Add(
                         new
@@ -277,6 +386,7 @@ public class ShokoController(
                             name = regularSeason.Name,
                             displayName = regularSeason.Name,
                             isMovie = false,
+                            isLocal = false,
                             seasonId = regularSeason.SeasonId,
                             metadataKey = regularSeason.SeasonId.HasValue ? $"{seriesId}s{regularSeason.SeasonId.Value}" : null,
                             metadataLabel = regularSeason.SeasonId.HasValue ? $"m{seriesId}s{regularSeason.SeasonId.Value}" : null,
@@ -301,9 +411,9 @@ public class ShokoController(
                 ?? [];
 
             using var stream = VfsShared.OpenReadShared(VfsShared.BlueprintFilePath);
-            var data = await JsonSerializer.DeserializeAsync<Dictionary<string, Dictionary<int, VfsBlueprintSeries>>>(stream, cancellationToken: HttpContext.RequestAborted).ConfigureAwait(false);
+            var data = await JsonSerializer.DeserializeAsync<Dictionary<string, Dictionary<int, VfsBlueprintSeries>>>(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
             if (data == null)
-                return EmptyTree();
+                return (null, null, null, currentEtag);
 
             // Map blueprint entries to their friendly Shoko names and group them to prevent redundant tabs for sub-directories.
             var rawRoots = data.Select(root =>
@@ -341,73 +451,117 @@ public class ShokoController(
                 .ToList();
 
             var projectedRoots = new List<object>();
+            var summaryRoots = new List<object>();
+            var seriesNodes = new Dictionary<(string RootName, int SeriesId), string>();
+
             if (rawRoots.Count > 1)
             {
-                var allSeries = rawRoots
-                    .SelectMany(static root => root.Series.Select(static item => item.first with { RootFiles = item.rootFiles, Seasons = item.seasons }))
-                    .GroupBy(static series => series.SeriesId)
-                    .Select(seriesGroup =>
-                    {
-                        var first = seriesGroup.First();
-                        var (rootFiles, seasons) = MergeSeriesEntries(seriesGroup);
-                        return new
+                var allFullSeries = new List<object>();
+                var allSummarySeries = new List<object>();
+
+                foreach (
+                    var seriesGroup in rawRoots
+                        .SelectMany(static root => root.Series.Select(static item => item.first with { RootFiles = item.rootFiles, Seasons = item.seasons }))
+                        .GroupBy(static series => series.SeriesId)
+                        .OrderBy(static seriesGroup => seriesGroup.First().Title ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                )
+                {
+                    var first = seriesGroup.First();
+                    var (rootFiles, seasons) = MergeSeriesEntries(seriesGroup);
+                    var (directFiles, localExtras) = PartitionRootFiles(rootFiles);
+                    var projectedSeasons = ProjectSeasons(seasons, localExtras, first.SeriesId);
+                    var theme = BuildThemeInfo(rootFiles, seasons);
+
+                    allFullSeries.Add(
+                        new
                         {
                             id = first.SeriesId,
                             anidbId = first.AnidbId,
                             title = first.Title,
-                            rootFiles,
-                            seasons = ProjectSeasons(seasons, first.SeriesId),
-                            theme = BuildThemeInfo(rootFiles, seasons),
-                        };
-                    })
-                    .OrderBy(static item => item.title ?? string.Empty, StringComparer.OrdinalIgnoreCase)
-                    .Cast<object>()
-                    .ToList();
+                            rootFiles = directFiles,
+                            seasons = projectedSeasons,
+                            theme,
+                        }
+                    );
+                    allSummarySeries.Add(
+                        new
+                        {
+                            id = first.SeriesId,
+                            anidbId = first.AnidbId,
+                            title = first.Title,
+                            theme,
+                        }
+                    );
+                    seriesNodes[("All", first.SeriesId)] = JsonSerializer.Serialize(new { rootFiles = directFiles, seasons = projectedSeasons });
+                }
 
-                projectedRoots.Add(new { name = "All", series = allSeries });
+                projectedRoots.Add(new { name = "All", series = allFullSeries });
+                summaryRoots.Add(new { name = "All", series = allSummarySeries });
             }
 
             foreach (var (rootName, rootSeries) in rawRoots)
-                projectedRoots.Add(
-                    new
-                    {
-                        name = rootName,
-                        series = rootSeries
-                            .Select(item => new
-                            {
-                                id = item.first.SeriesId,
-                                anidbId = item.first.AnidbId,
-                                title = item.first.Title,
-                                item.rootFiles,
-                                seasons = ProjectSeasons(item.seasons, item.first.SeriesId),
-                                theme = BuildThemeInfo(item.rootFiles, item.seasons),
-                            })
-                            .ToList(),
-                    }
-                );
+            {
+                var rootFullSeries = new List<object>(rootSeries.Count);
+                var rootSummarySeries = new List<object>(rootSeries.Count);
 
-            var json = JsonSerializer.Serialize(new { roots = projectedRoots });
+                foreach (var (first, rootFiles, seasons) in rootSeries)
+                {
+                    var (directFiles, localExtras) = PartitionRootFiles(rootFiles);
+                    var projectedSeasons = ProjectSeasons(seasons, localExtras, first.SeriesId);
+                    var theme = BuildThemeInfo(rootFiles, seasons);
+
+                    rootFullSeries.Add(
+                        new
+                        {
+                            id = first.SeriesId,
+                            anidbId = first.AnidbId,
+                            title = first.Title,
+                            rootFiles = directFiles,
+                            seasons = projectedSeasons,
+                            theme,
+                        }
+                    );
+                    rootSummarySeries.Add(
+                        new
+                        {
+                            id = first.SeriesId,
+                            anidbId = first.AnidbId,
+                            title = first.Title,
+                            theme,
+                        }
+                    );
+                    seriesNodes[(rootName, first.SeriesId)] = JsonSerializer.Serialize(new { rootFiles = directFiles, seasons = projectedSeasons });
+                }
+
+                projectedRoots.Add(new { name = rootName, series = rootFullSeries });
+                summaryRoots.Add(new { name = rootName, series = rootSummarySeries });
+            }
+
+            var fullJson = JsonSerializer.Serialize(new { roots = projectedRoots });
+            var summaryJson = JsonSerializer.Serialize(new { roots = summaryRoots });
             var currentLastWrite = IoFile.GetLastWriteTimeUtc(VfsShared.BlueprintFilePath);
             var currentVersion = VfsShared.BlueprintVersion;
             var currentMp3Version = animeThemesMp3Generator.CacheVersion;
+
             lock (s_treeCacheLock)
             {
                 if (currentLastWrite == lastWrite && currentVersion == version && currentMp3Version == mp3CacheVersion)
                 {
-                    s_cachedTreeJson = json;
+                    s_cachedTreeJson = fullJson;
+                    s_cachedSummaryJson = summaryJson;
+                    s_cachedSeriesNodesJson = seriesNodes;
                     s_lastBlueprintWriteUtc = lastWrite;
                     s_lastBlueprintVersion = version;
                     s_lastMp3CacheVersion = currentMp3Version;
                 }
             }
 
-            // Bypass MVC's default Newtonsoft.Json formatter and return explicit System.Text.Json to preserve attribute-based casing
-            return Content(json, "application/json");
+            return (fullJson, summaryJson, seriesNodes, currentEtag);
         }
         catch (Exception exception)
         {
             Logger.LogWarning(exception, "Shoko: Failed to parse VFS blueprint cache");
-            return EmptyTree();
+            return (null, null, null, currentEtag);
         }
     }
 
