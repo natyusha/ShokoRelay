@@ -1,4 +1,5 @@
-﻿using System.Net;
+﻿using System.Diagnostics;
+using System.Net;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Shoko.Abstractions.Core.Exceptions;
@@ -225,13 +226,37 @@ public class ShokoRelay : BackgroundService
                 {
                     try
                     {
+                        var agentSchemes = _configProvider.GetAgentOverrides().Keys.ToList();
+                        _logger.LogInformation("Relay: Warming startup caches (tags, {OverrideCount} agent override(s), credits, sidecar index)...", agentSchemes.Count);
+                        var totalStopwatch = Stopwatch.StartNew();
+
+                        var stepStopwatch = Stopwatch.StartNew();
                         TagHelper.WarmCache(_metadataService, stoppingToken);
-                        foreach (var agentScheme in _configProvider.GetAgentOverrides().Keys)
+                        long tagWarmMs = stepStopwatch.ElapsedMilliseconds;
+
+                        stepStopwatch.Restart();
+                        foreach (var agentScheme in agentSchemes)
                             using (_configProvider.BeginAgentOverrideScope(agentScheme))
                                 TagHelper.WarmCache(_metadataService, stoppingToken);
+                        long agentTagWarmMs = stepStopwatch.ElapsedMilliseconds;
 
+                        stepStopwatch.Restart();
                         CastHelper.WarmCache(_metadataService, stoppingToken);
+                        long creditWarmMs = stepStopwatch.ElapsedMilliseconds;
+
+                        stepStopwatch.Restart();
                         _watcher.WarmSidecarIndex();
+                        long sidecarWarmMs = stepStopwatch.ElapsedMilliseconds;
+
+                        totalStopwatch.Stop();
+                        _logger.LogInformation(
+                            "Relay: Startup caches warmed in {TotalMs}ms (tags={TagMs}ms, agentTags={AgentTagMs}ms, credits={CreditMs}ms, sidecarIndex={SidecarMs}ms)",
+                            totalStopwatch.ElapsedMilliseconds,
+                            tagWarmMs,
+                            agentTagWarmMs,
+                            creditWarmMs,
+                            sidecarWarmMs
+                        );
                     }
                     catch (OperationCanceledException) { }
                     catch (Exception exception)
