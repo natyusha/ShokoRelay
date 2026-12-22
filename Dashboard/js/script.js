@@ -700,7 +700,7 @@
     const show = (target) => {
       clearTimeout(hideTimer);
       const text = target.dataset.tooltipText || target.getAttribute("data-tooltip") || target.getAttribute("title");
-      if (!target.isConnected || target.disabled || !text || target === document.activeElement || target.matches("input:focus, textarea:focus, select:focus") || target.querySelector(":focus")) return;
+      if (!target.isConnected || target.disabled || !text || target.matches("input:focus, textarea:focus, select:focus") || target.querySelector("input:focus, textarea:focus, select:focus")) return;
       if (target.dataset.tooltipOverflowOnly === "true" && target.scrollWidth <= target.clientWidth) return;
       const isTruncated = target.dataset.tooltipTruncate === "true";
       const viewportWidth = document.documentElement.clientWidth;
