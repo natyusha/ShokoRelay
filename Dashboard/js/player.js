@@ -3,7 +3,7 @@
  * @description Video engine, controls, hotkeys, and bootstrap logic for the Shoko Relay stand-alone AnimeThemes VFS video player.
  */
 (() => {
-  const { base, shokoBase, configUrl, element, fetchJson, unwrapConfig, setValueByPath, openModal, updatePlaybackTooltip, saveSettings, getData, createPlayerTree } = window._sr;
+  const { base, shokoBase, configUrl, element, fetchJson, setTooltip, unwrapConfig, setValueByPath, openModal, updatePlaybackTooltip, saveSettings, getData, createPlayerTree } = window._sr;
 
   // DOM Elements
   /** @type {HTMLElement} */ const playerTime = element("time-display");
@@ -88,7 +88,7 @@
     const isOff = playerVideoBtn.getAttribute("data-state") === "on";
     const newState = isOff ? "off" : "on";
     playerVideoBtn.setAttribute("data-state", newState);
-    playerVideoBtn.title = `Turn Video ${isOff ? "On" : "Off"}`;
+    setTooltip(playerVideoBtn, `Turn Video ${isOff ? "On" : "Off"}`);
     playerContainer.classList.toggle("video-off", isOff);
     localStorage.setItem("player-video-state", newState);
   }
@@ -151,7 +151,7 @@
     const volume = playerVideo.volume;
     const isMuted = playerVideo.muted || volume === 0;
     if (playerVolText) playerVolText.textContent = isMuted ? "Muted" : `${Math.round(volume * 100)}%`;
-    if (playerMuteBtn) playerMuteBtn.title = isMuted ? "Unmute" : "Mute";
+    if (playerMuteBtn) setTooltip(playerMuteBtn, isMuted ? "Unmute" : "Mute");
     if (playerContainer) playerContainer.dataset.volumeLevel = isMuted ? "mute" : volume > 0.66 ? "high" : volume > 0.33 ? "med" : "low";
     localStorage.setItem("player-volume", volume);
     localStorage.setItem("player-muted", playerVideo.muted);
@@ -195,7 +195,7 @@
     if (!anchor) return;
     const isActive = href !== "#";
     anchor.textContent = text;
-    anchor.title = isActive && anchor.dataset.tooltipOverflowOnly ? text : "";
+    setTooltip(anchor, isActive && anchor.dataset.tooltipOverflowOnly ? text : "");
     anchor.href = href;
     anchor.style.pointerEvents = isActive ? "auto" : "none";
     anchor.style.color = color;
@@ -207,7 +207,10 @@
    * @returns {void}
    */
   const resetPlayerHeader = () => {
-    if (playerTitle) playerTitle.textContent = playerTitle.title = "AnimeThemes: VFS Video Player";
+    if (playerTitle) {
+      playerTitle.textContent = "AnimeThemes: VFS Video Player";
+      setTooltip(playerTitle, playerTitle.textContent);
+    }
     setHeaderLink(playerAnime, "#", "Select a theme to begin...");
     setHeaderLink(playerAnidb, "#", "");
     if (playerNowPlayingFav) {
@@ -259,7 +262,10 @@
     if (!item) {
       resetPlayerHeader();
     } else {
-      if (playerTitle) playerTitle.textContent = playerTitle.title = item.file;
+      if (playerTitle) {
+        playerTitle.textContent = item.file;
+        setTooltip(playerTitle, item.file);
+      }
       if (playerNowPlayingFav) {
         playerNowPlayingFav.style.pointerEvents = "auto";
         playerNowPlayingFav.classList.toggle("favourited", playerTreeApi.isFavourite(item.videoId));
@@ -492,7 +498,7 @@
     document.addEventListener("fullscreenchange", () => {
       const isFullscreen = !!document.fullscreenElement;
       playerFullscreenBtn.setAttribute("data-state", isFullscreen ? "fullscreen" : "idle");
-      playerFullscreenBtn.title = isFullscreen ? "Exit Fullscreen" : "Fullscreen";
+      setTooltip(playerFullscreenBtn, isFullscreen ? "Exit Fullscreen" : "Fullscreen");
     });
 
     if (playerCloseBtn) {
@@ -517,7 +523,7 @@
     if (playerVideoBtn) {
       const savedVideoState = localStorage.getItem("player-video-state") || "on";
       playerVideoBtn.setAttribute("data-state", savedVideoState);
-      playerVideoBtn.title = savedVideoState === "on" ? "Turn Video Off" : "Turn Video On";
+      setTooltip(playerVideoBtn, savedVideoState === "on" ? "Turn Video Off" : "Turn Video On");
       playerContainer.classList.toggle("video-off", savedVideoState === "off");
       playerVideoBtn.onclick = (event) => {
         event.stopPropagation();

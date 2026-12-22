@@ -507,8 +507,9 @@ public class SyncToPlex(
         targetStages.Complete();
         result = SyncUserHelper.RecordUnresolvedUserErrors(result, unresolvedUsers, resolvedUsers, logger);
 
+        string unmatchedReason = actualVotes ? "Not Matched in Plex" : "Already Watched / Unmatched";
         foreach (var (plexUser, _) in activeSourceEpisodes.Where(key => !matchedGlobal.Contains(key)))
-            result = SyncHelper.IncSkipped(result, result.PerUser, plexUser, "Not Matched in Plex");
+            result = SyncHelper.IncSkipped(result, result.PerUser, plexUser, unmatchedReason);
 
         return result with
         {

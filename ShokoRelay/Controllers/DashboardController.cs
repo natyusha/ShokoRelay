@@ -248,7 +248,7 @@ public class DashboardController(
     public IActionResult GetConfig()
     {
         var currentSettings = ConfigProvider.GetSettings();
-        var (links, userMappings, scheduleStatus, ffmpeg, vfsInitialized) = BuildConfigSyncPayload(currentSettings, forceFfmpegRefresh: true);
+        var (links, userMappings, scheduleStatus, ffmpeg, vfsInitialized) = BuildConfigSyncPayload(currentSettings, forceFfmpegRefresh: false);
         var path = Path.Combine(ConfigProvider.ConfigDirectory, ShokoRelayConstants.FileVfsOverrides);
         return Ok(
             new

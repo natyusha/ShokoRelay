@@ -103,18 +103,24 @@ public class PlexWebhookController(
                         ? await plexAuth.GetOrRefreshAccountNameAsync(owningAccount.Token, owningAccount.AdminUsername, owningAccount.Id, HttpContext.RequestAborted).ConfigureAwait(false)
                         : (string.IsNullOrWhiteSpace(owningAccount.AdminUsername) ? null : owningAccount.AdminUsername);
 
+                bool isOwnerAccount =
+                    webhookEvent.Owner == true
+                    && (webhookEvent.Account?.Id == 1 || (webhookEvent.Account?.Id is not > 1 && (string.IsNullOrEmpty(adminName) || string.Equals(plexUser, adminName, StringComparison.OrdinalIgnoreCase))));
+
                 string? accountIdText = webhookEvent.Account?.Id is > 0 ? webhookEvent.Account.Id.Value.ToString() : null;
-                mappedShokoUser = ConfigProvider.ResolveMappedShokoUsername(plexUser, adminName, webhookEvent.Owner == true, owningAccount.IsPrimary)
-                    ?? (accountIdText != null ? ConfigProvider.ResolveMappedShokoUsername(accountIdText, adminName, webhookEvent.Owner == true, owningAccount.IsPrimary) : null);
+                mappedShokoUser = ConfigProvider.ResolveMappedShokoUsername(plexUser, adminName, isOwnerAccount, owningAccount.IsPrimary)
+                    ?? (accountIdText != null ? ConfigProvider.ResolveMappedShokoUsername(accountIdText, adminName, isOwnerAccount, owningAccount.IsPrimary) : null);
                 bool isMapped = mappedShokoUser != null;
 
                 if (userType == SyncUserType.None)
                     reason = "sync_users_set_to_none";
-                else if (webhookEvent.Owner == true && (string.IsNullOrEmpty(adminName) || string.Equals(plexUser, adminName, StringComparison.OrdinalIgnoreCase)))
+                else if (isOwnerAccount)
                 {
                     bool adminAllowed = userType is SyncUserType.All or SyncUserType.Admin || (userType == SyncUserType.Mapped && isMapped);
                     allowed = adminAllowed;
-                    reason = !adminAllowed ? "admin_excluded_by_config" : (string.IsNullOrEmpty(adminName) ? "allowed_owner_identity_assumed" : "allowed_admin");
+                    reason = !adminAllowed
+                        ? "admin_excluded_by_config"
+                        : (webhookEvent.Account?.Id == 1 ? "allowed_admin" : (string.IsNullOrEmpty(adminName) ? "allowed_owner_identity_assumed" : "allowed_admin"));
                 }
                 else if (userType is SyncUserType.All or SyncUserType.Mapped && isMapped)
                     allowed = true;

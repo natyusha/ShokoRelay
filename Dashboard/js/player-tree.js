@@ -8,6 +8,7 @@
     shokoBase,
     element,
     fetchJson,
+    setTooltip,
     getData,
     initSearchInteractions,
     createTreeDetailsTemplate,
@@ -64,7 +65,7 @@
     const syncSortUI = () => {
       if (!playerSortBtn) return;
       playerSortBtn.setAttribute("data-sort", useFolderView ? "source" : "series");
-      playerSortBtn.title = useFolderView ? "Sort by Collected Series" : "Sort by Source Folder";
+      setTooltip(playerSortBtn, useFolderView ? "Sort by Collected Series" : "Sort by Source Folder");
     };
 
     /**

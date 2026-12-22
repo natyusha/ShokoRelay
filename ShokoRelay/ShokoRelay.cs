@@ -7,6 +7,7 @@ using Shoko.Abstractions.Core.Services;
 using Shoko.Abstractions.Plugin;
 using Shoko.Abstractions.Plugin.Models;
 using Shoko.Abstractions.ScheduledActions.Services;
+using Shoko.Abstractions.Video.Services;
 using ShokoRelay.Actions;
 using ShokoRelay.AnimeThemes;
 using ShokoRelay.Sync;
@@ -147,6 +148,9 @@ public class ShokoRelay : BackgroundService
     private readonly ISystemService _systemService;
     private readonly IScheduledActionService _scheduledActionService;
     private readonly IMetadataService _metadataService;
+    private readonly AnimeThemesMapping _atMapping;
+    private readonly AnimeThemesMp3Generator _mp3Generator;
+    private readonly IVideoService _videoService;
 
     /// <summary>Generates ParallelOptions pre-configured with the maximum degree of parallelism (clamped to at least 1) and an optional cancellation token.</summary>
     /// <param name="token">Optional cancellation token.</param>
@@ -164,6 +168,9 @@ public class ShokoRelay : BackgroundService
     /// <param name="metadataService">Shoko metadata service.</param>
     /// <param name="imageManager">Shoko image manager service.</param>
     /// <param name="textManager">Shoko metadata text manager service.</param>
+    /// <param name="atMapping">AnimeThemes mapping service.</param>
+    /// <param name="mp3Generator">AnimeThemes MP3 generator.</param>
+    /// <param name="videoService">Shoko video service.</param>
     /// <param name="logger">Logger instance.</param>
     public ShokoRelay(
         VfsWatcher watcher,
@@ -173,6 +180,9 @@ public class ShokoRelay : BackgroundService
         IMetadataService metadataService,
         IImageManager imageManager,
         IMetadataTextManager textManager,
+        AnimeThemesMapping atMapping,
+        AnimeThemesMp3Generator mp3Generator,
+        IVideoService videoService,
         ILogger<ShokoRelay> logger
     )
     {
@@ -184,6 +194,9 @@ public class ShokoRelay : BackgroundService
         _systemService = systemService;
         _scheduledActionService = scheduledActionService;
         _metadataService = metadataService;
+        _atMapping = atMapping;
+        _mp3Generator = mp3Generator;
+        _videoService = videoService;
         _logger = logger;
         _logger.LogInformation("ShokoRelay v{Version} initialized", ShokoRelayConstants.Version);
     }
@@ -220,19 +233,23 @@ public class ShokoRelay : BackgroundService
 
             _watcher.Start();
 
-            // Warm tag, credit, per-agent override, and sidecar caches asynchronously after VfsWatcher is active so file monitoring is never delayed
+            // Warm tag, credit, per-agent override, MP3, VFS browser, player tree, and sidecar caches asynchronously after VfsWatcher is active so file monitoring is never delayed
             _ = Task.Run(
-                () =>
+                async () =>
                 {
                     try
                     {
                         var agentSchemes = _configProvider.GetAgentOverrides().Keys.ToList();
-                        _logger.LogInformation("Relay: Warming startup caches (tags, {OverrideCount} agent override(s), credits, sidecar index)...", agentSchemes.Count);
+                        _logger.LogInformation("Relay: Warming startup caches (tags, credits, {OverrideCount} agent override(s), MP3 cache, VFS tree, player tree, sidecar index)...", agentSchemes.Count);
                         var totalStopwatch = Stopwatch.StartNew();
 
                         var stepStopwatch = Stopwatch.StartNew();
                         TagHelper.WarmCache(_metadataService, stoppingToken);
                         long tagWarmMs = stepStopwatch.ElapsedMilliseconds;
+
+                        stepStopwatch.Restart();
+                        CastHelper.WarmCache(_metadataService, stoppingToken);
+                        long creditWarmMs = stepStopwatch.ElapsedMilliseconds;
 
                         stepStopwatch.Restart();
                         foreach (var agentScheme in agentSchemes)
@@ -241,8 +258,16 @@ public class ShokoRelay : BackgroundService
                         long agentTagWarmMs = stepStopwatch.ElapsedMilliseconds;
 
                         stepStopwatch.Restart();
-                        CastHelper.WarmCache(_metadataService, stoppingToken);
-                        long creditWarmMs = stepStopwatch.ElapsedMilliseconds;
+                        _mp3Generator.GetCachedThemeMp3s();
+                        long mp3WarmMs = stepStopwatch.ElapsedMilliseconds;
+
+                        stepStopwatch.Restart();
+                        await VfsTreeCache.WarmAsync(_videoService, _mp3Generator, _logger, stoppingToken).ConfigureAwait(false);
+                        long vfsTreeWarmMs = stepStopwatch.ElapsedMilliseconds;
+
+                        stepStopwatch.Restart();
+                        _atMapping.GetWebmTreeJson();
+                        long playerTreeWarmMs = stepStopwatch.ElapsedMilliseconds;
 
                         stepStopwatch.Restart();
                         _watcher.WarmSidecarIndex();
@@ -250,11 +275,15 @@ public class ShokoRelay : BackgroundService
 
                         totalStopwatch.Stop();
                         _logger.LogInformation(
-                            "Relay: Startup caches warmed in {TotalMs}ms (tags={TagMs}ms, agentTags={AgentTagMs}ms, credits={CreditMs}ms, sidecarIndex={SidecarMs}ms)",
+                            "Relay: Startup caches warmed in {TotalMs}ms "
+                                + "(tags={TagMs}ms, credits={CreditMs}ms, agentTags={AgentTagMs}ms, mp3Cache={Mp3Ms}ms, vfsTree={VfsTreeMs}ms, playerTree={PlayerTreeMs}ms, sidecarIndex={SidecarMs}ms)",
                             totalStopwatch.ElapsedMilliseconds,
                             tagWarmMs,
-                            agentTagWarmMs,
                             creditWarmMs,
+                            agentTagWarmMs,
+                            mp3WarmMs,
+                            vfsTreeWarmMs,
+                            playerTreeWarmMs,
                             sidecarWarmMs
                         );
                     }
