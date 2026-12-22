@@ -85,8 +85,12 @@ public partial class AnimeThemesMp3Generator
         {
             var dict = new Dictionary<string, IShokoSeries>(VfsShared.PathComparer);
             foreach (var videoFile in videoService.GetAllVideoFiles() ?? [])
-                if (!string.IsNullOrWhiteSpace(videoFile.Path) && videoFile.Video?.Episodes?.FirstOrDefault()?.Series is { } series)
-                    dict.TryAdd(videoFile.Path, series);
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(videoFile.Path) && videoFile.Video?.Episodes?.FirstOrDefault()?.Series is { } series)
+                        dict.TryAdd(videoFile.Path, series);
+                }
+                catch { }
             return dict;
         });
 

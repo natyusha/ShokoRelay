@@ -141,7 +141,14 @@ public class SyncToShoko(
                             string suffixKey = !string.IsNullOrEmpty(parent) ? $"{parent}{Path.DirectorySeparatorChar}{fileName}" : fileName;
                             legacyVideoBySuffix.Value.TryGetValue(suffixKey, out videoFile);
                         }
-                        episode = videoFile?.Video?.Episodes?.FirstOrDefault();
+                        try
+                        {
+                            episode = videoFile?.Video?.Episodes?.FirstOrDefault();
+                        }
+                        catch (Exception exception)
+                        {
+                            logger.LogDebug(exception, "WatchedSyncService: Skipping transient video record during legacy lookup -> {Path}", filePath);
+                        }
 
                         if (episode == null)
                             logger.LogDebug("WatchedSyncService: Legacy fallback failed to resolve Shoko episode for file '{FilePath}'", filePath);

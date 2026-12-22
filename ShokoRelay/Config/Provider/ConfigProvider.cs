@@ -179,8 +179,12 @@ public partial class ConfigProvider : IDisposable
         // Invokes the invalidation callback only when the write was not initiated by this plugin
         void HandleEvent(object sender, FileSystemEventArgs eventArgs)
         {
-            if (shouldHandle())
-                onChanged();
+            try
+            {
+                if (shouldHandle())
+                    onChanged();
+            }
+            catch { }
         }
         watcher.Changed += HandleEvent;
         watcher.Created += HandleEvent;

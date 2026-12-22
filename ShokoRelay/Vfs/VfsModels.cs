@@ -130,14 +130,17 @@ public record VfsBlueprintSeries(
 public sealed class VfsBuildSession(IVideoService? videoService = null)
 {
     private readonly Lazy<HashSet<string>> _knownRecognizedVideoPaths = new(() =>
-        videoService
-            ?.GetAllVideoFiles()
-            ?.Where(videoFile => videoFile.Video?.CrossReferences?.Any(xref => xref.ShokoEpisode != null) == true)
-            .Select(videoFile => videoFile.Path)
-            .Where(path => !string.IsNullOrWhiteSpace(path))
-            .ToHashSet(VfsShared.PathComparer)
-        ?? new HashSet<string>(VfsShared.PathComparer)
-    );
+    {
+        var recognized = new HashSet<string>(VfsShared.PathComparer);
+        foreach (var videoFile in videoService?.GetAllVideoFiles() ?? [])
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(videoFile.Path) && videoFile.Video?.CrossReferences?.Any(static xref => xref.ShokoEpisode != null) == true)
+                    recognized.Add(videoFile.Path);
+            }
+            catch { }
+        return recognized;
+    });
 
     /// <summary>Snapshot of the active <see cref="RelayConfig"/> captured once at the start of the build session.</summary>
     public RelayConfig SettingsSnapshot { get; } = Settings;

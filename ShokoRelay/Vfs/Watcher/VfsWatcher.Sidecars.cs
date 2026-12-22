@@ -34,6 +34,9 @@ public partial class VfsWatcher
     /// <summary>Cached normalized <c>!CollectionMetadata</c> directories for fast event routing.</summary>
     private volatile List<string> _collectionDirs = [];
 
+    /// <summary>Indicates whether the managed-root and collection-directory cache needs to be rebuilt.</summary>
+    private volatile bool _rootCacheDirty = true;
+
     /// <summary>Indicates whether the reverse directory index needs to be rebuilt on the next sidecar lookup.</summary>
     private volatile bool _dirIndexDirty = true;
 
@@ -107,6 +110,7 @@ public partial class VfsWatcher
             return false;
 
         _watcherDegraded = false;
+        _rootCacheDirty = true;
         _dirIndexDirty = true;
 
         if (mode is SidecarWatchMode.Automatic or SidecarWatchMode.Watcher)
@@ -151,13 +155,20 @@ public partial class VfsWatcher
                 InternalBufferSize = 65536,
             };
 
-            // Routes watcher callbacks to either the collection metadata or managed folder handler
+            // Routes watcher callbacks to either the collection metadata or managed folder handler without letting thread-pool exceptions terminate the host
             void HandlePathEvent(string fullPath, bool canBeDirectory)
             {
-                if (isCollectionDir)
-                    OnCollectionWatcherEvent(fullPath);
-                else
-                    OnManagedWatcherEvent(fullPath, canBeDirectory);
+                try
+                {
+                    if (isCollectionDir)
+                        OnCollectionWatcherEvent(fullPath);
+                    else
+                        OnManagedWatcherEvent(fullPath, canBeDirectory);
+                }
+                catch (Exception exception)
+                {
+                    logger.LogWarning(exception, "VFS: Unhandled exception in SidecarWatcher callback for '{Path}'", fullPath);
+                }
             }
 
             watcher.Created += (_, eventArgs) => HandlePathEvent(eventArgs.FullPath, true);
@@ -253,7 +264,7 @@ public partial class VfsWatcher
         if (Volatile.Read(ref _isRunning) == 0 || string.IsNullOrWhiteSpace(fullPath) || IsSuppressedOrTempPath(fullPath))
             return;
 
-        EnsureSidecarDirectoryIndex();
+        EnsureSidecarRootCache();
         if (_collectionDirs.Any(directoryPrefix => fullPath.StartsWith(directoryPrefix, VfsShared.PathComparison)))
         {
             OnCollectionWatcherEvent(fullPath);
@@ -320,7 +331,7 @@ public partial class VfsWatcher
         // Walks parent directories up to the managed root and returns true when any ancestor satisfies the predicate
         bool HasMatchingAncestor(Func<string, bool> predicate)
         {
-            EnsureSidecarDirectoryIndex();
+            EnsureSidecarRootCache();
             for (
                 string? directory = VfsShared.TrimRoot(Path.GetDirectoryName(fullPath));
                 !string.IsNullOrEmpty(directory) && !_managedRootSet.Contains(directory);
@@ -447,19 +458,55 @@ public partial class VfsWatcher
 
         var matched = new HashSet<int>();
         foreach (var videoFile in videoService.GetAllVideoFiles() ?? [])
-        {
-            if (string.IsNullOrWhiteSpace(videoFile.Path))
-                continue;
+            try
+            {
+                if (string.IsNullOrWhiteSpace(videoFile.Path))
+                    continue;
 
-            string videoBase = Path.GetFileNameWithoutExtension(videoFile.Path);
-            if (string.IsNullOrEmpty(videoBase) || !sidecarName.StartsWith(videoBase, VfsShared.PathComparison) || (sidecarName.Length > videoBase.Length && char.IsLetterOrDigit(sidecarName[videoBase.Length])))
-                continue;
+                string videoBase = Path.GetFileNameWithoutExtension(videoFile.Path);
+                if (
+                    string.IsNullOrEmpty(videoBase)
+                    || !sidecarName.StartsWith(videoBase, VfsShared.PathComparison)
+                    || (sidecarName.Length > videoBase.Length && char.IsLetterOrDigit(sidecarName[videoBase.Length]))
+                )
+                    continue;
 
-            foreach (var series in videoFile.Video?.Series ?? [])
-                if (series.GetPrimaryId(metadataService) is int primaryId && candidateIds.Contains(primaryId))
-                    matched.Add(primaryId);
-        }
+                foreach (var series in videoFile.Video?.Series ?? [])
+                    if (series.GetPrimaryId(metadataService) is int primaryId && candidateIds.Contains(primaryId))
+                        matched.Add(primaryId);
+            }
+            catch (Exception exception)
+            {
+                logger.LogDebug(exception, "VFS: Skipping transient video record during mixed-directory sidecar match -> {Path}", videoFile.Path);
+            }
         return [.. matched];
+    }
+
+    /// <summary>Caches managed folder roots and normalized <c>!CollectionMetadata</c> prefixes without scanning video files.</summary>
+    private void EnsureSidecarRootCache()
+    {
+        if (!_rootCacheDirty)
+            return;
+
+        lock (_dirIndexLock)
+        {
+            if (!_rootCacheDirty)
+                return;
+
+            var rootSet = new HashSet<string>(VfsShared.PathComparer);
+            foreach (var folder in videoService.GetAllManagedFolders() ?? [])
+                if (VfsShared.IsVfsEnabledFolder(folder) && VfsShared.TrimRoot(folder.Path) is { Length: > 0 } managedRoot)
+                    rootSet.Add(managedRoot);
+
+            _collectionDirs =
+            [
+                .. VfsShared
+                    .GetCollectionMetadataDirectories(videoService, onlyVfsEnabled: true)
+                    .Select(static directory => Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar),
+            ];
+            _managedRootSet = rootSet;
+            _rootCacheDirty = false;
+        }
     }
 
     /// <summary>Rebuilds the reverse directory-to-series lookup cache from active Shoko video files when dirty.</summary>
@@ -468,18 +515,17 @@ public partial class VfsWatcher
         if (!_dirIndexDirty)
             return;
 
+        EnsureSidecarRootCache();
+
         lock (_dirIndexLock)
         {
             if (!_dirIndexDirty)
                 return;
 
             var dirMap = new Dictionary<string, HashSet<int>>(VfsShared.PathComparer);
-            var rootSet = new HashSet<string>(VfsShared.PathComparer);
+            bool hadTransientError = false;
 
-            foreach (var folder in videoService.GetAllManagedFolders() ?? [])
-                if (VfsShared.IsVfsEnabledFolder(folder) && VfsShared.TrimRoot(folder.Path) is { Length: > 0 } managedRoot)
-                    rootSet.Add(managedRoot);
-
+            // Adds primary series IDs to a physical directory entry in the index
             void AddDirectorySeries(string targetDir, List<int> primaryIds)
             {
                 if (!dirMap.TryGetValue(targetDir, out var dirSet))
@@ -489,34 +535,33 @@ public partial class VfsWatcher
             }
 
             foreach (var videoFile in videoService.GetAllVideoFiles() ?? [])
-            {
-                if (string.IsNullOrWhiteSpace(videoFile.Path) || !VfsShared.IsVfsEnabledFolder(videoFile.ManagedFolder))
-                    continue;
+                try
+                {
+                    if (string.IsNullOrWhiteSpace(videoFile.Path) || !VfsShared.IsVfsEnabledFolder(videoFile.ManagedFolder))
+                        continue;
 
-                var primaryIds = videoFile.Video?.Series?.Select(series => series.GetPrimaryId(metadataService)).Distinct().ToList();
-                if (primaryIds is not { Count: > 0 })
-                    continue;
+                    var primaryIds = videoFile.Video?.Series?.Select(series => series.GetPrimaryId(metadataService)).Distinct().ToList();
+                    if (primaryIds is not { Count: > 0 })
+                        continue;
 
-                string? managedRoot = VfsShared.TrimRoot(videoFile.ManagedFolder.Path);
-                string? directory = VfsShared.TrimRoot(Path.GetDirectoryName(videoFile.Path));
-                if (string.IsNullOrEmpty(directory) || (!string.IsNullOrEmpty(managedRoot) && string.Equals(directory, managedRoot, VfsShared.PathComparison)))
-                    continue;
+                    string? managedRoot = VfsShared.TrimRoot(videoFile.ManagedFolder.Path);
+                    string? directory = VfsShared.TrimRoot(Path.GetDirectoryName(videoFile.Path));
+                    if (string.IsNullOrEmpty(directory) || (!string.IsNullOrEmpty(managedRoot) && string.Equals(directory, managedRoot, VfsShared.PathComparison)))
+                        continue;
 
-                AddDirectorySeries(directory, primaryIds);
+                    AddDirectorySeries(directory, primaryIds);
 
-                if (VfsHelper.TryGetSeasonParentDirectory(directory, managedRoot, out string parentDir))
-                    AddDirectorySeries(parentDir, primaryIds);
-            }
+                    if (VfsHelper.TryGetSeasonParentDirectory(directory, managedRoot, out string parentDir))
+                        AddDirectorySeries(parentDir, primaryIds);
+                }
+                catch (Exception exception)
+                {
+                    hadTransientError = true;
+                    logger.LogDebug(exception, "VFS: Skipping transient video record during sidecar index build -> {Path}", videoFile.Path);
+                }
 
-            _collectionDirs =
-            [
-                .. VfsShared
-                    .GetCollectionMetadataDirectories(videoService, onlyVfsEnabled: true)
-                    .Select(static directory => Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar),
-            ];
-            _managedRootSet = rootSet;
             _dirToSeriesIds = dirMap;
-            _dirIndexDirty = false;
+            _dirIndexDirty = hadTransientError;
         }
     }
 

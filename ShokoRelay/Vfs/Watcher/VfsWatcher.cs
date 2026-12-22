@@ -154,187 +154,202 @@ public partial class VfsWatcher(
 
     #region Event Handlers
 
+    /// <summary>Executes a Shoko event callback safely so transient race exceptions never escape to the host dispatcher.</summary>
+    /// <param name="eventName">Event name for diagnostic logging.</param>
+    /// <param name="action">Callback body to execute.</param>
+    private void RunEventHandler(string eventName, Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception, "VFS: Unhandled exception in {EventName} handler", eventName);
+        }
+    }
+
     /// <summary>Handles Shoko video file relocation and rename events, queueing affected series for VFS updates.</summary>
     /// <param name="sender">Event sender.</param>
     /// <param name="event">Event parameters containing file information.</param>
-    private void OnVideoFileRelocated(object? sender, VideoFileRelocatedEventArgs @event)
-    {
-        MarkSidecarIndexDirty();
-        logger.LogDebug("VFS: File relocated/renamed -> {FileName}", Path.GetFileName(@event.RelativePath));
-        HandleFileEvent(@event);
-    }
+    private void OnVideoFileRelocated(object? sender, VideoFileRelocatedEventArgs @event) => RunEventHandler(nameof(OnVideoFileRelocated), () =>
+        {
+            MarkSidecarIndexDirty();
+            logger.LogDebug("VFS: File relocated/renamed -> {FileName}", Path.GetFileName(@event.RelativePath));
+            HandleFileEvent(@event);
+        });
 
     /// <summary>Handles Shoko video file deletion events, queueing affected series for VFS updates.</summary>
     /// <param name="sender">Event sender.</param>
     /// <param name="event">Event parameters containing file information.</param>
-    private void OnVideoFileDeleted(object? sender, VideoFileEventArgs @event)
-    {
-        MarkSidecarIndexDirty();
-        logger.LogDebug("VFS: File deleted -> {FileName}", Path.GetFileName(@event.RelativePath));
-        HandleFileEvent(@event);
-    }
+    private void OnVideoFileDeleted(object? sender, VideoFileEventArgs @event) => RunEventHandler(nameof(OnVideoFileDeleted), () =>
+        {
+            MarkSidecarIndexDirty();
+            logger.LogDebug("VFS: File deleted -> {FileName}", Path.GetFileName(@event.RelativePath));
+            HandleFileEvent(@event);
+        });
 
     /// <summary>Handles Shoko video variation or ignored status updates, queueing affected series for VFS updates.</summary>
     /// <param name="sender">Event sender.</param>
     /// <param name="event">Event parameters containing video information.</param>
-    private void OnVideoUpdated(object? sender, VideoUpdatedEventArgs @event)
-    {
-        if (@event.Video?.Series == null || @event.Video.Series.Count == 0)
-            return;
-        logger.LogDebug("VFS: Video updated for '{FileName}'", Path.GetFileName(@event.Video.EarliestKnownName ?? "Unknown File"));
-        EnqueueSeries(@event.Video.Series.Select(series => series.GetPrimaryId(metadataService)));
-    }
+    private void OnVideoUpdated(object? sender, VideoUpdatedEventArgs @event) => RunEventHandler(nameof(OnVideoUpdated), () =>
+        {
+            if (@event.Video?.Series == null || @event.Video.Series.Count == 0)
+                return;
+            logger.LogDebug("VFS: Video updated for '{FileName}'", Path.GetFileName(@event.Video.EarliestKnownName ?? "Unknown File"));
+            EnqueueSeries(@event.Video.Series.Select(series => series.GetPrimaryId(metadataService)));
+        });
 
     /// <summary>Handles Shoko release matching events, queueing affected series for VFS updates when a video is assigned.</summary>
     /// <param name="sender">Event sender.</param>
     /// <param name="event">Event parameters containing release associations.</param>
-    private void OnVideoReleaseSaved(object? sender, VideoReleaseSavedEventArgs @event)
-    {
-        MarkSidecarIndexDirty();
-        if (@event.Video?.Series == null || @event.Video.Series.Count == 0)
-            return;
-        logger.LogDebug("VFS: Release saved for video '{FileName}'", Path.GetFileName(@event.Video.EarliestKnownName ?? "Unknown File"));
-
-        foreach (var series in @event.Video.Series)
+    private void OnVideoReleaseSaved(object? sender, VideoReleaseSavedEventArgs @event) => RunEventHandler(nameof(OnVideoReleaseSaved), () =>
         {
-            int primaryId = series.GetPrimaryId(metadataService);
-            logger.LogDebug("VFS: Adding series -> {Title} [{LocalId}] (Primary: {PrimaryId}) to pending queue due to release save", series.GetDisplayTitle(), series.LocalID, primaryId);
-        }
+            MarkSidecarIndexDirty();
+            if (@event.Video?.Series == null || @event.Video.Series.Count == 0)
+                return;
+            logger.LogDebug("VFS: Release saved for video '{FileName}'", Path.GetFileName(@event.Video.EarliestKnownName ?? "Unknown File"));
 
-        EnqueueSeries(@event.Video.Series.Select(series => series.GetPrimaryId(metadataService)));
-    }
+            foreach (var series in @event.Video.Series)
+            {
+                int primaryId = series.GetPrimaryId(metadataService);
+                logger.LogDebug("VFS: Adding series -> {Title} [{LocalId}] (Primary: {PrimaryId}) to pending queue due to release save", series.GetDisplayTitle(), series.LocalID, primaryId);
+            }
+
+            EnqueueSeries(@event.Video.Series.Select(series => series.GetPrimaryId(metadataService)));
+        });
 
     /// <summary>Handles Shoko release unlinking events, queueing affected series for VFS updates when a release is removed.</summary>
     /// <param name="sender">Event sender.</param>
     /// <param name="event">Event parameters containing release associations.</param>
-    private void OnVideoReleaseDeleted(object? sender, VideoReleaseDeletedEventArgs @event)
-    {
-        MarkSidecarIndexDirty();
-        var seriesIds = new HashSet<int>();
-        if (@event.Video?.Series is { Count: > 0 } videoSeries)
-            foreach (var series in videoSeries)
-                seriesIds.Add(series.GetPrimaryId(metadataService));
-
-        if (seriesIds.Count == 0 && @event.ReleaseInfo?.CrossReferences is { Count: > 0 } xrefs)
-            foreach (var xref in xrefs)
-            {
-                if (xref.AnidbAnimeID is { } animeId && animeId > 0 && metadataService.GetShokoSeriesByAnidbID(animeId) is { } series)
+    private void OnVideoReleaseDeleted(object? sender, VideoReleaseDeletedEventArgs @event) => RunEventHandler(nameof(OnVideoReleaseDeleted), () =>
+        {
+            MarkSidecarIndexDirty();
+            var seriesIds = new HashSet<int>();
+            if (@event.Video?.Series is { Count: > 0 } videoSeries)
+                foreach (var series in videoSeries)
                     seriesIds.Add(series.GetPrimaryId(metadataService));
-                else if (xref.AnidbEpisodeID > 0 && metadataService.GetShokoEpisodeByAnidbID(xref.AnidbEpisodeID) is { } episode)
-                    seriesIds.Add(OverrideHelper.GetPrimary(episode.ShokoSeriesID, metadataService));
-            }
 
-        if (seriesIds.Count == 0)
-            return;
+            if (seriesIds.Count == 0 && @event.ReleaseInfo?.CrossReferences is { Count: > 0 } xrefs)
+                foreach (var xref in xrefs)
+                {
+                    if (xref.AnidbAnimeID is { } animeId && animeId > 0 && metadataService.GetShokoSeriesByAnidbID(animeId) is { } series)
+                        seriesIds.Add(series.GetPrimaryId(metadataService));
+                    else if (xref.AnidbEpisodeID > 0 && metadataService.GetShokoEpisodeByAnidbID(xref.AnidbEpisodeID) is { } episode)
+                        seriesIds.Add(OverrideHelper.GetPrimary(episode.ShokoSeriesID, metadataService));
+                }
 
-        logger.LogDebug("VFS: Release deleted for video '{FileName}'", Path.GetFileName(@event.Video?.EarliestKnownName ?? "Unknown File"));
-        EnqueueSeries(seriesIds);
-    }
+            if (seriesIds.Count == 0)
+                return;
+
+            logger.LogDebug("VFS: Release deleted for video '{FileName}'", Path.GetFileName(@event.Video?.EarliestKnownName ?? "Unknown File"));
+            EnqueueSeries(seriesIds);
+        });
 
     /// <summary>Handles Shoko series deletion events, queueing the series and any cached override peers for locked VFS pruning and cache invalidation.</summary>
     /// <param name="sender">Event sender.</param>
     /// <param name="event">Event parameters containing removed series information.</param>
-    private void OnSeriesRemoved(object? sender, SeriesInfoUpdatedEventArgs @event)
-    {
-        MarkSidecarIndexDirty();
-        if (@event.SeriesInfo is not IShokoSeries series)
-            return;
+    private void OnSeriesRemoved(object? sender, SeriesInfoUpdatedEventArgs @event) => RunEventHandler(nameof(OnSeriesRemoved), () =>
+        {
+            MarkSidecarIndexDirty();
+            if (@event.SeriesInfo is not IShokoSeries series)
+                return;
 
-        int primaryId = series.GetPrimaryId(metadataService);
-        var affectedIds = new HashSet<int>(OverrideHelper.GetCachedGroupIds(series.AnidbAnimeID, metadataService)) { primaryId, series.LocalID };
-        logger.LogInformation("VFS: Series removed -> {Title} [{LocalId}] ... Queueing VFS prune", series.GetDisplayTitle(), series.LocalID);
-        EnqueueSeries(affectedIds, invalidateMetadata: true, immediate: true);
-    }
+            int primaryId = series.GetPrimaryId(metadataService);
+            var affectedIds = new HashSet<int>(OverrideHelper.GetCachedGroupIds(series.AnidbAnimeID, metadataService)) { primaryId, series.LocalID };
+            logger.LogInformation("VFS: Series removed -> {Title} [{LocalId}] ... Queueing VFS prune", series.GetDisplayTitle(), series.LocalID);
+            EnqueueSeries(affectedIds, invalidateMetadata: true, immediate: true);
+        });
 
     /// <summary>Handles Shoko metadata link changes, queueing affected series for VFS updates and cache invalidation when TMDB links change.</summary>
     /// <param name="sender">Event sender.</param>
     /// <param name="event">Event parameters containing changed metadata links.</param>
-    private void OnLinksChanged(object? sender, MetadataLinksChangedEventArgs @event)
-    {
-        MarkSidecarIndexDirty();
-        var affectedIds = new HashSet<int>();
-        var affectedSeries = new List<IShokoSeries>();
-
-        // Queues both the primary series ID and every member of its current override group
-        void AddSeriesAndGroup(IShokoSeries series)
+    private void OnLinksChanged(object? sender, MetadataLinksChangedEventArgs @event) => RunEventHandler(nameof(OnLinksChanged), () =>
         {
-            affectedIds.Add(series.GetPrimaryId(metadataService));
-            foreach (int memberId in OverrideHelper.GetGroup(series.LocalID, metadataService))
-                affectedIds.Add(memberId);
-        }
+            MarkSidecarIndexDirty();
+            var affectedIds = new HashSet<int>();
+            var affectedSeries = new List<IShokoSeries>();
 
-        foreach (var change in @event.Changes)
-        {
-            if (change.Source != MetadataSource.TMDB)
-                continue;
+            // Queues both the primary series ID and every member of its current override group
+            void AddSeriesAndGroup(IShokoSeries series)
+            {
+                affectedIds.Add(series.GetPrimaryId(metadataService));
+                foreach (int memberId in OverrideHelper.GetGroup(series.LocalID, metadataService))
+                    affectedIds.Add(memberId);
+            }
 
-            foreach (int cachedId in OverrideHelper.GetCachedGroupIds(change.AnidbAnimeID, metadataService))
-                affectedIds.Add(cachedId);
+            foreach (var change in @event.Changes)
+            {
+                if (change.Source != MetadataSource.TMDB)
+                    continue;
 
-            if (metadataService.GetShokoSeriesByAnidbID(change.AnidbAnimeID) is not { } series)
-                continue;
+                foreach (int cachedId in OverrideHelper.GetCachedGroupIds(change.AnidbAnimeID, metadataService))
+                    affectedIds.Add(cachedId);
 
-            AddSeriesAndGroup(series);
-            affectedSeries.Add(series);
-        }
+                if (metadataService.GetShokoSeriesByAnidbID(change.AnidbAnimeID) is not { } series)
+                    continue;
 
-        if (affectedSeries.Count == 0 && affectedIds.Count == 0)
-            return;
+                AddSeriesAndGroup(series);
+                affectedSeries.Add(series);
+            }
 
-        OverrideHelper.Reload();
-        foreach (var series in affectedSeries)
-            AddSeriesAndGroup(series);
+            if (affectedSeries.Count == 0 && affectedIds.Count == 0)
+                return;
 
-        EnqueueSeries(affectedIds, invalidateMetadata: true);
-    }
+            OverrideHelper.Reload();
+            foreach (var series in affectedSeries)
+                AddSeriesAndGroup(series);
+
+            EnqueueSeries(affectedIds, invalidateMetadata: true);
+        });
 
     /// <summary>Handles Shoko episode hidden state changes, queueing affected series for VFS updates and cache invalidation.</summary>
     /// <param name="sender">Event sender.</param>
     /// <param name="event">Event parameters containing the episode identifier and new hidden state.</param>
-    private void OnEpisodeHiddenChanged(object? sender, EpisodeHiddenChangedEventArgs @event)
-    {
-        if (metadataService.GetEpisode(@event.EpisodeID) is not { } episode)
-            return;
+    private void OnEpisodeHiddenChanged(object? sender, EpisodeHiddenChangedEventArgs @event) => RunEventHandler(nameof(OnEpisodeHiddenChanged), () =>
+        {
+            if (metadataService.GetEpisode(@event.EpisodeID) is not { } episode)
+                return;
 
-        IReadOnlyList<int> primaryIds = episode is IShokoEpisode shokoEpisode
-            ? [OverrideHelper.GetPrimary(shokoEpisode.ShokoSeriesID, metadataService)]
-            : [.. episode.ShokoEpisodes.Select(linkedEpisode => OverrideHelper.GetPrimary(linkedEpisode.ShokoSeriesID, metadataService)).Distinct()];
+            IReadOnlyList<int> primaryIds = episode is IShokoEpisode shokoEpisode
+                ? [OverrideHelper.GetPrimary(shokoEpisode.ShokoSeriesID, metadataService)]
+                : [.. episode.ShokoEpisodes.Select(linkedEpisode => OverrideHelper.GetPrimary(linkedEpisode.ShokoSeriesID, metadataService)).Distinct()];
 
-        if (primaryIds.Count == 0)
-            return;
+            if (primaryIds.Count == 0)
+                return;
 
-        logger.LogDebug("VFS: Episode hidden state changed ({EpisodeId}, IsHidden={IsHidden}) -> Queueing VFS update", @event.EpisodeID, @event.IsHidden);
-        EnqueueSeries(primaryIds, invalidateMetadata: true);
-    }
+            logger.LogDebug("VFS: Episode hidden state changed ({EpisodeId}, IsHidden={IsHidden}) -> Queueing VFS update", @event.EpisodeID, @event.IsHidden);
+            EnqueueSeries(primaryIds, invalidateMetadata: true);
+        });
 
     /// <summary>Handles Shoko preferred ordering changes, clearing cached series metadata contexts and queueing affected series for VFS updates.</summary>
     /// <param name="sender">Event sender.</param>
     /// <param name="event">Event parameters containing the series and ordering identifiers.</param>
-    private void OnPreferredOrderingChanged(object? sender, PreferredOrderingChangedEventArgs @event)
-    {
-        if (@event.SeriesID.Source == MetadataSource.Shoko && metadataService.GetEntry<IShokoSeries>(@event.SeriesID) is { } directShokoSeries)
+    private void OnPreferredOrderingChanged(object? sender, PreferredOrderingChangedEventArgs @event) => RunEventHandler(nameof(OnPreferredOrderingChanged), () =>
         {
-            int primaryId = directShokoSeries.GetPrimaryId(metadataService);
-            logger.LogDebug("VFS: Shoko preferred ordering changed ({SeriesId} -> {OrderingId}) -> Queueing VFS update", @event.SeriesID, @event.OrderingID?.ID ?? "default");
-            EnqueueSeries([primaryId], invalidateMetadata: true);
-            return;
-        }
+            if (@event.SeriesID.Source == MetadataSource.Shoko && metadataService.GetEntry<IShokoSeries>(@event.SeriesID) is { } directShokoSeries)
+            {
+                int primaryId = directShokoSeries.GetPrimaryId(metadataService);
+                logger.LogDebug("VFS: Shoko preferred ordering changed ({SeriesId} -> {OrderingId}) -> Queueing VFS update", @event.SeriesID, @event.OrderingID?.ID ?? "default");
+                EnqueueSeries([primaryId], invalidateMetadata: true);
+                return;
+            }
 
-        if (!EnforceTmdbNumbering || @event.SeriesID.Source != MetadataSource.TMDB || metadataService.GetSeries(@event.SeriesID) is not { } tmdbSeries)
-            return;
+            if (!EnforceTmdbNumbering || @event.SeriesID.Source != MetadataSource.TMDB || metadataService.GetSeries(@event.SeriesID) is not { } tmdbSeries)
+                return;
 
-        var affectedIds = tmdbSeries
-            .ShokoSeries.Concat(tmdbSeries.MetadataEpisodeCrossReferences.Select(xref => xref.ShokoSeries).OfType<IShokoSeries>())
-            .Select(series => series.GetPrimaryId(metadataService))
-            .Distinct()
-            .ToList();
+            var affectedIds = tmdbSeries
+                .ShokoSeries.Concat(tmdbSeries.MetadataEpisodeCrossReferences.Select(xref => xref.ShokoSeries).OfType<IShokoSeries>())
+                .Select(series => series.GetPrimaryId(metadataService))
+                .Distinct()
+                .ToList();
 
-        if (affectedIds.Count == 0)
-            return;
+            if (affectedIds.Count == 0)
+                return;
 
-        logger.LogDebug("VFS: TMDB preferred ordering changed ({SeriesId} -> {OrderingId}) -> Queueing VFS update", @event.SeriesID, @event.OrderingID?.ID ?? "default");
-        EnqueueSeries(affectedIds, invalidateMetadata: true);
-    }
+            logger.LogDebug("VFS: TMDB preferred ordering changed ({SeriesId} -> {OrderingId}) -> Queueing VFS update", @event.SeriesID, @event.OrderingID?.ID ?? "default");
+            EnqueueSeries(affectedIds, invalidateMetadata: true);
+        });
 
     /// <summary>Aggregates multiple video file events into the pending processing queue.</summary>
     /// <param name="args">The video file event arguments.</param>
