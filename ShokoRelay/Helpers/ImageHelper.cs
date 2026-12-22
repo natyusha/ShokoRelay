@@ -122,8 +122,7 @@ public static class ImageHelper
         if (all.Count == 0)
             return all;
 
-        // Rely strictly on IImage.IsPreferred (not CrossReference.IsPreferred) because ImageStub sets IsPreferred=false for linkedXref entries; otherwise a linked TMDB season poster can override a series poster.
-        // Revisit/revert (restoring the CrossReference.IsPreferred == true fallback) if Shoko Server changes linked-image preference behavior.
+        // Rely strictly on IImage.IsPreferred to match Shoko's image contract, where only the entity's own cross-references count as preferred
         static IImage? FindPreferred(IEnumerable<IImage> source) => source.FirstOrDefault(image => image.IsPreferred);
 
         if (string.IsNullOrWhiteSpace(imageLanguage) || imageLanguage.Trim().Equals("SHOKO", StringComparison.OrdinalIgnoreCase))

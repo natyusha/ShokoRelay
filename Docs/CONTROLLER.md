@@ -62,7 +62,7 @@ GET    /diagnostics                                              -> GetDiagnosti
   - The `ConfigProvider` handles serialization, sorting (Provider settings first in [RelayConfig.cs](https://github.com/natyusha/ShokoRelay/blob/master/ShokoRelay/Config/RelayConfig.cs) order), and sanitization. Structure is nested into `Automation`, `Playback`, and `Advanced`.
   - This also includes `anidb_vfs_overrides.csv`, available WebUI `themes`, pre-parsed `userMappings`, computed `links`, `scheduleStatus`, `ffmpeg` availability, and `vfsInitialized` state.
     - `scheduleStatus` indicates whether Shoko WebUI triggers have been customized and currently trump Relay's interval settings.
-    - These entries are all in the response as separately from the main payload.
+    - These entries are all in the response separately from the main payload.
 - `SaveConfig` persists automation/provider settings (tokens handled separately) and synchronizes Shoko's non-trumped scheduled action triggers.
   - This returns updated `scheduleStatus`, `links`, `userMappings`, `ffmpeg`, `vfsInitialized`, and `normalized` text fields so cleaned values refresh immediately in the UI.
   - The text fields include: `folderExclusions`, `managedFolderExclusions`, `collectionExclusions`, `tagOverrides`
