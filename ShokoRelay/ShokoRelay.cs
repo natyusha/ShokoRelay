@@ -226,38 +226,31 @@ public class ShokoRelay : BackgroundService
         try
         {
             _logger.LogInformation("Shoko Server started -> Caching overrides & initializing native scheduled actions...");
+            var startupStopwatch = Stopwatch.StartNew();
             OverrideHelper.Reload(); // Warm up the VFS override cache.
+            long overridesWarmMs = startupStopwatch.ElapsedMilliseconds;
 
             // Sync triggers from current configuration
+            startupStopwatch.Restart();
             ActionScheduleHelper.SyncTriggers(Settings, _scheduledActionService);
+            long triggersSyncMs = startupStopwatch.ElapsedMilliseconds;
 
+            startupStopwatch.Restart();
             _watcher.Start();
+            long watcherStartMs = startupStopwatch.ElapsedMilliseconds;
+            _logger.LogInformation("Shoko Server startup hooks ready (overrides={OverridesMs}ms, triggers={TriggersMs}ms, watcher={WatcherMs}ms)", overridesWarmMs, triggersSyncMs, watcherStartMs);
 
-            // Warm tag, credit, per-agent override, MP3, VFS browser, player tree, and sidecar caches asynchronously after VfsWatcher is active so file monitoring is never delayed
+            // Warm MP3, VFS browser, player tree, tag, credit, and sidecar caches asynchronously after VfsWatcher is active so file monitoring is never delayed
             _ = Task.Run(
                 async () =>
                 {
                     try
                     {
                         var agentSchemes = _configProvider.GetAgentOverrides().Keys.ToList();
-                        _logger.LogInformation("Relay: Warming startup caches (tags, credits, {OverrideCount} agent override(s), MP3 cache, VFS tree, player tree, sidecar index)...", agentSchemes.Count);
+                        _logger.LogInformation("Relay: Warming startup caches (MP3 cache, VFS tree, player tree, tags, {OverrideCount} agent override(s), credits, sidecar index)...", agentSchemes.Count);
                         var totalStopwatch = Stopwatch.StartNew();
 
                         var stepStopwatch = Stopwatch.StartNew();
-                        TagHelper.WarmCache(_metadataService, stoppingToken);
-                        long tagWarmMs = stepStopwatch.ElapsedMilliseconds;
-
-                        stepStopwatch.Restart();
-                        CastHelper.WarmCache(_metadataService, stoppingToken);
-                        long creditWarmMs = stepStopwatch.ElapsedMilliseconds;
-
-                        stepStopwatch.Restart();
-                        foreach (var agentScheme in agentSchemes)
-                            using (_configProvider.BeginAgentOverrideScope(agentScheme))
-                                TagHelper.WarmCache(_metadataService, stoppingToken);
-                        long agentTagWarmMs = stepStopwatch.ElapsedMilliseconds;
-
-                        stepStopwatch.Restart();
                         _mp3Generator.GetCachedThemeMp3s();
                         long mp3WarmMs = stepStopwatch.ElapsedMilliseconds;
 
@@ -271,20 +264,34 @@ public class ShokoRelay : BackgroundService
                         long playerTreeWarmMs = stepStopwatch.ElapsedMilliseconds;
 
                         stepStopwatch.Restart();
+                        TagHelper.WarmCache(_metadataService, stoppingToken);
+                        long tagWarmMs = stepStopwatch.ElapsedMilliseconds;
+
+                        stepStopwatch.Restart();
+                        foreach (var agentScheme in agentSchemes)
+                            using (_configProvider.BeginAgentOverrideScope(agentScheme))
+                                TagHelper.WarmCache(_metadataService, stoppingToken);
+                        long agentTagWarmMs = stepStopwatch.ElapsedMilliseconds;
+
+                        stepStopwatch.Restart();
+                        CastHelper.WarmCache(_metadataService, stoppingToken);
+                        long creditWarmMs = stepStopwatch.ElapsedMilliseconds;
+
+                        stepStopwatch.Restart();
                         _watcher.WarmSidecarIndex();
                         long sidecarWarmMs = stepStopwatch.ElapsedMilliseconds;
 
                         totalStopwatch.Stop();
                         _logger.LogInformation(
                             "Relay: Startup caches warmed in {TotalMs}ms "
-                                + "(tags={TagMs}ms, credits={CreditMs}ms, agentTags={AgentTagMs}ms, mp3Cache={Mp3Ms}ms, vfsTree={VfsTreeMs}ms, playerTree={PlayerTreeMs}ms, sidecarIndex={SidecarMs}ms)",
+                                + "(mp3Cache={Mp3Ms}ms, vfsTree={VfsTreeMs}ms, playerTree={PlayerTreeMs}ms, tags={TagMs}ms, agentTags={AgentTagMs}ms, credits={CreditMs}ms, sidecarIndex={SidecarMs}ms)",
                             totalStopwatch.ElapsedMilliseconds,
-                            tagWarmMs,
-                            creditWarmMs,
-                            agentTagWarmMs,
                             mp3WarmMs,
                             vfsTreeWarmMs,
                             playerTreeWarmMs,
+                            tagWarmMs,
+                            agentTagWarmMs,
+                            creditWarmMs,
                             sidecarWarmMs
                         );
                     }

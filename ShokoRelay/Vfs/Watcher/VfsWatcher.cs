@@ -97,7 +97,11 @@ public partial class VfsWatcher(
         orderingService.EpisodeHiddenChanged += OnEpisodeHiddenChanged;
         orderingService.PreferredOrderingChanged += OnPreferredOrderingChanged;
 
-        StartSidecarWatcher();
+        VfsShared.RunDetached(() =>
+        {
+            StartSidecarWatcher();
+            return Task.CompletedTask;
+        });
 
         logger.LogInformation("VFS: VfsWatcher -> Started (listening for relocation, matching, hidden, sidecar, and deletion events)");
     }

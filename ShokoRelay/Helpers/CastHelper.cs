@@ -95,28 +95,34 @@ public static class CastHelper
             if (s_isWarmed)
                 return;
 
+            var creatorCache = new ConcurrentDictionary<object, (string Title, bool IsPerson)>();
             CacheHelper.WarmSeriesCache<WarmThreadState>(
                 metadataService,
                 s_recordedSeriesIds,
                 (series, local) =>
                 {
                     local.BestInSeries.Clear();
-                    EnumerateSeriesCredits(series, null, (rawName, isPerson, priority) =>
-                    {
-                        if (string.IsNullOrWhiteSpace(rawName))
-                            return;
-
-                        if (!local.ResolveCache.TryGetValue(rawName, out var resolved))
+                    EnumerateSeriesCredits(
+                        series,
+                        null,
+                        (rawName, isPerson, priority) =>
                         {
-                            string trimmed = rawName.Trim();
-                            string normalizedKey = NormalizeCreditKey(trimmed);
-                            bool skip = normalizedKey.Length == 0 || s_creditMerges.ContainsKey(normalizedKey) || IsCreditBlacklisted(trimmed);
-                            resolved = local.ResolveCache[rawName] = (trimmed, normalizedKey, skip);
-                        }
+                            if (string.IsNullOrWhiteSpace(rawName))
+                                return;
 
-                        if (!resolved.Skip && (!local.BestInSeries.TryGetValue((isPerson, resolved.NormalizedKey), out var existing) || priority < existing.Priority))
-                            local.BestInSeries[(isPerson, resolved.NormalizedKey)] = (priority, resolved.Trimmed);
-                    });
+                            if (!local.ResolveCache.TryGetValue(rawName, out var resolved))
+                            {
+                                string trimmed = rawName.Trim();
+                                string normalizedKey = NormalizeCreditKey(trimmed);
+                                bool skip = normalizedKey.Length == 0 || s_creditMerges.ContainsKey(normalizedKey) || IsCreditBlacklisted(trimmed);
+                                resolved = local.ResolveCache[rawName] = (trimmed, normalizedKey, skip);
+                            }
+
+                            if (!resolved.Skip && (!local.BestInSeries.TryGetValue((isPerson, resolved.NormalizedKey), out var existing) || priority < existing.Priority))
+                                local.BestInSeries[(isPerson, resolved.NormalizedKey)] = (priority, resolved.Trimmed);
+                        },
+                        creatorCache
+                    );
 
                     foreach (var ((isPerson, normalizedKey), (priority, trimmed)) in local.BestInSeries)
                     {
@@ -162,20 +168,55 @@ public static class CastHelper
     /// <param name="series">The series metadata to inspect.</param>
     /// <param name="tmdbSeries">Optional pre-resolved TMDB series metadata.</param>
     /// <param name="onCredit">Callback invoked with (rawName, isPerson, priority) for each credit entry.</param>
-    private static void EnumerateSeriesCredits(ISeries series, ISeries? tmdbSeries, Action<string?, bool, int> onCredit)
+    /// <param name="creatorCache">Optional cache memoizing creator title and type by <c>CreatorID</c> during bulk warm-up.</param>
+    private static void EnumerateSeriesCredits(ISeries series, ISeries? tmdbSeries, Action<string?, bool, int> onCredit, ConcurrentDictionary<object, (string Title, bool IsPerson)>? creatorCache = null)
     {
-        string? originalLanguageCode = ResolveOriginalLanguageCode(series);
+        string? originalLanguageCode = null;
+        bool originalLanguageResolved = false;
+
+        // Resolves the series' original language lazily only when a non-AniDB/non-TMDB cast entry requires dub filtering
+        bool IsDubCastLazy(ICast cast)
+        {
+            if (cast.Source == MetadataSource.AniDB || cast.Source == MetadataSource.TMDB || cast.Language is TitleLanguage.None or TitleLanguage.Unknown)
+                return false;
+
+            if (!originalLanguageResolved)
+            {
+                originalLanguageCode = ResolveOriginalLanguageCode(series);
+                originalLanguageResolved = true;
+            }
+
+            return IsDubCast(cast, originalLanguageCode);
+        }
 
         foreach (var cast in series.Cast ?? [])
-            if (cast.CreatorID != null && cast.Creator is { } creator && !IsDubCast(cast, originalLanguageCode))
-                onCredit(creator.Title, creator.Type == CreatorType.Person, GetSourcePriority(cast.Source));
+        {
+            if (cast.CreatorID is not { } creatorId || IsDubCastLazy(cast))
+                continue;
+
+            if (creatorCache != null && creatorCache.TryGetValue(creatorId, out var cachedCreator))
+            {
+                onCredit(cachedCreator.Title, cachedCreator.IsPerson, GetSourcePriority(cast.Source));
+                continue;
+            }
+
+            if (cast.Creator is not { } creator)
+                continue;
+
+            bool isPerson = creator.Type == CreatorType.Person;
+            string title = creator.Title ?? string.Empty;
+            creatorCache?.TryAdd(creatorId, (title, isPerson));
+            onCredit(title, isPerson, GetSourcePriority(cast.Source));
+        }
 
         foreach (var crew in series.Crew ?? [])
             if (crew.Creator is { } creator)
                 onCredit(creator.Title, creator.Type == CreatorType.Person, GetSourcePriority(crew.Source));
 
         var resolvedTmdb = tmdbSeries ?? (series as IShokoSeries)?.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault();
-        var networkNames = resolvedTmdb?.Networks?.Select(static network => network.Name).Where(static name => !string.IsNullOrWhiteSpace(name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var networkNames = resolvedTmdb?.Networks is { Count: > 0 } networks
+            ? networks.Select(static network => network.Name).Where(static name => !string.IsNullOrWhiteSpace(name)).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : null;
 
         foreach (var studio in series.Studios ?? [])
             if (!string.IsNullOrWhiteSpace(studio.Name) && (networkNames == null || !networkNames.Contains(studio.Name)))
