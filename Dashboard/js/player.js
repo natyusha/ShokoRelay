@@ -569,11 +569,25 @@
       await window._sr.authReady;
       syncFavouriteControls();
       playerTreeApi.showLoading();
-      const canReadConfig = canModifyServerState();
-      const [treeRawResponse, configResponse] = await Promise.all([fetch(base + "/animethemes/webm/tree"), canReadConfig ? fetchJson(configUrl) : Promise.resolve({ isOk: false })]);
-      const treePayload = treeRawResponse.ok ? await treeRawResponse.json().catch(() => null) : null;
-      if (treeRawResponse.ok && treePayload) {
-        playerTreeApi.applyPayload(treePayload);
+
+      const summaryPromise = fetch(base + "/animethemes/webm/tree?summary=true").catch(() => null);
+      const fullPromise = fetch(base + "/animethemes/webm/tree").catch(() => null);
+
+      const summaryResponse = await summaryPromise;
+      const summaryPayload = summaryResponse?.ok ? await summaryResponse.json().catch(() => null) : null;
+      if (summaryPayload) {
+        playerTreeApi.applySummaryPayload(summaryPayload);
+        if (playerModeBtn) {
+          const summaryMode = canModifyServerState() ? summaryPayload.playbackMode || "off" : localStorage.getItem("player-playback-mode") || summaryPayload.playbackMode || "off";
+          playerModeBtn.setAttribute("data-mode", summaryMode);
+          updatePlaybackTooltip(playerModeBtn);
+        }
+      }
+
+      const treeRawResponse = await fullPromise;
+      const treePayload = treeRawResponse?.ok ? await treeRawResponse.json().catch(() => null) : null;
+      if (treeRawResponse?.ok && treePayload) {
+        playerTreeApi.applyPayload(treePayload, !!summaryPayload);
 
         const savedPath = localStorage.getItem(PATH_KEY);
         if (savedPath && playerTreeApi.findItemByPath(savedPath)) {
@@ -581,15 +595,15 @@
           playFile(savedPath);
           requestAnimationFrame(() => playerTreeApi.locatePath(savedPath));
         }
-      }
-      if (playerModeBtn) {
-        const mode =
-          canReadConfig && configResponse.isOk ? unwrapConfig(getData(configResponse)).Playback.AnimeThemesWebmMode || "off" : localStorage.getItem("player-playback-mode") || treePayload?.playbackMode || "off";
-        playerModeBtn.setAttribute("data-mode", mode);
-        updatePlaybackTooltip(playerModeBtn);
+
+        if (playerModeBtn) {
+          const mode = canModifyServerState() ? treePayload.playbackMode || "off" : localStorage.getItem("player-playback-mode") || treePayload.playbackMode || "off";
+          playerModeBtn.setAttribute("data-mode", mode);
+          updatePlaybackTooltip(playerModeBtn);
+        }
       }
       syncVolumeUI();
-      playerTreeApi.startLivePolling(treeRawResponse.ok ? treeRawResponse.headers.get("ETag") || "" : "");
+      playerTreeApi.startLivePolling(treeRawResponse?.ok ? treeRawResponse.headers.get("ETag") || "" : "");
     })();
   }
   // #endregion

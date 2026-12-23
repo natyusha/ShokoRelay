@@ -10,8 +10,14 @@ public partial class AnimeThemesMapping
     /// <summary>Display group label for themes whose series are not in the local Shoko collection.</summary>
     private const string MissingCollectionLabel = "Missing from Collection";
 
-    /// <summary>Lock object synchronizing reads and writes to the AnimeThemes favourites file.</summary>
+    /// <summary>Lock object synchronizing reads and writes to the AnimeThemes favourites file and cache.</summary>
     private static readonly Lock s_favsLock = new();
+
+    /// <summary>Cached list of favourited video IDs kept in memory to avoid reading disk on every request.</summary>
+    private static List<int>? s_cachedFavouriteIds;
+
+    /// <summary>Pre-serialized JSON array of <see cref="s_cachedFavouriteIds"/>.</summary>
+    private static string s_cachedFavouriteIdsJson = "[]";
 
     /// <summary>Monotonically incremented counter tracking favourites updates for ETag generation.</summary>
     private static long s_favsVersion;
@@ -21,6 +27,15 @@ public partial class AnimeThemesMapping
 
     /// <summary>Pre-serialized JSON array of pre-sorted WebM tree items to keep Player loads instant.</summary>
     private static string? s_cachedWebmItemsJson;
+
+    /// <summary>Pre-serialized JSON fragment containing top-level summary headers and counts for instant initial Player paint.</summary>
+    private static string? s_cachedWebmSummaryCoreJson;
+
+    /// <summary>Cached combined full HTTP response JSON.</summary>
+    private static CachedTreeResponse? s_cachedFullResponse;
+
+    /// <summary>Cached combined summary HTTP response JSON.</summary>
+    private static CachedTreeResponse? s_cachedSummaryResponse;
 
     /// <summary>Mapping CSV version associated with <see cref="s_cachedWebmItemsJson"/>.</summary>
     private static long s_lastWebmMapVersion = -1;
@@ -40,7 +55,12 @@ public partial class AnimeThemesMapping
     /// <summary>Lock synchronizing rebuilds of the cached WebM tree payload.</summary>
     private static readonly Lock s_webmCacheLock = new();
 
-    /// <summary>Normalized player tree item payload pre-sorted and pre-indexed for the standalone video player.</summary>
+    /// <summary>Pre-serialized response bundle for zero-allocation conditional JSON delivery.</summary>
+    /// <param name="CacheKey">Composite version key matching items version, favourites version, and playback mode.</param>
+    /// <param name="Json">Combined raw JSON response string.</param>
+    private sealed record CachedTreeResponse(string CacheKey, string Json);
+
+    /// <summary>Normalized player tree item payload pre-sorted for the standalone video player.</summary>
     /// <param name="Group">Shoko group title or missing-collection label.</param>
     /// <param name="Series">Resolved series display title.</param>
     /// <param name="SeriesId">Shoko Series ID, or <c>0</c> if missing from collection.</param>
@@ -48,48 +68,37 @@ public partial class AnimeThemesMapping
     /// <param name="File">Unescaped display filename without extension.</param>
     /// <param name="FolderSegments">Ordered folder path segments for source-folder view.</param>
     /// <param name="FolderSortKey">Chronological and alphabetical sort key used to compute <c>folderOrder</c>.</param>
-    /// <param name="SearchIndex">Pre-computed lowercase search text stripped of zero-width formatting characters.</param>
     /// <param name="Path">Normalized filesystem path used by the streaming endpoint.</param>
     /// <param name="VideoId">AnimeThemes video identifier.</param>
     /// <param name="Tags">Active attribute tag keywords (<c>nc</c>, <c>lyrics</c>, <c>subs</c>, <c>uncen</c>, <c>nsfw</c>, <c>spoil</c>, <c>trans</c>, <c>over</c>).</param>
-    private sealed record WebmTreeItem(
-        string Group,
-        string Series,
-        int SeriesId,
-        int AnidbId,
-        string File,
-        string[] FolderSegments,
-        string FolderSortKey,
-        string SearchIndex,
-        string Path,
-        int VideoId,
-        string[] Tags
-    );
+    private sealed record WebmTreeItem(string Group, string Series, int SeriesId, int AnidbId, string File, string[] FolderSegments, string FolderSortKey, string Path, int VideoId, string[] Tags);
 
     #endregion
 
     #region Tree & Favourites
 
-    /// <summary>Returns the pre-serialized WebM player tree JSON payload alongside an ETag and <c>304 Not Modified</c> check.</summary>
+    /// <summary>Returns the pre-serialized WebM player tree response alongside an ETag and <c>304 Not Modified</c> check.</summary>
     /// <param name="refresh">When <c>true</c>, forces an immediate rebuild of cached items from disk.</param>
+    /// <param name="summary">When <c>true</c>, returns only top-level group/series and source-folder headers for instant initial Player paint.</param>
     /// <param name="matchesIfNoneMatch">Optional predicate checking whether the client's <c>If-None-Match</c> header matches the active ETag.</param>
-    /// <returns>A tuple describing whether the client copy matched, the active ETag, and the serialized JSON response string.</returns>
-    public (bool NotModified, string ETag, string? JsonPayload) GetWebmTreeJson(bool refresh = false, Func<string, bool>? matchesIfNoneMatch = null)
+    /// <returns>A tuple describing whether the client copy matched, the active ETag, and the raw JSON payload.</returns>
+    public (bool NotModified, string ETag, string? JsonPayload) GetWebmTreeResponse(bool refresh = false, bool summary = false, Func<string, bool>? matchesIfNoneMatch = null)
     {
         var currentSettings = Settings;
         long mapVersion = MappingVersion;
         long webmVersion = WebmCacheVersion;
         long blueprintVersion = VfsShared.BlueprintVersion;
-        long favsVersion = Volatile.Read(ref s_favsVersion);
         long nowTicks = Environment.TickCount64;
         string playbackMode = currentSettings.Playback.AnimeThemesWebmMode;
         string? cachedItemsJson = null;
+        string? cachedSummaryCoreJson = null;
         long cachedTreeVersion = 0;
 
         if (!refresh)
             lock (s_webmCacheLock)
                 if (
                     s_cachedWebmItemsJson != null
+                    && s_cachedWebmSummaryCoreJson != null
                     && ReferenceEquals(s_lastWebmSettings, currentSettings)
                     && s_lastWebmMapVersion == mapVersion
                     && s_lastWebmCacheVersion == webmVersion
@@ -98,12 +107,13 @@ public partial class AnimeThemesMapping
                 )
                 {
                     cachedItemsJson = s_cachedWebmItemsJson;
+                    cachedSummaryCoreJson = s_cachedWebmSummaryCoreJson;
                     cachedTreeVersion = s_cachedWebmVersion;
                 }
 
         if (cachedItemsJson == null)
         {
-            string builtItemsJson = BuildWebmTreeItemsJson(
+            var (builtItemsJson, builtSummaryCoreJson) = BuildWebmTreePayloads(
                 Path.Combine(configProvider.ConfigDirectory, ShokoRelayConstants.FileAtMapping),
                 Path.Combine(configProvider.CacheDirectory, ShokoRelayConstants.FileAtWebmCache)
             );
@@ -113,6 +123,9 @@ public partial class AnimeThemesMapping
                 if (!string.Equals(s_cachedWebmItemsJson, builtItemsJson, StringComparison.Ordinal))
                 {
                     s_cachedWebmItemsJson = builtItemsJson;
+                    s_cachedWebmSummaryCoreJson = builtSummaryCoreJson;
+                    s_cachedFullResponse = null;
+                    s_cachedSummaryResponse = null;
                     s_cachedWebmVersion++;
                 }
 
@@ -122,28 +135,51 @@ public partial class AnimeThemesMapping
                 s_lastWebmBlueprintVersion = blueprintVersion;
                 s_cachedWebmTicks = Environment.TickCount64;
                 cachedItemsJson = s_cachedWebmItemsJson;
+                cachedSummaryCoreJson = s_cachedWebmSummaryCoreJson;
                 cachedTreeVersion = s_cachedWebmVersion;
             }
         }
 
-        string etag = $"\"wt{cachedTreeVersion}-fav{favsVersion}-{playbackMode}\"";
+        var (favsVersion, favsJson) = GetFavouriteIdsSnapshot();
+        string etag = $"\"wt{(summary ? "-s" : "")}{cachedTreeVersion}-fav{favsVersion}-{playbackMode}\"";
         if (!refresh && matchesIfNoneMatch?.Invoke(etag) == true)
             return (true, etag, null);
 
-        string responseJson = $"{{\"items\":{cachedItemsJson},\"favourites\":{JsonSerializer.Serialize(GetFavouriteIds())},\"playbackMode\":{JsonSerializer.Serialize(playbackMode)}}}";
-        return (false, etag, responseJson);
+        string cacheKey = $"{(summary ? "s" : "f")}:{cachedTreeVersion}:{favsVersion}:{playbackMode}";
+        lock (s_webmCacheLock)
+        {
+            var cachedResponse = summary ? s_cachedSummaryResponse : s_cachedFullResponse;
+            if (cachedResponse != null && string.Equals(cachedResponse.CacheKey, cacheKey, StringComparison.Ordinal))
+                return (false, etag, cachedResponse.Json);
+
+            string playbackModeJson = JsonSerializer.Serialize(playbackMode);
+            string responseJson = summary
+                ? $"{{{cachedSummaryCoreJson},\"favourites\":{favsJson},\"playbackMode\":{playbackModeJson}}}"
+                : $"{{\"items\":{cachedItemsJson},\"favourites\":{favsJson},\"playbackMode\":{playbackModeJson}}}";
+
+            var createdResponse = new CachedTreeResponse(cacheKey, responseJson);
+            if (summary)
+                s_cachedSummaryResponse = createdResponse;
+            else
+                s_cachedFullResponse = createdResponse;
+
+            return (false, etag, createdResponse.Json);
+        }
     }
 
-    /// <summary>Reads the list of favourited AnimeThemes video IDs from disk under synchronization.</summary>
-    /// <returns>The list of favourited video IDs.</returns>
+    /// <summary>Reads the cached list of favourited AnimeThemes video IDs under synchronization.</summary>
+    /// <returns>A copy of the favourited video IDs list.</returns>
     public List<int> GetFavouriteIds()
     {
         string path = Path.Combine(configProvider.ConfigDirectory, ShokoRelayConstants.FileAtFavs);
         lock (s_favsLock)
-            return ReadFavouriteIdsUnlocked(path);
+        {
+            EnsureFavouritesLoadedUnlocked(path);
+            return [.. s_cachedFavouriteIds!];
+        }
     }
 
-    /// <summary>Toggles a <paramref name="videoId"/> in <see cref="ShokoRelayConstants.FileAtFavs"/> and bumps the favourites ETag version.</summary>
+    /// <summary>Toggles a <paramref name="videoId"/> in <see cref="ShokoRelayConstants.FileAtFavs"/>, updates the in-memory cache, and bumps the favourites ETag version.</summary>
     /// <param name="videoId">The AnimeThemes video ID to toggle.</param>
     /// <returns><c>true</c> if the video is now favourited; otherwise, <c>false</c>.</returns>
     public bool ToggleFavourite(int videoId)
@@ -151,12 +187,16 @@ public partial class AnimeThemesMapping
         string path = Path.Combine(configProvider.ConfigDirectory, ShokoRelayConstants.FileAtFavs);
         lock (s_favsLock)
         {
-            var ids = new HashSet<int>(ReadFavouriteIdsUnlocked(path));
+            EnsureFavouritesLoadedUnlocked(path);
+            var ids = new HashSet<int>(s_cachedFavouriteIds!);
             bool added = ids.Add(videoId);
             if (!added)
                 ids.Remove(videoId);
 
-            VfsShared.WriteLinesAtomic(path, ids.Order().Select(static id => id.ToString()));
+            var sortedIds = ids.Order().ToList();
+            VfsShared.WriteLinesAtomic(path, sortedIds.Select(static id => id.ToString()));
+            s_cachedFavouriteIds = sortedIds;
+            s_cachedFavouriteIdsJson = JsonSerializer.Serialize(sortedIds);
             Interlocked.Increment(ref s_favsVersion);
             return added;
         }
@@ -166,11 +206,11 @@ public partial class AnimeThemesMapping
 
     #region Player Tree Helpers
 
-    /// <summary>Parses the AnimeThemes mapping CSV and WebM cache, appends unmapped local files, and returns the pre-sorted serialized JSON array.</summary>
+    /// <summary>Parses the AnimeThemes mapping CSV and WebM cache, appends unmapped local files, and returns pre-serialized full and summary JSON payloads.</summary>
     /// <param name="mapPath">Absolute path to the mapping CSV.</param>
     /// <param name="cachePath">Absolute path to the WebM cache file.</param>
-    /// <returns>The serialized JSON array string for player items.</returns>
-    private string BuildWebmTreeItemsJson(string mapPath, string cachePath)
+    /// <returns>A tuple containing the full items JSON array and summary core JSON properties fragment.</returns>
+    private (string ItemsJson, string SummaryCoreJson) BuildWebmTreePayloads(string mapPath, string cachePath)
     {
         var items = new List<WebmTreeItem>();
         var seriesTitleCache = new Dictionary<int, (string GroupTitle, string SeriesTitle, int AniDbId)>();
@@ -248,17 +288,59 @@ public partial class AnimeThemesMapping
         if (entries.Count > 0)
             AppendMissingMappingWebms(entries, items);
 
-        // Pre-compute integer folder-sort indices so the browser can sort or pre-sort without receiving long FolderSortKey strings
-        var folderRanks = new Dictionary<WebmTreeItem, int>(items.Count);
-        int folderRank = 0;
-        foreach (var folderItem in items.OrderBy(static item => item.FolderSortKey, StringComparer.Ordinal))
-            folderRanks[folderItem] = folderRank++;
+        // Pre-compute integer folder-sort indices and ordered source-folder roots so the browser avoids receiving long FolderSortKey strings
+        var folderSortedItems = items.OrderBy(static item => item.FolderSortKey, StringComparer.Ordinal).ToList();
+        var folderRanks = new Dictionary<WebmTreeItem, int>(folderSortedItems.Count);
+        var folderRoots = new List<string>();
+        var seenFolderRoots = new HashSet<string>(StringComparer.Ordinal);
+        for (int rankIndex = 0; rankIndex < folderSortedItems.Count; rankIndex++)
+        {
+            var folderItem = folderSortedItems[rankIndex];
+            folderRanks[folderItem] = rankIndex;
+            if (folderItem.FolderSegments.Length > 0 && seenFolderRoots.Add(folderItem.FolderSegments[0]))
+                folderRoots.Add(folderItem.FolderSegments[0]);
+        }
 
-        var projectedItems = items
+        var orderedItems = items
             .OrderBy(static item => item.Group == MissingCollectionLabel ? 0 : 1)
             .ThenBy(static item => item.Group, StringComparer.OrdinalIgnoreCase)
             .ThenBy(static item => item.Series, StringComparer.OrdinalIgnoreCase)
             .ThenBy(static item => item.File, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        // Build compact top-level summary headers matching player-tree.js's multi-series group collapsing rules
+        var groupSeriesMap = new Dictionary<string, string>(StringComparer.Ordinal);
+        var multiSeriesGroups = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in orderedItems)
+        {
+            if (!groupSeriesMap.TryGetValue(item.Group, out string? existingSeries))
+                groupSeriesMap[item.Group] = item.Series;
+            else if (!string.Equals(existingSeries, item.Series, StringComparison.Ordinal))
+                multiSeriesGroups.Add(item.Group);
+        }
+
+        var summaryGroups = new List<object>();
+        var seenTopFolders = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in orderedItems)
+        {
+            bool isGroupFolder = multiSeriesGroups.Contains(item.Group) || string.Equals(item.Group, MissingCollectionLabel, StringComparison.Ordinal);
+            string topName = isGroupFolder ? item.Group : item.Series;
+            if (!seenTopFolders.Add(topName))
+                continue;
+
+            summaryGroups.Add(
+                new
+                {
+                    name = topName,
+                    isMissing = string.Equals(item.Group, MissingCollectionLabel, StringComparison.Ordinal),
+                    isSeries = !isGroupFolder,
+                    seriesId = !isGroupFolder ? item.SeriesId : 0,
+                    anidbId = !isGroupFolder ? item.AnidbId : 0,
+                }
+            );
+        }
+
+        var projectedItems = orderedItems
             .Select(item => new
             {
                 group = item.Group,
@@ -268,14 +350,15 @@ public partial class AnimeThemesMapping
                 file = item.File,
                 folderSegments = item.FolderSegments,
                 folderOrder = folderRanks[item],
-                searchIndex = item.SearchIndex,
                 path = item.Path,
                 videoId = item.VideoId,
                 tags = item.Tags,
             })
             .ToList();
 
-        return JsonSerializer.Serialize(projectedItems);
+        string itemsJson = JsonSerializer.Serialize(projectedItems);
+        string summaryCoreJson = $"\"groups\":{JsonSerializer.Serialize(summaryGroups)},\"folderRoots\":{JsonSerializer.Serialize(folderRoots)},\"totalCount\":{orderedItems.Count}";
+        return (itemsJson, summaryCoreJson);
     }
 
     /// <summary>Resolves the Shoko Series ID from the path segments of a cached VFS WebM entry.</summary>
@@ -306,7 +389,7 @@ public partial class AnimeThemesMapping
         return null;
     }
 
-    /// <summary>Constructs a pre-indexed player tree item including normalized tags, folder path segments, and search text.</summary>
+    /// <summary>Constructs a pre-sorted player tree item including normalized tags and folder path segments.</summary>
     /// <param name="group">Shoko group title or missing-collection label.</param>
     /// <param name="series">Resolved series display title.</param>
     /// <param name="seriesId">Shoko Series ID, or <c>0</c> when missing.</param>
@@ -364,10 +447,6 @@ public partial class AnimeThemesMapping
             )
             + "/"
             + file.ToLowerInvariant();
-        string searchIndex = $"{group} {series} {file} {relPath ?? ""}"
-            .ToLowerInvariant()
-            .Replace(TextHelper.ZeroWidthSpace, "", StringComparison.Ordinal)
-            .Replace(TextHelper.HairSpace, "", StringComparison.Ordinal);
 
         var tags = new List<string>(8);
         if (nc)
@@ -387,7 +466,7 @@ public partial class AnimeThemesMapping
         if (over)
             tags.Add("over");
 
-        return new WebmTreeItem(group, series, seriesId, anidbId, file, folderSegments, folderSortKey, searchIndex, path, videoId, [.. tags]);
+        return new WebmTreeItem(group, series, seriesId, anidbId, file, folderSegments, folderSortKey, path, videoId, [.. tags]);
     }
 
     /// <summary>Appends physically present WebM files from the AnimeThemes mapping CSV whose series are missing or have no active videos in Shoko.</summary>
@@ -458,6 +537,29 @@ public partial class AnimeThemesMapping
         {
             logger.LogWarning(exception, "AnimeThemes Player: Failed to append missing themes to tree");
         }
+    }
+
+    /// <summary>Returns the current favourites version and pre-serialized JSON array without touching disk once loaded.</summary>
+    /// <returns>A tuple containing the monotonic favourites version and JSON array string.</returns>
+    private (long Version, string Json) GetFavouriteIdsSnapshot()
+    {
+        string path = Path.Combine(configProvider.ConfigDirectory, ShokoRelayConstants.FileAtFavs);
+        lock (s_favsLock)
+        {
+            EnsureFavouritesLoadedUnlocked(path);
+            return (Volatile.Read(ref s_favsVersion), s_cachedFavouriteIdsJson);
+        }
+    }
+
+    /// <summary>Loads favourited video IDs into memory once; caller must hold <see cref="s_favsLock"/>.</summary>
+    /// <param name="path">Absolute path to the favourites CSV file.</param>
+    private static void EnsureFavouritesLoadedUnlocked(string path)
+    {
+        if (s_cachedFavouriteIds != null)
+            return;
+
+        s_cachedFavouriteIds = ReadFavouriteIdsUnlocked(path);
+        s_cachedFavouriteIdsJson = JsonSerializer.Serialize(s_cachedFavouriteIds);
     }
 
     /// <summary>Reads favourited video IDs from disk; caller must hold <see cref="s_favsLock"/>.</summary>

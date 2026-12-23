@@ -520,7 +520,8 @@ POST   /animethemes/vfs/import                                   -> ImportAnimeT
 ### WebM (Player Support & Download)
 
 ```
-GET    /animethemes/webm/tree?refresh={true|false}               -> AnimeThemesWebmTree
+GET    /animethemes/webm/tree                                    -> AnimeThemesWebmTree
+       [?refresh={true|false}&summary={true|false}]
 GET    /animethemes/webm/stream?path={path}                      -> AnimeThemesWebmStream
 HEAD   /animethemes/webm/stream?path={path}                      -> AnimeThemesWebmStream
 GET    /animethemes/webm/favourites                              -> GetAnimeThemesFavourites
@@ -530,9 +531,10 @@ POST   /animethemes/webm/download                                -> DownloadAnim
 ```
 
 - `AnimeThemesWebmTree` returns the pre-sorted, pre-indexed hierarchical tree (`items`), inlined `favourites`, and the configured `playbackMode`.
-  - Each item includes `tags`, `folderSegments`, `folderOrder`, `searchIndex`, `path`, and `videoId`.
+  - Each item includes `tags`, `folderSegments`, `folderOrder`, `path`, and `videoId` (text search indexing is computed lazily on the client to shrink payload size).
+  - `summary`: (default false) set to true to return only compact top-level `groups`, `folderRoots`, `totalCount`, `favourites`, and `playbackMode` for instant initial Player paint.
   - `refresh`: (default false) set to true to force an immediate rebuild of cached items and unmapped local `.webm` files.
-  - Employs single-pass in-memory dictionary and pre-serialized JSON caching to avoid redundant disk I/O on large mapping catalogs.
+  - Caches pre-serialized JSON and in-memory favourites to avoid redundant disk I/O and allocation overhead.
   - Differentiates deterministically between TV and Movie VFS structures.
   - When `Advanced.RequireAuth` is set to `Allow Player Access`, this unauthenticated response includes full server filesystem paths (`path`) for streaming.
   - Returns an `ETag` header and responds with `304 Not Modified` when `If-None-Match` matches (ignored when `refresh=true`).

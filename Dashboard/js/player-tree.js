@@ -40,8 +40,12 @@
 
     /** @type {Object[]} The pre-sorted list of WebM themes from the server. */
     let webmTreeData = [];
-    /** @type {Object[]} Pre-sorted copy ordered by folderOrder for zero-sort source-folder filtering. */
-    let webmTreeDataByFolder = [];
+    /** @type {Object[]|null} Lazily sorted copy ordered by folderOrder for Source Folder view. */
+    let webmTreeDataByFolder = null;
+    /** @type {boolean} Tracks whether the full theme item list has finished hydrating. */
+    let isFullLoaded = false;
+    /** @type {Set<string>} Folder names clicked before the full item payload finished loading. */
+    const pendingExpandFolders = new Set();
     /** @type {Set<string>|null} Cached multi-series group set for the full unfiltered theme list. */
     let cachedMultiSeriesGroups = null;
     /** @type {Object|null} Cached unfiltered hierarchy root for standard Collected Series view. */
@@ -54,7 +58,7 @@
     let useFolderView = localStorage.getItem("player-folder-view") === "true";
     /** @type {WeakMap<HTMLDetailsElement, {node: Object, autoExpand: boolean}>} Tracks lazy folder node data for delegated toggle rendering. */
     const folderNodeData = new WeakMap();
-    /** @type {{render: Function, flush: Function}} Shared progressive chunked renderer for the player tree. */
+    /** @type {{render: Function, flush: Function, flushUntil: Function}} Shared progressive chunked renderer for the player tree. */
     const treeRenderer = createChunkedTreeRenderer(playerTree);
 
     // #region Helpers
@@ -94,13 +98,27 @@
       useFolderView ? item.folderSegments : multiSeriesGroups.has(item.group) || item.group === MISSING_LABEL ? [item.group, item.series] : [item.series];
 
     /**
-     * Stores the server theme list, builds its folder-ordered copy, and resets cached unfiltered hierarchy trees.
+     * Returns the theme list sorted by folderOrder, building the sorted copy lazily on first use.
+     * @returns {Object[]} The folder-ordered theme entries.
+     */
+    const getFolderSortedItems = () => (webmTreeDataByFolder ??= [...webmTreeData].sort((left, right) => left.folderOrder - right.folderOrder));
+
+    /**
+     * Builds and caches a normalized lowercase search index lazily on first text search.
+     * @param {Object} item - The theme entry to index.
+     * @returns {string} Cached lowercase search text stripped of zero-width formatting characters.
+     */
+    const getItemSearchIndex = (item) => (item._searchIndex ??= `${item.group} ${item.series} ${item.file} ${(item.folderSegments || []).join(" ")}`.toLowerCase().replace(/\u200B|\u200A/g, ""));
+
+    /**
+     * Stores the server theme list and resets cached sorted copies and unfiltered hierarchy trees.
      * @param {Object[]} items - Theme entries returned by /animethemes/webm/tree.
      * @returns {void}
      */
     const setWebmTreeItems = (items) => {
       webmTreeData = items || [];
-      webmTreeDataByFolder = [...webmTreeData].sort((left, right) => left.folderOrder - right.folderOrder);
+      webmTreeDataByFolder = null;
+      isFullLoaded = true;
       cachedMultiSeriesGroups = getMultiSeriesGroups(webmTreeData);
       cachedSeriesRootNode = null;
       cachedFolderRootNode = null;
@@ -111,8 +129,9 @@
      * @returns {Object[]} The filtered and view-ordered list of theme entries.
      */
     const getFilteredItems = () => {
+      if (!isFullLoaded) return [];
       const rawFilter = (uiFilter?.value || "").toLowerCase().trim();
-      const sourceItems = useFolderView ? webmTreeDataByFolder : webmTreeData;
+      const sourceItems = useFolderView ? getFolderSortedItems() : webmTreeData;
       if (!rawFilter) return sourceItems;
 
       const words = rawFilter.split(/\s+/).filter(Boolean);
@@ -130,7 +149,7 @@
         if (isFavQuery && (!item.videoId || !favourites.has(item.videoId))) return false;
         const tags = item.tags || [];
         if (tagExclusions.some((tag) => tags.includes(tag)) || tagInclusions.some((tag) => !tags.includes(tag))) return false;
-        return searchTerms.every((word) => item.searchIndex.includes(word));
+        return searchTerms.every((word) => getItemSearchIndex(item).includes(word));
       });
     };
 
@@ -175,7 +194,14 @@
     function expandFolderDetails(details) {
       if (!details || details.dataset.rendered) return;
       const entry = folderNodeData.get(details);
-      if (!entry) return;
+      if (!entry || !isFullLoaded) {
+        if (!isFullLoaded && details.dataset.name) {
+          pendingExpandFolders.add(details.dataset.name);
+          const list = details.querySelector(":scope > ul");
+          if (list && !list.firstChild) list.innerHTML = '<li><div class="placeholder">Loading...</div></li>';
+        }
+        return;
+      }
 
       details.dataset.rendered = "true";
       const list = details.querySelector(":scope > ul");
@@ -280,6 +306,23 @@
     }
 
     /**
+     * Renders lightweight top-level folders immediately from /animethemes/webm/tree?summary=true while the full item list hydrates in parallel.
+     * @param {Object} summaryPayload - Parsed JSON summary response.
+     * @returns {void}
+     */
+    function applySummaryPayload(summaryPayload) {
+      if (!playerTree || !summaryPayload || isFullLoaded) return;
+      favourites = new Set(summaryPayload.favourites || []);
+      const topEntries = useFolderView
+        ? (summaryPayload.folderRoots || []).map((folderName) => ({ folderName, childNode: { folders: new Map(), files: [], isSeries: false, isMissing: false } }))
+        : (summaryPayload.groups || []).map((group) => ({ folderName: group.name, childNode: { ...group, folders: new Map(), files: [] } }));
+
+      treeRenderer.render(topEntries, (entry) => createPlayerFolderItem(entry.folderName, entry.childNode, false), {
+        emptyHtml: '<div class="placeholder">No webm themes found. Click the "Generate" button under the "AnimeThemes: VFS" section of the dashboard to build your virtual folders.</div>',
+      });
+    }
+
+    /**
      * Constructs the hierarchical DOM for the theme list progressively using cached hierarchies, template cloning, and delegated handlers.
      * @param {Object[]} items - The filtered list of theme entries.
      * @returns {void}
@@ -287,7 +330,7 @@
     function renderTree(items) {
       if (!playerTree) return;
       const hasFilter = !!uiFilter?.value.trim();
-      const isUnfilteredSource = !hasFilter && items === (useFolderView ? webmTreeDataByFolder : webmTreeData);
+      const isUnfilteredSource = !hasFilter && items === (useFolderView ? getFolderSortedItems() : webmTreeData);
       const autoExpand = hasFilter && items.length <= 500;
 
       const rootNode = isUnfilteredSource
@@ -323,6 +366,10 @@
      */
     function applyPayload(treePayload, preserveState = false) {
       const treeState = preserveState ? captureTreeState(playerTree, "details[open]", (details) => details.dataset.name) : null;
+      if (treeState && pendingExpandFolders.size > 0) {
+        pendingExpandFolders.forEach((folderName) => treeState.openKeys.add(folderName));
+        pendingExpandFolders.clear();
+      }
       favourites = new Set(treePayload?.favourites || []);
       setWebmTreeItems(treePayload?.items || []);
       renderTree(getFilteredItems());
@@ -338,17 +385,18 @@
      * @returns {void}
      */
     function locatePath(targetPath) {
-      if (!targetPath || !playerTree) return;
+      if (!targetPath || !playerTree || !isFullLoaded) return;
       const currentItem = findItemByPath(targetPath);
       if (!currentItem) return;
 
-      treeRenderer.flush();
       playerTree.querySelectorAll("details[open]").forEach((details) => (details.open = false));
       const filteredItems = getFilteredItems();
       const multiSeriesGroups = useFolderView ? null : !uiFilter?.value.trim() && filteredItems === webmTreeData ? cachedMultiSeriesGroups : getMultiSeriesGroups(filteredItems);
+      const segments = getItemPathSegments(currentItem, multiSeriesGroups);
+      if (segments.length > 0) treeRenderer.flushUntil((entry) => entry.folderName === segments[0]);
 
       let currentScope = playerTree;
-      getItemPathSegments(currentItem, multiSeriesGroups).forEach((segment) => {
+      segments.forEach((segment) => {
         const details = [...currentScope.querySelectorAll(":scope > ul > li > details")].find(
           (detailsElement) => (detailsElement.dataset.name || detailsElement.querySelector(":scope > summary .vfs-title")?.textContent || "") === segment,
         );
@@ -444,6 +492,7 @@
       findItemByPath,
       isFavourite: (videoId) => favourites.has(videoId),
       showLoading,
+      applySummaryPayload,
       applyPayload,
       locatePath,
       setActivePath,

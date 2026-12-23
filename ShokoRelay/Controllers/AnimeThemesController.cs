@@ -251,12 +251,13 @@ public class AnimeThemesController(
     /// <summary>Returns the pre-sorted, pre-indexed tree of WebM files and favourites for the standalone player.</summary>
     /// <remarks>Restricted-tag visibility (<c>IUser.IsAllowedToSee</c>) is intentionally not enforced here so <see cref="AllowPlayerAccessAttribute"/> remains usable without a user session.</remarks>
     /// <param name="refresh">When <c>true</c>, forces an immediate rescan of cached items and local unmapped WebM files.</param>
-    /// <returns>A JSON object containing the sorted theme list, favourites, and configured playback mode.</returns>
+    /// <param name="summary">When <c>true</c>, returns only top-level group/series and source-folder headers for instant initial Player paint.</param>
+    /// <returns>A JSON object containing the sorted theme list (or summary headers), favourites, and configured playback mode.</returns>
     [AllowPlayerAccess]
     [HttpGet("animethemes/webm/tree")]
-    public IActionResult AnimeThemesWebmTree([FromQuery] bool refresh = false)
+    public IActionResult AnimeThemesWebmTree([FromQuery] bool refresh = false, [FromQuery] bool summary = false)
     {
-        var (_, etag, jsonPayload) = animeThemesMapping.GetWebmTreeJson(refresh, MatchesIfNoneMatch);
+        var (_, etag, jsonPayload) = animeThemesMapping.GetWebmTreeResponse(refresh, summary, MatchesIfNoneMatch);
         return OkConditionalJson(etag, jsonPayload, refresh);
     }
 

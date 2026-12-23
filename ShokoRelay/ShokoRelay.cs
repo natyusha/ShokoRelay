@@ -266,7 +266,8 @@ public class ShokoRelay : BackgroundService
                         long vfsTreeWarmMs = stepStopwatch.ElapsedMilliseconds;
 
                         stepStopwatch.Restart();
-                        _atMapping.GetWebmTreeJson();
+                        _atMapping.GetWebmTreeResponse(summary: false);
+                        _atMapping.GetWebmTreeResponse(summary: true);
                         long playerTreeWarmMs = stepStopwatch.ElapsedMilliseconds;
 
                         stepStopwatch.Restart();

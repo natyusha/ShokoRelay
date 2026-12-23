@@ -174,7 +174,7 @@
   /**
    * Creates a progressive animation-frame chunked renderer for large top-level trees with cancellation and synchronous flush support.
    * @param {HTMLElement|null} treeElement - The root #tree container element.
-   * @returns {{render: Function, flush: Function}} Renderer controller with render() and flush() methods.
+   * @returns {{render: Function, flush: Function, flushUntil: Function}} Renderer controller with render(), flush(), and flushUntil() methods.
    */
   window._sr.createChunkedTreeRenderer = (treeElement) => {
     let activeGen = 0;
@@ -277,7 +277,31 @@
       finishCallback?.(completedUl);
     };
 
-    return { render, flush };
+    /**
+     * Synchronously appends pending progressive rows until predicate returns true for an item (flushing through 20 rows past the match).
+     * @param {Function} predicate - Match function evaluated against each pending item.
+     * @returns {void}
+     */
+    const flushUntil = (predicate) => {
+      if (!activeRootUl || !pendingCreateItem || pendingItems.length === 0) return;
+      const matchIndex = pendingItems.findIndex(predicate);
+      if (matchIndex < 0) return;
+
+      const count = Math.min(pendingItems.length, matchIndex + 20);
+      const fragment = document.createDocumentFragment();
+      for (let index = 0; index < count; index++) fragment.appendChild(pendingCreateItem(pendingItems[index]));
+      pendingItems.splice(0, count);
+      activeRootUl.appendChild(fragment);
+
+      if (pendingItems.length === 0) {
+        const completedUl = activeRootUl;
+        const finishCallback = pendingOnComplete;
+        resetRender();
+        finishCallback?.(completedUl);
+      }
+    };
+
+    return { render, flush, flushUntil };
   };
 
   /**
