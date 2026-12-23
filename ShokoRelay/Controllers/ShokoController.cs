@@ -286,13 +286,14 @@ public class ShokoController(
         return Content(TagHelper.BuildTagReport(MetadataService), "text/csv; charset=utf-8");
     }
 
-    /// <summary>Generates a CSV report of all credits and studios across Shoko series after applying default credit overrides.</summary>
+    /// <summary>Generates a CSV report of credits across Shoko series after applying default credit overrides.</summary>
+    /// <param name="type">Credit bucket filter: <c>All</c> (follows configured settings), <c>Cast</c>, <c>Crew</c>, or <c>Companies</c> (bucket reports ignore settings).</param>
     /// <returns>A plain-text CSV report listing source, credit, and series count.</returns>
     [HttpGet("reports/credits")]
-    public IActionResult GetCreditReport()
+    public IActionResult GetCreditReport([FromQuery] CreditReportType type = CreditReportType.All)
     {
         Response.Headers.ContentDisposition = $"inline; filename=\"{ShokoRelayConstants.FileCreditsReport}\"";
-        return Content(CastHelper.BuildCreditReport(MetadataService), "text/csv; charset=utf-8");
+        return Content(CastHelper.BuildCreditReport(MetadataService, type), "text/csv; charset=utf-8");
     }
 
     #endregion

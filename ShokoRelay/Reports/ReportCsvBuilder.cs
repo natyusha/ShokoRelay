@@ -13,6 +13,7 @@ namespace ShokoRelay.Reports;
 /// <param name="formatDisplayName">Optional formatting function for display names (e.g., TitleCase).</param>
 /// <param name="cleanRaw">Optional pre-cleaning function applied before normalization (e.g., stripping moderator notes).</param>
 /// <param name="allowSamePrimaryMerge">True to allow distinct primary-source (AniDB) entries sharing a normalized key to merge; false to keep unconfigured AniDB entries separate.</param>
+/// <param name="headerSuffix">Optional suffix appended inside the CSV header banner after <c>Report</c> (e.g., <c>(Type = All)</c>).</param>
 internal sealed class ReportCsvBuilder(
     string title,
     string columnName,
@@ -21,7 +22,8 @@ internal sealed class ReportCsvBuilder(
     IReadOnlySet<string> blacklist,
     Func<string, string>? formatDisplayName = null,
     Func<string, string>? cleanRaw = null,
-    bool allowSamePrimaryMerge = true
+    bool allowSamePrimaryMerge = true,
+    string? headerSuffix = null
 )
 {
     /// <summary>Delegate for recording a single candidate item from a series into the report builder.</summary>
@@ -239,7 +241,7 @@ internal sealed class ReportCsvBuilder(
         }
 
         var stringBuilder = new StringBuilder();
-        stringBuilder.AppendLine($"## {title} Report ##").AppendLine();
+        stringBuilder.AppendLine($"## {title} Report{(string.IsNullOrEmpty(headerSuffix) ? string.Empty : $" {headerSuffix}")} ##").AppendLine();
         stringBuilder.AppendLine($"#source,{columnName},count");
 
         foreach (var (_, _, _, line) in rows.OrderBy(row => row.SourceOrder).ThenByDescending(row => row.Count).ThenBy(row => row.Name, StringComparer.OrdinalIgnoreCase))
