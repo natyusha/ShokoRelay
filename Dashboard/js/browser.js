@@ -18,6 +18,7 @@
     createChunkedTreeRenderer,
     captureTreeState,
     restoreTreeState,
+    scrollToTreeElement,
     initLiveTreePolling,
     TOAST_MS,
   } = window._sr;
@@ -399,13 +400,13 @@
   }
 
   /**
-   * Switches tabs if needed, clears blocking filters, expands the target series node, and scrolls it smoothly into view.
+   * Switches tabs if needed, clears blocking filters, expands the target series node, and scrolls it into view.
    * @param {number|null} targetSeriesId - The Shoko Series ID to locate.
    * @param {number|null} targetAnidbId - The fallback AniDB ID to locate.
-   * @returns {Promise<void>}
+   * @returns {Promise<boolean>} True if the target series was located and expanded; otherwise false.
    */
   async function locateSeriesInTree(targetSeriesId, targetAnidbId) {
-    if (!vfsTree || (!targetSeriesId && !targetAnidbId)) return;
+    if (!vfsTree || (!targetSeriesId && !targetAnidbId)) return false;
 
     /**
      * Checks whether a series matches the requested target Shoko Series ID or AniDB ID.
@@ -418,7 +419,7 @@
       const targetRoot = displayRoots.find((rootItem) => rootItem.series.some(matchesTarget));
       if (!targetRoot) {
         showToast("VFS Browser: Series not found in current VFS blueprint.", "warning", TOAST_MS);
-        return;
+        return false;
       }
       activeTabName = targetRoot.name;
       localStorage.setItem(TABS_KEY, activeTabName);
@@ -434,7 +435,7 @@
     const targetSeries = activeItems.find(matchesTarget);
     if (!targetSeries) {
       showToast("VFS Browser: Series not found in current VFS blueprint.", "warning", TOAST_MS);
-      return;
+      return false;
     }
 
     const targetIndex = activeItems.indexOf(targetSeries);
@@ -442,11 +443,12 @@
 
     const selector = targetSeriesId ? `details[data-series-id="${targetSeriesId}"]` : `details[data-anidb-id="${targetAnidbId}"]`;
     const details = vfsTree.querySelector(selector);
-    if (!details) return;
+    if (!details) return false;
 
     details.open = true;
     await loadAndRenderSeriesDetails(details);
-    details.querySelector("summary")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    scrollToTreeElement(details.querySelector("summary"));
+    return true;
   }
 
   /**
@@ -470,16 +472,16 @@
       return;
     }
 
-    renderActiveRoot();
-    if (treeState) restoreTreeState(vfsTree, treeState, treeRenderer.flush, (seriesId) => vfsTree?.querySelector(`details[data-series-id="${seriesId}"]`), loadAndRenderSeriesDetails);
-
     if (pendingJumpSeriesId || pendingJumpAnidbId) {
       const targetSeriesId = pendingJumpSeriesId;
       const targetAnidbId = pendingJumpAnidbId;
       pendingJumpSeriesId = null;
       pendingJumpAnidbId = null;
-      await locateSeriesInTree(targetSeriesId, targetAnidbId);
+      if (await locateSeriesInTree(targetSeriesId, targetAnidbId)) return;
     }
+
+    renderActiveRoot();
+    if (treeState) restoreTreeState(vfsTree, treeState, treeRenderer.flush, (seriesId) => vfsTree?.querySelector(`details[data-series-id="${seriesId}"]`), loadAndRenderSeriesDetails);
   }
 
   let livePoller = null;

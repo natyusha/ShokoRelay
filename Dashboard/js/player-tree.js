@@ -17,6 +17,7 @@
     createChunkedTreeRenderer,
     captureTreeState,
     restoreTreeState,
+    scrollToTreeElement,
     initLiveTreePolling,
   } = window._sr;
 
@@ -389,8 +390,17 @@
       const currentItem = findItemByPath(targetPath);
       if (!currentItem) return;
 
+      let filteredItems = getFilteredItems();
+      if (!filteredItems.some((item) => item.path === targetPath)) {
+        if (uiFilter && uiFilter.value) {
+          uiFilter.value = "";
+          if (uiFilterClear) uiFilterClear.hidden = true;
+        }
+        filteredItems = getFilteredItems();
+        renderTree(filteredItems);
+      }
+
       playerTree.querySelectorAll("details[open]").forEach((details) => (details.open = false));
-      const filteredItems = getFilteredItems();
       const multiSeriesGroups = useFolderView ? null : !uiFilter?.value.trim() && filteredItems === webmTreeData ? cachedMultiSeriesGroups : getMultiSeriesGroups(filteredItems);
       const segments = getItemPathSegments(currentItem, multiSeriesGroups);
       if (segments.length > 0) treeRenderer.flushUntil((entry) => entry.folderName === segments[0]);
@@ -410,7 +420,7 @@
       const leaf = playerTree.querySelector(`.leaf[data-path="${CSS.escape(targetPath)}"]`);
       if (leaf) {
         setActivePath(targetPath);
-        leaf.scrollIntoView({ behavior: "smooth", block: "center" });
+        scrollToTreeElement(leaf);
       }
     }
 

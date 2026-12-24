@@ -339,6 +339,19 @@
   };
 
   /**
+   * Scrolls a tree element into vertical center immediately and re-centers on the next animation frame to prevent content-visibility: auto height drift.
+   * @param {HTMLElement|null} targetElement - The summary or leaf element to scroll into view.
+   * @returns {void}
+   */
+  window._sr.scrollToTreeElement = (targetElement) => {
+    if (!targetElement) return;
+    targetElement.scrollIntoView({ behavior: "instant", block: "center" });
+    requestAnimationFrame(() => {
+      if (targetElement.isConnected) targetElement.scrollIntoView({ behavior: "instant", block: "center" });
+    });
+  };
+
+  /**
    * Starts visibility-aware conditional ETag polling (304 Not Modified fast-path) for live tree updates.
    * @param {string} url - Endpoint URL supporting ETag / If-None-Match headers.
    * @param {Object} options - Polling callbacks and timing configuration.
