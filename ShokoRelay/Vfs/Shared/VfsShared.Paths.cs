@@ -58,20 +58,12 @@ internal static partial class VfsShared
         return exclusions.Count == 0 || (!exclusions.Contains(folder.Name ?? string.Empty) && !exclusions.Contains(folder.ID.ToString()));
     }
 
-    /// <summary>Normalizes a directory path and trims trailing separators unless the path is a filesystem or drive root.</summary>
+    /// <summary>Normalizes a directory path and trims a trailing separator unless the path is a filesystem or drive root.</summary>
     /// <param name="path">The directory path to normalize.</param>
     /// <param name="fullPath">When <c>true</c>, resolves the path via <see cref="Path.GetFullPath(string)"/> before trimming.</param>
     /// <returns>The normalized directory path, or <c>null</c> if the input is null or whitespace.</returns>
-    public static string? TrimRoot(string? path, bool fullPath = false)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return null;
-        string normalizedInput = NormalizeSeparators(fullPath ? Path.GetFullPath(path) : path);
-        string? pathRoot = Path.GetPathRoot(normalizedInput);
-        return !string.IsNullOrEmpty(pathRoot) && string.Equals(normalizedInput, pathRoot, PathComparison)
-            ? normalizedInput
-            : normalizedInput.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-    }
+    public static string? TrimRoot(string? path, bool fullPath = false) =>
+        string.IsNullOrWhiteSpace(path) ? null : Path.TrimEndingDirectorySeparator(NormalizeSeparators(fullPath ? Path.GetFullPath(path) : path));
 
     /// <summary>Resolves the base directory where VFS roots should be saved for a managed folder, applying <see cref="AdvancedConfig.HardlinkedVfsPath"/> when hard links are active.</summary>
     /// <param name="folder">The Shoko managed folder.</param>
@@ -230,7 +222,7 @@ internal static partial class VfsShared
     /// <summary>Ensures the given directory path ends with the platform directory separator.</summary>
     /// <param name="path">The directory path to normalize.</param>
     /// <returns>The path guaranteed to end with a directory separator.</returns>
-    private static string EnsureTrailingSeparator(string path) => path.EndsWith(Path.DirectorySeparatorChar) || path.EndsWith(Path.AltDirectorySeparatorChar) ? path : path + Path.DirectorySeparatorChar;
+    private static string EnsureTrailingSeparator(string path) => Path.EndsInDirectorySeparator(path) ? path : path + Path.DirectorySeparatorChar;
 
     /// <summary>Checks whether a candidate path resolves inside a base directory without escaping it via traversal.</summary>
     /// <param name="candidatePath">The path to check.</param>

@@ -523,10 +523,7 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
     /// <param name="path">The absolute path to evaluate.</param>
     /// <returns><c>true</c> if the path is not a root directory and is safe for recursive deletion.</returns>
     private static bool IsSafeToDelete(string path) =>
-        !string.IsNullOrWhiteSpace(path)
-        && Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) is var full
-        && Path.GetPathRoot(full)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) is var root
-        && !string.Equals(full, root, StringComparison.OrdinalIgnoreCase);
+        !string.IsNullOrWhiteSpace(path) && Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)) is var full && !string.Equals(full, Path.GetPathRoot(full), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Writes an empty <c>.ignore</c> marker inside a VFS root directory.</summary>
     /// <param name="directoryPath">The VFS root directory path.</param>
