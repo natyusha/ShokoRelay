@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Shoko.Abstractions.FileSystem;
 
@@ -54,6 +55,9 @@ public partial class AnimeThemesMapping
 
     /// <summary>Lock synchronizing rebuilds of the cached WebM tree payload.</summary>
     private static readonly Lock s_webmCacheLock = new();
+
+    /// <summary>Natural case-insensitive comparer matching Plex/Windows Explorer order (whitespace before letters, numeric runs by value).</summary>
+    private static readonly StringComparer s_naturalComparer = StringComparer.Create(CultureInfo.InvariantCulture, CompareOptions.NumericOrdering | CompareOptions.IgnoreCase);
 
     /// <summary>Pre-serialized response bundle for zero-allocation conditional JSON delivery.</summary>
     /// <param name="CacheKey">Composite version key matching items version, favourites version, and playback mode.</param>
@@ -289,7 +293,7 @@ public partial class AnimeThemesMapping
             AppendMissingMappingWebms(entries, items);
 
         // Pre-compute integer folder-sort indices and ordered source-folder roots so the browser avoids receiving long FolderSortKey strings
-        var folderSortedItems = items.OrderBy(static item => item.FolderSortKey, StringComparer.Ordinal).ToList();
+        var folderSortedItems = items.OrderBy(static item => item.FolderSortKey, StringComparer.Ordinal).ThenBy(static item => item.File, s_naturalComparer).ToList();
         var folderRanks = new Dictionary<WebmTreeItem, int>(folderSortedItems.Count);
         var folderRoots = new List<string>();
         var seenFolderRoots = new HashSet<string>(StringComparer.Ordinal);
@@ -303,9 +307,9 @@ public partial class AnimeThemesMapping
 
         var orderedItems = items
             .OrderBy(static item => item.Group == MissingCollectionLabel ? 0 : 1)
-            .ThenBy(static item => item.Group, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(static item => item.Series, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(static item => item.File, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static item => item.Group, s_naturalComparer)
+            .ThenBy(static item => item.Series, s_naturalComparer)
+            .ThenBy(static item => item.File, s_naturalComparer)
             .ToList();
 
         // Build compact top-level summary headers matching player-tree.js's multi-series group collapsing rules
@@ -429,24 +433,21 @@ public partial class AnimeThemesMapping
         string file = TextHelper.UnescapeUnicode(rawFile);
         var rawParts = (string.IsNullOrWhiteSpace(relPath) ? $"Unknown/{file}" : relPath).Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
         string[] folderSegments = [.. rawParts.Take(Math.Max(0, rawParts.Length - 1)), series];
-        string folderSortKey =
-            string.Join(
-                '/',
-                folderSegments.Select(static segment =>
-                    segment.ToLowerInvariant() switch
-                    {
-                        "winter" => "0001",
-                        "spring" => "0002",
-                        "summer" => "0003",
-                        "fall" => "0004",
-                        var lower when lower.EndsWith('s') && int.TryParse(lower[..^1], out int decade) => (1900 + decade).ToString("D4"),
-                        var lower when int.TryParse(lower, out int year) => year.ToString("D4"),
-                        var lower => lower,
-                    }
-                )
+        string folderSortKey = string.Join(
+            '/',
+            folderSegments.Select(static segment =>
+                segment.ToLowerInvariant() switch
+                {
+                    "winter" => "0001",
+                    "spring" => "0002",
+                    "summer" => "0003",
+                    "fall" => "0004",
+                    var lower when lower.EndsWith('s') && int.TryParse(lower[..^1], out int decade) => (1900 + decade).ToString("D4"),
+                    var lower when int.TryParse(lower, out int year) => year.ToString("D4"),
+                    var lower => lower,
+                }
             )
-            + "/"
-            + file.ToLowerInvariant();
+        );
 
         var tags = new List<string>(8);
         if (nc)
