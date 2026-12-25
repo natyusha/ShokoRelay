@@ -25,6 +25,10 @@ public static partial class VfsHelper
     [GeneratedRegex(@"^(Behind The Scenes|Deleted Scenes|Featurettes|Interviews|Scenes|Shorts|Trailers|Other)(\s+[sS](\d+))?$", RegexOptions.IgnoreCase)]
     internal static partial Regex LocalExtraDirRegex();
 
+    /// <summary>Regex to match Shoko non-standard extra filename prefixes (e.g. <c>C1 ❯</c>, <c>T02-pt1 ❯</c>).</summary>
+    [GeneratedRegex(@"^[CTPOU]\d+(?:-pt\d+|-dup\d+)?\s❯")]
+    internal static partial Regex ShokoExtraFilePrefixRegex();
+
     /// <summary>Regex to match local extra file suffixes.</summary>
     [GeneratedRegex(@"-(?:behindthescenes|deleted|featurette|interview|scene|short|trailer|other)\d*$", RegexOptions.IgnoreCase)]
     private static partial Regex LocalExtraFileRegex();

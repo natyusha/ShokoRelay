@@ -3,7 +3,7 @@
  * @description Dedicated logic for AnimeThemes VFS and Theme.mp3 generation on the Shoko Relay dashboard.
  */
 (() => {
-  const { base, element, esc, TOAST_MS, fetchJson, showToast, toastOperation, initToggle, updatePlaybackTooltip, getData, summarizeResult } = window._sr;
+  const { base, element, esc, TOAST_MS, fetchJson, showToast, toastOperation, updatePlaybackTooltip, getData, summarizeResult, openModal, bindConfig } = window._sr;
 
   // #region Param Providers
   /**
@@ -17,6 +17,9 @@
     if (value != null && String(value) !== "") params.set(key, String(value));
   };
 
+  /** @type {Object|null} Active dashboard configuration reference used to resolve persisted MP3 settings. */
+  let activeAtConfig = null;
+
   /**
    * Collects MP3 generation parameters for the Action Dispatcher.
    * @returns {URLSearchParams} The compiled parameters.
@@ -24,7 +27,15 @@
   window._sr.getAtParams = () => {
     const params = new URLSearchParams();
     ["path", "slug", "offset"].forEach((key) => setIfNotEmpty(params, key, element(`at-${key}`)?.value));
-    ["seasonal", "force", "batch"].forEach((toggle) => element(`at-mp3-${toggle}`)?.getAttribute("aria-pressed") === "true" && params.set(toggle, "true"));
+    const hasPath = !!params.get("path");
+    const mode = Number(element("at-mp3-mode")?.value ?? activeAtConfig?.Playback?.AnimeThemesMp3GenerationMode ?? 2);
+    const force = element("at-mp3-force")?.checked ?? !!activeAtConfig?.Playback?.AnimeThemesMp3Force;
+    const batch = !hasPath || (element("at-mp3-batch")?.checked ?? activeAtConfig?.Playback?.AnimeThemesMp3Batch !== false);
+
+    if (force) params.set("force", "true");
+    if (batch) params.set("batch", "true");
+    if (mode === 1) params.set("seasonal", "true");
+    else if (mode === 2) params.set("recent", String(activeAtConfig?.Playback?.AnimeThemesMp3RecentCount || 10));
     return params;
   };
   // #endregion
@@ -143,9 +154,14 @@
    * @returns {void}
    */
   window._sr.initAtConfig = (config, persist) => {
+    activeAtConfig = config;
     const playback = element("at-playback");
     const modeButton = element("at-mode");
     const playButton = element("at-play");
+
+    bindConfig("at-mp3-mode", "Playback.AnimeThemesMp3GenerationMode", config, persist, "number");
+    bindConfig("at-mp3-force", "Playback.AnimeThemesMp3Force", config, persist, "check");
+    bindConfig("at-mp3-batch", "Playback.AnimeThemesMp3Batch", config, persist, "check");
 
     /**
      * Retrieves a nested configuration value by dot-delimited path.
@@ -385,10 +401,6 @@
     }
   }
 
-  initToggle("at-mp3-seasonal", false);
-  initToggle("at-mp3-force", false);
-  initToggle("at-mp3-batch", true);
-
   if (atTrack) {
     atTrack.onclick = (event) => {
       if (atAudio?.duration && isFinite(atAudio.duration)) atAudio.currentTime = ((event.clientX - atTrack.getBoundingClientRect().left) / atTrack.offsetWidth) * atAudio.duration;
@@ -401,7 +413,24 @@
     };
   }
 
+  /**
+   * Initializes the Theme.mp3 Generation Settings modal open and close handlers.
+   * @returns {void}
+   */
+  function initMp3SettingsModal() {
+    const triggerButton = element("at-mp3-settings");
+    const modal = element("at-mp3-settings-modal");
+    const closeButton = element("at-mp3-settings-close");
+    if (!triggerButton || !modal) return;
+
+    triggerButton.onclick = () => {
+      const closeModal = openModal(modal);
+      if (closeButton) closeButton.onclick = closeModal;
+    };
+  }
+
   initAtSanitizers(); // Initialize sanitizers immediately on script load
+  initMp3SettingsModal();
   initWebmDownloaderModal();
   // #endregion
 })();

@@ -7,13 +7,14 @@ namespace ShokoRelay.AnimeThemes;
 #region Data Models
 
 /// <summary>Query parameters for MP3 generation requests.</summary>
-/// <param name="Path">The filesystem path to the folder or root directory.</param>
+/// <param name="Path">The filesystem path to the folder or root directory (empty runs across all qualifying VFS-enabled roots in batch mode).</param>
 /// <param name="Slug">Optional specific theme slug filter (e.g., OP1, ED).</param>
 /// <param name="Offset">The index offset to use when multiple themes match.</param>
 /// <param name="Batch">Whether to process all subfolders recursively.</param>
 /// <param name="Force">Whether to force generation even if Theme.mp3 exists.</param>
 /// <param name="Seasonal">Whether to filter processing to the current anime season (with a one-month early buffer).</param>
-public record AnimeThemesMp3Query(string? Path, string? Slug, int Offset = 0, bool Batch = false, bool Force = false, bool Seasonal = false);
+/// <param name="Recent">Optional count of most recently imported series to target (ordered by Shoko series <c>LocalID</c> descending).</param>
+public record AnimeThemesMp3Query(string? Path, string? Slug, int Offset = 0, bool Batch = false, bool Force = false, bool Seasonal = false, int? Recent = null);
 
 /// <summary>Result of a single Theme.mp3 generation attempt.</summary>
 /// <param name="Folder">The directory processed.</param>
@@ -143,14 +144,17 @@ public partial class AnimeThemesMp3Generator(
 
     #region MP3 Generation
 
-    /// <summary>Processes a folder (and optionally subfolders) to generate MP3s for anime themes.</summary>
+    /// <summary>Processes a folder (or all qualifying roots when empty) to generate MP3s for anime themes.</summary>
     /// <param name="query">Query parameters.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="progress">Optional progress reporter (0 to 100).</param>
     /// <returns>A batch result object.</returns>
     public Task<ThemeMp3BatchResult> ProcessBatchAsync(AnimeThemesMp3Query query, CancellationToken cancellationToken, IProgress<decimal>? progress = null)
     {
-        string root = query.Path ?? "";
+        if (string.IsNullOrWhiteSpace(query.Path))
+            return ProcessScheduledBatchAsync(cancellationToken, progress, query.Slug, query.Offset, query.Force, query.Seasonal, query.Recent);
+
+        string root = query.Path;
         if (!fileSystem.DirectoryExists(root))
         {
             logger.LogWarning("AnimeThemes MP3: Batch root not found -> {Root}", root);
@@ -164,23 +168,66 @@ public partial class AnimeThemesMp3Generator(
             return Task.FromResult(new ThemeMp3BatchResult(root, [new(root, "error", message)], 0, 0, 1));
         }
 
-        var folders = DiscoverEligibleFolders(root, cancellationToken);
+        var folders = query.Recent is > 0 ? ResolveRecentSeriesFolders([root], query.Recent.Value) : DiscoverEligibleFolders(root, cancellationToken);
         return ExecuteFoldersBatchAsync(folders, query, root, cancellationToken, progress);
     }
 
     /// <summary>Runs batch MP3 generation across all scheduled target folders, deduplicating series across directories.</summary>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="progress">Optional progress reporter (0 to 100).</param>
+    /// <param name="slug">Optional specific theme slug filter.</param>
+    /// <param name="offset">Optional theme selection offset.</param>
+    /// <param name="force">Whether to overwrite existing Theme.mp3 files.</param>
+    /// <param name="seasonal">Whether to filter to series airing in the current season.</param>
+    /// <param name="recent">Optional count of most recently imported series to target.</param>
     /// <returns>An aggregated <see cref="ThemeMp3BatchResult"/> covering all scanned folders.</returns>
-    public Task<ThemeMp3BatchResult> ProcessScheduledBatchAsync(CancellationToken cancellationToken, IProgress<decimal>? progress = null)
+    public Task<ThemeMp3BatchResult> ProcessScheduledBatchAsync(
+        CancellationToken cancellationToken,
+        IProgress<decimal>? progress = null,
+        string? slug = null,
+        int offset = 0,
+        bool force = false,
+        bool seasonal = false,
+        int? recent = null
+    )
     {
         var roots = ResolveScheduledTargetFolders();
         if (roots.Count == 0)
             return Task.FromResult(new ThemeMp3BatchResult(string.Empty, [new(string.Empty, "error", "No eligible folders found.")], 0, 0, 1));
 
         string reportRoot = roots.Count == 1 ? roots[0] : string.Join(", ", roots);
-        var folders = roots.SelectMany(root => DiscoverEligibleFolders(root, cancellationToken)).Distinct(VfsShared.PathComparer).ToList();
-        return ExecuteFoldersBatchAsync(folders, new AnimeThemesMp3Query(null, null, 0, Batch: true, Force: false, Seasonal: false), reportRoot, cancellationToken, progress);
+        var folders = recent is > 0 ? ResolveRecentSeriesFolders(roots, recent.Value) : [.. roots.SelectMany(root => DiscoverEligibleFolders(root, cancellationToken)).Distinct(VfsShared.PathComparer)];
+        return ExecuteFoldersBatchAsync(folders, new AnimeThemesMp3Query(null, slug, offset, Batch: true, Force: force, Seasonal: seasonal, Recent: recent), reportRoot, cancellationToken, progress);
+    }
+
+    /// <summary>Resolves physical series directories for the most recently imported Shoko series within the allowed target roots.</summary>
+    /// <param name="allowedRoots">Root directories restricting matched series folders.</param>
+    /// <param name="recentCount">Maximum number of most recently imported series to inspect.</param>
+    /// <returns>A deduplicated list of physical series directories.</returns>
+    private List<string> ResolveRecentSeriesFolders(IReadOnlyCollection<string> allowedRoots, int recentCount)
+    {
+        int clampedCount = Math.Clamp(recentCount, 1, 1000);
+        var recentSeries = (metadataService.GetAllShokoSeries() ?? []).OrderByDescending(static series => series.LocalID).Take(clampedCount).ToList();
+        var matchedDirs = new HashSet<string>(VfsShared.PathComparer);
+
+        foreach (var series in recentSeries)
+        foreach (var video in MapHelper.GetActiveVideos(series, metadataService))
+        foreach (var file in video.Files ?? [])
+        {
+            if (!VfsShared.IsVfsEnabledFolder(file.ManagedFolder) || string.IsNullOrWhiteSpace(file.Path))
+                continue;
+
+            string? directory = VfsShared.TrimRoot(Path.GetDirectoryName(file.Path));
+            if (string.IsNullOrEmpty(directory))
+                continue;
+
+            string? importRoot = VfsShared.ResolveImportRootPath(file);
+            string seriesDir = VfsHelper.TryGetSeasonParentDirectory(directory, importRoot, out string parentDir) ? parentDir : directory;
+            if (!VfsHelper.IsInVfsRoot(seriesDir, out _) && allowedRoots.Any(root => VfsShared.IsPathUnderDirectory(seriesDir, root, allowEqual: true)) && fileSystem.DirectoryExists(seriesDir))
+                matchedDirs.Add(seriesDir);
+        }
+
+        return [.. matchedDirs];
     }
 
     /// <summary>Resolves the physical directories targeted by the scheduled AnimeThemes MP3 generation action.</summary>
@@ -655,21 +702,29 @@ public partial class AnimeThemesMp3Generator(
         });
     }
 
-    /// <summary>Finds the first allowed, non-ignored video file inside the specified folder.</summary>
+    /// <summary>Finds the first allowed, non-ignored video file inside the specified folder (checking immediate season/specials subfolders when not fully recursive).</summary>
     /// <param name="folder">The folder path to search.</param>
     /// <param name="recursive">Whether to search subdirectories recursively.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The resolved physical video path, or <c>null</c> if none was found.</returns>
     private string? FindFirstVideoInFolder(string folder, bool recursive, CancellationToken cancellationToken)
     {
+        var ignoredNames = VfsShared.GetIgnoredFolderNames(Settings);
+        bool IsEligibleVideo(string file) => videoService.IsAllowedVideoExtension(file) && !VfsShared.IsPathIgnored(file, videoService, Settings, ignoredNames, relativeTo: folder, fileSystem: fileSystem);
         var listingOptions = new FileSystemListingOptions
         {
             Recursive = recursive,
-            Filter = entry => !VfsShared.IsPathIgnored(entry.Path, videoService, Settings, relativeTo: folder, isDirectory: entry.IsDirectory, fileSystem: fileSystem),
+            Filter = entry => !VfsShared.IsPathIgnored(entry.Path, videoService, Settings, ignoredNames, relativeTo: folder, isDirectory: entry.IsDirectory, fileSystem: fileSystem),
         };
-        return fileSystem
-            .GetFilePaths(folder, listingOptions, cancellationToken)
-            .FirstOrDefault(file => videoService.IsAllowedVideoExtension(file) && !VfsShared.IsPathIgnored(file, videoService, Settings, relativeTo: folder, fileSystem: fileSystem));
+        return fileSystem.GetFilePaths(folder, listingOptions, cancellationToken).FirstOrDefault(IsEligibleVideo) is { } directMatch ? directMatch
+            : recursive ? null
+            : fileSystem
+                .GetDirectoryPaths(folder, cancellationToken: cancellationToken)
+                .Where(subDir =>
+                    VfsHelper.IsSeasonSubfolder(Path.GetFileName(subDir)) && !VfsShared.IsPathIgnored(subDir, videoService, Settings, ignoredNames, relativeTo: folder, isDirectory: true, fileSystem: fileSystem)
+                )
+                .SelectMany(subDir => fileSystem.GetFilePaths(subDir, cancellationToken: cancellationToken))
+                .FirstOrDefault(IsEligibleVideo);
     }
 
     /// <summary>Checks if a slug corresponds to an Opening theme.</summary>

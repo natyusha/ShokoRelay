@@ -8,6 +8,7 @@
     shokoBase,
     element,
     fetchJson,
+    setTooltip,
     showToast,
     toastOperation,
     getData,
@@ -50,8 +51,12 @@
   let pendingJumpAnidbId = Number.parseInt(initialQuery.get("anidbId") || "", 10) || null;
   /** @type {Map<number, Object>} Maps Shoko Series IDs in the active tab to their summary objects for delegated handlers. */
   const activeSeriesById = new Map();
-  /** @type {{render: Function, flush: Function}} Shared progressive chunked renderer for the VFS tree. */
+  /** @type {{render: Function, flush: Function, flushUntil: Function}} Shared progressive chunked renderer for the VFS tree. */
   const treeRenderer = createChunkedTreeRenderer(vfsTree);
+  /** @type {Set<number>} Set of Shoko Series IDs with queued server-side Theme.mp3 generation jobs. */
+  const queuedThemeIds = new Set();
+  /** @type {number|null} Interval timer polling /tasks/active while queued Theme.mp3 jobs are running. */
+  let themeQueuePollTimer = null;
 
   // #region Helpers
   /**
@@ -159,11 +164,7 @@
       .forEach(([subFolderName, files]) => {
         const subFolderItem = document.createElement("li");
         const subList = document.createElement("ul");
-        const isLocalSubFolder =
-          !!season.isLocal ||
-          !season.isMovie ||
-          subFolderName.toLowerCase().endsWith("_attach") ||
-          files.some((file) => !/^[CTPOU]\d+(?:-pt\d+|-dup\d+)?\s❯/u.test(file.name) && !(subFolderName.toLowerCase() === "shorts" && file.name.toLowerCase().endsWith(".webm")));
+        const isLocalSubFolder = !!season.isLocal || !season.isMovie || !!season.localSubfolders?.includes(subFolderName);
         const subBadge = isLocalSubFolder ? ' <span class="vfs-local">[local]</span>' : "";
         const subDetails = window._sr.createLazyDetails(subFolderName, subList, (container) => renderSeasonContents({ files, isLocal: isLocalSubFolder, isMovie: season.isMovie }, container), false, subBadge);
         subFolderItem.appendChild(subDetails);
@@ -270,7 +271,65 @@
   }
 
   /**
-   * Generates a missing Theme.mp3 for a series from its summary button metadata.
+   * Applies the effective Theme.mp3 button classes and tooltip accounting for queued server-side jobs.
+   * @param {HTMLElement|null} themeBtn - The music note button element.
+   * @param {Object|null} series - Summary series entry containing server theme metadata.
+   * @returns {void}
+   */
+  function applyThemeButtonState(themeBtn, series) {
+    if (!themeBtn || !series) return;
+    const themeInfo = series.theme || { hasTheme: false, state: "missing", tooltip: "Theme.mp3 Missing (Click to Generate)", sourceDir: null };
+
+    if (themeInfo.hasTheme) queuedThemeIds.delete(series.id);
+    if (queuedThemeIds.has(series.id)) {
+      themeBtn.className = "theme-btn queued";
+      setTooltip(themeBtn, "Theme.mp3 Queued in Shoko Job Queue");
+      return;
+    }
+
+    themeBtn.className = `theme-btn ${themeInfo.hasTheme ? (themeInfo.state === "exists" ? "exists" : `exists ${themeInfo.state}`) : "missing"}`;
+    setTooltip(themeBtn, themeInfo.tooltip);
+  }
+
+  /**
+   * Refreshes the rendered Theme.mp3 button element(s) for a specific series ID without rebuilding the entire tree.
+   * @param {number} seriesId - The Shoko Series ID to update.
+   * @returns {void}
+   */
+  function updateThemeButtonUI(seriesId) {
+    const series = activeSeriesById.get(seriesId);
+    if (!series || !vfsTree) return;
+    vfsTree.querySelectorAll(`details[data-series-id="${seriesId}"] .theme-btn`).forEach((themeBtn) => applyThemeButtonState(themeBtn, series));
+  }
+
+  /**
+   * Polls /tasks/active while queued Theme.mp3 jobs are pending and clears any remaining queued states once all jobs finish.
+   * @returns {void}
+   */
+  function ensureThemeQueuePoll() {
+    if (themeQueuePollTimer || queuedThemeIds.size === 0) return;
+    themeQueuePollTimer = setInterval(async () => {
+      if (queuedThemeIds.size === 0) {
+        clearInterval(themeQueuePollTimer);
+        themeQueuePollTimer = null;
+        return;
+      }
+
+      const response = await fetchJson(`${base}/tasks/active`, {}, false);
+      const activeTasks = getData(response) || [];
+      if (response.isOk && !activeTasks.includes(window._sr.tasks?.atMp3Build || "at-mp3-build")) {
+        const finishedIds = [...queuedThemeIds];
+        queuedThemeIds.clear();
+        clearInterval(themeQueuePollTimer);
+        themeQueuePollTimer = null;
+        finishedIds.forEach(updateThemeButtonUI);
+        livePoller?.checkNow();
+      }
+    }, 3000);
+  }
+
+  /**
+   * Enqueues a server-side Theme.mp3 generation job for a series in Shoko's Queue Processor.
    * @param {number} seriesId - The Shoko Series ID.
    * @param {string|null} sourceDir - Pre-resolved physical source directory.
    * @returns {Promise<void>}
@@ -280,27 +339,22 @@
       showToast("VFS: No physical source files found to resolve paths", "error", TOAST_MS);
       return;
     }
+    if (queuedThemeIds.has(seriesId)) return;
 
     const label = `Theme MP3 [${seriesId}]`;
-    showToast(`${label}: Generating...`, "info", TOAST_MS, label);
+    queuedThemeIds.add(seriesId);
+    updateThemeButtonUI(seriesId);
 
-    const response = await fetchJson(`${base}/animethemes/mp3?path=${encodeURIComponent(sourceDir)}`);
-    const themeData = getData(response);
-    const themeStatus = themeData?.status;
-    const themeMessage = themeData?.message;
-
-    if (response.isOk && themeStatus === "skipped") {
-      const isNoTheme = themeData?.skipReason === "not-found";
-      toastOperation(response, label, {
-        summary: themeMessage || "Skipped",
-        hideOnSucceed: TOAST_MS,
-        type: isNoTheme ? "warning" : "info",
-        key: label,
-      });
-    } else {
+    const response = await fetchJson(`${base}/animethemes/mp3?path=${encodeURIComponent(sourceDir)}&queue=true&seriesId=${seriesId}`);
+    if (!response.isOk) {
+      queuedThemeIds.delete(seriesId);
+      updateThemeButtonUI(seriesId);
       toastOperation(response, label, { hideOnSucceed: TOAST_MS, key: label });
-      if (response.isOk && themeStatus === "ok") refreshSeries(seriesId);
+      return;
     }
+
+    toastOperation(response, label, { hideOnSucceed: TOAST_MS, key: label });
+    ensureThemeQueuePoll();
   }
 
   /** @type {HTMLLIElement} Pre-built reusable series row template cloned during tree rendering to avoid per-row HTML parsing. */
@@ -325,9 +379,7 @@
     const anidbLink = summary.children[7];
     const metaLink = summary.children[8];
 
-    const themeInfo = series.theme || { hasTheme: false, state: "missing", tooltip: "Theme.mp3 Missing (Click to Generate)", sourceDir: null };
-    themeBtn.className = `theme-btn ${themeInfo.hasTheme ? (themeInfo.state === "exists" ? "exists" : `exists ${themeInfo.state}`) : "missing"}`;
-    themeBtn.title = themeInfo.tooltip;
+    applyThemeButtonState(themeBtn, series);
 
     setTreeLink(shokoLink, `${shokoBase}/webui/collection/series/${series.id}/overview`, series._idStr);
     titleSpan.textContent = series.title;

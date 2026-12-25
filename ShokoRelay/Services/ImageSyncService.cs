@@ -18,7 +18,7 @@ internal enum ImageSyncCategory
     /// <summary>Local series artwork (poster, backdrop, or logo).</summary>
     SeriesArt,
 
-    /// <summary>Local TMDB season poster image.</summary>
+    /// <summary>Local season poster image for default TMDB, alternate TMDB, or custom Shoko orderings.</summary>
     SeasonPoster,
 
     /// <summary>Local episode or movie thumbnail image.</summary>
@@ -41,7 +41,7 @@ internal enum ImageSyncCategory
 /// <param name="SeriesArtUploaded">Number of local series artwork files uploaded.</param>
 /// <param name="LocalThumbsUploaded">Number of local episode or movie thumbnails uploaded.</param>
 /// <param name="PlexThumbsUploaded">Number of Plex-generated thumbnails uploaded.</param>
-/// <param name="SeasonPostersUploaded">Number of local season posters uploaded to default TMDB seasons.</param>
+/// <param name="SeasonPostersUploaded">Number of local season posters uploaded to default TMDB, alternate TMDB, or custom Shoko ordering seasons.</param>
 public sealed record ImageSyncResult(
     int Processed,
     int Uploaded,

@@ -365,7 +365,7 @@ public partial class ImageSyncService
         }
     }
 
-    /// <summary>Scans local series artwork (posters, backdrops, logos) and default TMDB season posters to upload and mark them as preferred in Shoko.</summary>
+    /// <summary>Scans local series artwork (posters, backdrops, logos) and season posters (default TMDB, alternate TMDB, or custom Shoko orderings) to upload and mark them as preferred in Shoko.</summary>
     /// <param name="allSeries">List of all Shoko series metadata.</param>
     /// <param name="errorsBag">Bag to collect error messages.</param>
     /// <param name="uploadedBag">Bag to collect uploaded item names.</param>
@@ -398,9 +398,18 @@ public partial class ImageSyncService
             foreach (var xref in seasonPosterXrefs)
             {
                 existingSeasonPosterIds.Add(xref.EntityID);
+                bool matchedSeasonXref = false;
                 foreach (var seasonXref in metadataService.GetCrossReferencesForProviderEntry(xref.EntityID).OfType<IMetadataSeasonCrossReference>())
+                {
+                    matchedSeasonXref = true;
                     if (metadataService.GetShokoSeriesByAnidbID(seasonXref.AnidbAnimeID) is { } linkedSeries)
                         seriesWithExistingSeasonPosters.Add(OverrideHelper.GetPrimary(linkedSeries.LocalID, metadataService));
+                }
+
+                // Alternate TMDB and custom Shoko ordering groups do not emit IMetadataSeasonCrossReference rows; resolve owning series via GetSeason
+                if (!matchedSeasonXref && metadataService.GetSeason(xref.EntityID) is { } orderingSeason)
+                    foreach (var linkedShokoSeries in orderingSeason.Series.ShokoSeries)
+                        seriesWithExistingSeasonPosters.Add(OverrideHelper.GetPrimary(linkedShokoSeries.LocalID, metadataService));
             }
         }
 
@@ -462,8 +471,8 @@ public partial class ImageSyncService
                         addStats(ImageSyncCategory.SeriesArt, fileExists, wasUploaded, wasSkipped, hasError, purgedCount);
                     }
 
-                    // Sync local season posters only when using default TMDB seasons (skip custom Shoko or alternate TMDB orderings)
-                    if (!syncSeasonPosters || MapHelper.GetPreferredShokoOrdering(series) != null || !string.IsNullOrEmpty(MapHelper.GetPreferredTmdbOrderingId(series)))
+                    // Sync local season posters for default TMDB seasons, custom Shoko orderings, and alternate TMDB orderings
+                    if (!syncSeasonPosters)
                         return;
 
                     var localSeasonPosters = new Dictionary<int, string>();
@@ -479,28 +488,36 @@ public partial class ImageSyncService
                     if (localSeasonPosters.Count == 0 && !seriesWithExistingSeasonPosters.Contains(series.LocalID))
                         return;
 
-                    var tmdbSeasons = OverrideHelper
-                        .GetGroup(series.LocalID, metadataService)
-                        .Select(metadataService.GetShokoSeriesByID)
-                        .OfType<IShokoSeries>()
-                        .SelectMany(static groupSeries => groupSeries.GetLinkedSeasons(MetadataSource.TMDB) ?? [])
-                        .Where(static tmdbSeason => tmdbSeason.SeasonNumber >= 0)
-                        .GroupBy(static tmdbSeason => tmdbSeason.SeasonNumber)
+                    IOrdering? activeOrdering = MapHelper.GetPreferredShokoOrdering(series)
+                        ?? (series.GetLinkedSeries(MetadataSource.TMDB)?.FirstOrDefault()?.PreferredOrdering is { IsDefault: false } tmdbOrdering ? tmdbOrdering : null);
+
+                    IEnumerable<ISeason> candidateSeasons =
+                        activeOrdering != null
+                            ? activeOrdering.Seasons
+                            : OverrideHelper
+                                .GetGroup(series.LocalID, metadataService)
+                                .Select(metadataService.GetShokoSeriesByID)
+                                .OfType<IShokoSeries>()
+                                .SelectMany(static groupSeries => groupSeries.GetLinkedSeasons(MetadataSource.TMDB) ?? []);
+
+                    var targetSeasons = candidateSeasons
+                        .Where(static season => season.SeasonNumber >= 0)
+                        .GroupBy(static season => season.SeasonNumber)
                         .Select(static seasonGroup => (SeasonNumber: seasonGroup.Key, Season: seasonGroup.First()))
                         .OrderBy(static entry => entry.SeasonNumber)
                         .ToList();
 
-                    foreach (var (seasonNumber, tmdbSeason) in tmdbSeasons)
+                    foreach (var (seasonNumber, targetSeason) in targetSeasons)
                     {
                         string? seasonPosterPath = localSeasonPosters.GetValueOrDefault(seasonNumber);
-                        if (seasonPosterPath == null && !existingSeasonPosterIds.Contains(tmdbSeason.ID))
+                        if (seasonPosterPath == null && !existingSeasonPosterIds.Contains(targetSeason.ID))
                             continue;
 
                         string seasonLabel = PlexMapping.GetSeasonFolder(seasonNumber);
                         string seriesTitle = series.GetDisplayTitle() ?? series.LocalID.ToString();
                         var (fileExists, wasUploaded, wasSkipped, hasError, purgedCount) = await ProcessLocalAssetAsync(
                                 seasonPosterPath,
-                                tmdbSeason,
+                                targetSeason,
                                 ImageEntityType.Primary,
                                 "season poster",
                                 $"{seriesTitle} [{series.LocalID}] - {seasonLabel}",

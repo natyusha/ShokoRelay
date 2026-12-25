@@ -130,6 +130,22 @@ public enum SyncUserType
     None = 3,
 }
 
+/// <summary>Target selection mode for AnimeThemes MP3 generation on the dashboard.</summary>
+public enum AnimeThemesMp3GenerationMode
+{
+    /// <summary>Process all eligible series in the target folder(s).</summary>
+    [Display(Name = "All Import Roots")]
+    All = 0,
+
+    /// <summary>Process only series that started airing in the current season (with a one-month early buffer).</summary>
+    [Display(Name = "Current Season Only")]
+    CurrentSeason = 1,
+
+    /// <summary>Process only the most recently imported series.</summary>
+    [Display(Name = "Recently Imported Series")]
+    Recent = 2,
+}
+
 /// <summary>Determines how AnimeThemes files are handled when a series resides in a different managed folder than the theme files.</summary>
 public enum AnimeThemesTransferMode
 {
@@ -488,6 +504,31 @@ public class PlaybackConfig
     [DefaultValue("loop")]
     [Browsable(false)]
     public string AnimeThemesMp3Mode { get; set; } = "loop";
+
+    /// <summary>Target selection mode used by dashboard Theme.mp3 generation.</summary>
+    [Display(Name = "AnimeThemes MP3 Generation Mode", Description = "Target selection mode for Theme.mp3 generation: All, CurrentSeason, or Recent")]
+    [DefaultValue(AnimeThemesMp3GenerationMode.Recent)]
+    [Browsable(false)]
+    public AnimeThemesMp3GenerationMode AnimeThemesMp3GenerationMode { get; set; } = AnimeThemesMp3GenerationMode.Recent;
+
+    /// <summary>Whether dashboard Theme.mp3 generation overwrites existing Theme.mp3 files.</summary>
+    [Display(Name = "AnimeThemes MP3 Force Overwrite", Description = "Overwrite existing Theme.mp3 files during generation")]
+    [DefaultValue(false)]
+    [Browsable(false)]
+    public bool AnimeThemesMp3Force { get; set; } = false;
+
+    /// <summary>Whether dashboard Theme.mp3 generation processes subfolders recursively.</summary>
+    [Display(Name = "AnimeThemes MP3 Recursive Batch", Description = "Recursively process subfolders when generating Theme.mp3 files")]
+    [DefaultValue(true)]
+    [Browsable(false)]
+    public bool AnimeThemesMp3Batch { get; set; } = true;
+
+    /// <summary>Default number of most recently imported series processed when using Recently Imported Series mode.</summary>
+    [Display(Name = "AnimeThemes MP3 Recent Count", Description = "Number of most recently imported series to target in Recently Imported Series mode")]
+    [Range(1, 1000, ErrorMessage = "Recent Count must be between 1 and 1000")]
+    [DefaultValue(10)]
+    [Browsable(false)]
+    public int AnimeThemesMp3RecentCount { get; set; } = 10;
 }
 
 #endregion

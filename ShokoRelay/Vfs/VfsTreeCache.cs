@@ -188,8 +188,42 @@ public static class VfsTreeCache
                 );
             }
 
+            var animeThemesDirs = VfsShared
+                .GetAnimeThemesDirectories(videoService, onlyVfsEnabled: true)
+                .Select(static directory => Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar)
+                .ToList();
+
+            // Detects movie subfolders containing local extra or attachment files rather than purely Shoko extras or AnimeThemes .webm files
+            List<string> ResolveLocalMovieSubfolders(IEnumerable<VfsBlueprintFile> files)
+            {
+                var localSubfolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var file in files)
+                {
+                    string normalizedName = file.Name.Replace('\\', '/');
+                    int slashIndex = normalizedName.IndexOf('/');
+                    if (slashIndex <= 0)
+                        continue;
+
+                    string subFolderName = normalizedName[..slashIndex];
+                    string innerName = normalizedName[(slashIndex + 1)..];
+                    if (localSubfolders.Contains(subFolderName))
+                        continue;
+
+                    bool isAttach = subFolderName.EndsWith("_attach", StringComparison.OrdinalIgnoreCase);
+                    bool isShokoExtra = VfsHelper.ShokoExtraFilePrefixRegex().IsMatch(innerName);
+                    bool isAnimeTheme =
+                        string.Equals(subFolderName, "Shorts", StringComparison.OrdinalIgnoreCase)
+                        && !string.IsNullOrEmpty(file.Source)
+                        && animeThemesDirs.Any(themeDir => Path.GetFullPath(file.Source).StartsWith(themeDir, VfsShared.PathComparison));
+
+                    if (isAttach || (!isShokoExtra && !isAnimeTheme))
+                        localSubfolders.Add(subFolderName);
+                }
+                return [.. localSubfolders];
+            }
+
             // Projects movie, local extra, and standard season branches with display labels and metadata route keys
-            static List<object> ProjectSeasons(List<VfsBlueprintSeason> seasons, List<(string Folder, List<VfsBlueprintFile> Files)> localExtraGroups, int seriesId)
+            List<object> ProjectSeasons(List<VfsBlueprintSeason> seasons, List<(string Folder, List<VfsBlueprintFile> Files)> localExtraGroups, int seriesId)
             {
                 var movieSeasons = seasons.Where(static season => season.Name.StartsWith("Movie ❯ ", StringComparison.Ordinal)).ToList();
                 var regularSeasons = seasons.Where(static season => !season.Name.StartsWith("Movie ❯ ", StringComparison.Ordinal)).ToList();
@@ -210,6 +244,7 @@ public static class VfsTreeCache
                             seasonId = movieSeason.SeasonId,
                             metadataKey,
                             metadataLabel = metadataKey,
+                            localSubfolders = ResolveLocalMovieSubfolders(movieSeason.Files),
                             files = movieSeason.Files,
                         }
                     );

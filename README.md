@@ -310,7 +310,7 @@ Applying a hyphenated suffix to artwork or theme files allows additional assets 
 - An optional Plex automation which syncs the following types of local metadata images back to Shoko and marks them as preferred:
   - Collection Posters in the configured **Collection Metadata Path**
   - Local posters from the VFS Root of a series (`poster.ext`, `folder.ext` or `show.ext`)
-  - Local season posters from the VFS Root of a series (`Season##.ext` or `Season-Specials-Poster.ext`) when using default TMDB seasons
+  - Local season posters from the VFS Root of a series (`Season##.ext` or `Season-Specials-Poster.ext`) for default TMDB seasons as well as custom Shoko and alternate TMDB orderings
   - Local backdrops from the VFS Root of a series (`art.ext`, `backdrop.ext`, `background.ext` or `fanart.ext`)
   - Local logos from the VFS Root of a series (`clearlogo.ext` or `logo.ext`)
   - Local episode thumbnails from the VFS Root of a series (with the same base filename as the corresponding episode)
@@ -367,17 +367,17 @@ There is also support for generating `Theme.mp3` files as local metadata. This w
 
 - This is available under the "AnimeThemes: MP3" section of the dashboard
   - If `ffmpeg` or `ffprobe` is not detected, the section is greyed out with a re-check button in its header so you can verify again after installing them
-- Input the path (relative to Shoko or a mapping) to a folder containing an anime series and then click **Generate**
+- Enter an optional **Path Filter** (relative to Shoko or a mapping) to target a specific folder (leaving it empty runs across all qualifying import roots)
+- Click the **Theme.mp3 Generation Settings** button (gear/AnimeThemes icon) to configure the **Generation Mode** and the **Force Overwrite** / **Recursive Batch** behaviour
+  - The default generation mode is `Recently Imported Series` which considers the last 10 things imported into Shoko
+- Two native scheduled actions are exposed in Shoko's WebUI: **Generate Theme.mp3 for All Series** and **Generate Theme.mp3 for Recently Imported Series**
 - The **Audit Theme.mp3 Files** button will check for the availability of an opening for any theme file that isn't tagged as "Opening 1"
   - This is for cases where the ED was downloaded before the OP existed on AnimeThemes
-- The **Current Season Filter Toggle** will limit batch operations to anime that started airing in the current season (with a one-month early buffer)
-- The **Force Overwrite Toggle** will overwrite any `Theme.mp3` files found in the configured path (or during a batch)
-- The **Recursive Batch Toggle** (on by default) will enable batch operations on every subfolder of the configured path
 - By default this will grab the first available OP with a fallback to the first ED
 - If you want a specific OP/ED you can enter it under **Slug** i.e. `OP2`
 - Rarely a single AniDB entry will be mapped to multiple AnimeThemes entries. In cases like this the **Off.** or "Index Override" can be set to pick the next match
   - Generally this means entering a `1`
-- _Theme.mp3 generation can be run per folder from the [VFS Browser](#vfs-browser) page (uses the default settings)_
+- _Theme.mp3 generation can be queued for multiple folders from the [VFS Browser](#vfs-browser) page (runs via Shoko's Job Queue using default settings)_
 
 #### Miniplayer
 

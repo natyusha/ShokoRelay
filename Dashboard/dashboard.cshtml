@@ -395,7 +395,7 @@
           </div>
           <div id="at-mp3-controls">
             <div class="full">
-              <div class="at-path-col"><label for="at-path">Path</label><input id="at-path" type="text" placeholder="Shoko or mapping relative anime path" /></div>
+              <div class="at-path-col"><label for="at-path">Path Filter</label><input id="at-path" type="text" placeholder="Optional relative path (empty = all roots)" /></div>
               <div class="w46"><label for="at-slug" title="Preferred Theme">Slug</label><input id="at-slug" type="text" placeholder="OP2" maxlength="15" /></div>
               <div class="w46"><label for="at-offset" title="Index Override">Off.</label><input id="at-offset" type="number" min="0" step="1" value="" placeholder="0" /></div>
             </div>
@@ -404,14 +404,8 @@
               <button id="{{ TaskAtMp3Audit }}" class="w46-button" title="Audit Theme.mp3 Files" data-relay-endpoint="/animethemes/mp3/audit" data-relay-label="AnimeThemes MP3 Audit" data-relay-persist="true">
                 <svg class="icon-svg"><use href="img/icons.svg#tag-check-outline"></use></svg>
               </button>
-              <button id="at-mp3-seasonal" class="w46-button toggle" title="Current Season Filter Toggle" aria-pressed="false" type="button" aria-label="Current Season Filter Toggle">
-                <svg class="icon-svg"><use href="img/icons.svg#calendar-filter"></use></svg>
-              </button>
-              <button id="at-mp3-force" class="w46-button toggle" title="Force Overwrite Toggle" aria-pressed="false" type="button" aria-label="Force Overwrite Toggle">
-                <svg class="icon-svg"><use href="img/icons.svg#chevron-triple-down"></use></svg>
-              </button>
-              <button id="at-mp3-batch" class="w46-button toggle" title="Recursive Batch Toggle" aria-pressed="true" type="button" aria-label="Recursive Batch Toggle">
-                <svg class="icon-svg"><use href="img/icons.svg#file-tree"></use></svg>
+              <button id="at-mp3-settings" class="w46-button" title="Theme.mp3 Generation Settings" type="button" aria-label="Theme.mp3 Generation Settings">
+                <svg class="icon-svg"><use href="img/icons.svg#archive-cog-outline"></use></svg>
               </button>
             </div>
           </div>
@@ -670,6 +664,50 @@
           <button id="sync-cancel-button" class="cancel">Cancel</button>
           <div class="dsbld-wrap"><button id="sync-dry-button" class="cancel sync-user">Dry Run</button></div>
           <div class="dsbld-wrap"><button id="sync-start-button" class="sync-user">Start Sync</button></div>
+        </footer>
+      </div>
+    </div>
+    <!-- #endregion -->
+
+    <!-- #region MARK: AnimeThemes MP3 Settings Modal
+    -->
+    <div id="at-mp3-settings-modal" class="modal-overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="at-mp3-settings-modal-title">
+      <div class="modal sync" role="document">
+        <header id="at-mp3-settings-modal-title">Theme.mp3 Generation Settings</header>
+        <div class="modal-body">
+          <label for="at-mp3-mode">Generation Mode</label>
+          <select id="at-mp3-mode">
+            <option value="0">All Import Roots</option>
+            <option value="1">Current Season Only</option>
+            <option value="2">Recently Imported Series</option>
+          </select>
+          <label class="shoko-checkbox">
+            <input id="at-mp3-force" type="checkbox" />
+            <span class="shoko-checkbox-icon" aria-hidden="true">
+              <svg class="unchecked"><use href="img/icons.svg#checkbox-blank-circle-outline"></use></svg>
+              <svg class="checked"><use href="img/icons.svg#checkbox-marked-circle-outline"></use></svg>
+            </span>
+            <span class="shoko-checkbox-text">
+              <span class="shoko-checkbox-title">Force Overwrite</span><br />
+              <small>Overwrite existing Theme.mp3 files</small>
+            </span>
+          </label>
+          <label class="shoko-checkbox">
+            <input id="at-mp3-batch" type="checkbox" />
+            <span class="shoko-checkbox-icon" aria-hidden="true">
+              <svg class="unchecked"><use href="img/icons.svg#checkbox-blank-circle-outline"></use></svg>
+              <svg class="checked"><use href="img/icons.svg#checkbox-marked-circle-outline"></use></svg>
+            </span>
+            <span class="shoko-checkbox-text">
+              <span class="shoko-checkbox-title">Recursive Batch</span><br />
+              <small>Process subfolders recursively</small>
+            </span>
+          </label>
+          <hr class="divider" />
+          <small>Leaving <b>Path Filter</b> empty runs across all qualifying import roots</small>
+        </div>
+        <footer>
+          <button id="at-mp3-settings-close" class="cancel" type="button" data-autofocus>Close</button>
         </footer>
       </div>
     </div>

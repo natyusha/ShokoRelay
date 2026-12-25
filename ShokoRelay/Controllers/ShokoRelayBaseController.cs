@@ -226,8 +226,9 @@ public abstract class ShokoRelayBaseController(ConfigProvider configProvider, IM
     /// <param name="taskName">Unique identifier for dashboard UI tracking.</param>
     /// <param name="queue">When <c>true</c>, enqueues asynchronously and returns immediately; when <c>false</c>, awaits immediate completion.</param>
     /// <param name="configure">Optional delegate configuring job parameters.</param>
+    /// <param name="storeForDashboard">When <c>true</c>, writes completion payloads to dashboard task polling results.</param>
     /// <returns>An <see cref="IActionResult"/> indicating queued status or returning the completed job payload.</returns>
-    protected async Task<IActionResult> ExecuteQueuedJobAsync<TJob>(string taskName, bool queue, Action<TJob>? configure = null)
+    protected async Task<IActionResult> ExecuteQueuedJobAsync<TJob>(string taskName, bool queue, Action<TJob>? configure = null, bool storeForDashboard = true)
         where TJob : RelayJobBase
     {
         var scheduler = HttpContext.RequestServices.GetRequiredService<IQueueScheduler>();
@@ -237,7 +238,7 @@ public abstract class ShokoRelayBaseController(ConfigProvider configProvider, IM
         {
             configure?.Invoke(job);
             job.ApiBase = apiBase;
-            job.TrackInDashboard = queue;
+            job.TrackInDashboard = queue && storeForDashboard;
         }
 
         string jobKey = JobKeyBuilder<TJob>.Create().UsingJobData(ConfigureJob).Build();
@@ -253,7 +254,7 @@ public abstract class ShokoRelayBaseController(ConfigProvider configProvider, IM
             {
                 TaskHelper.PrepareQueuedJob(jobKey);
                 await scheduler.Enqueue<TJob>(ConfigureWithKey, prioritize: true, ct: HttpContext.RequestAborted).ConfigureAwait(false);
-                TaskHelper.TrackQueuedJob(taskName, jobKey, storeForDashboard: true, scheduler);
+                TaskHelper.TrackQueuedJob(taskName, jobKey, storeForDashboard, scheduler);
                 return Ok(new RelayResponse<object>(Status: "queued", Message: "Queued in Shoko Job Queue.", Data: new { jobKey, queued = true }));
             }
 

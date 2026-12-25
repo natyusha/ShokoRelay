@@ -270,7 +270,7 @@ GET    /plex/automation/run?queue={true|false}                   -> RunPlexAutom
   - `dryRun`: (default false) if true, previews rating changes without modifying Plex.
 - `SyncPlexImages` queries Plex for generated episode thumbnails and scans VFS/collection paths for all local images, uploading and marking them as preferred in Shoko.
   - The generated episode thumbnails will not be uploaded if `TmdbThumbnails` is enabled or a local thumbnail is present.
-  - This includes season posters when using default TMDB seasons.
+  - This includes season posters for default TMDB seasons as well as custom Shoko and alternate TMDB orderings.
 - `RunPlexAutomationNow` triggers collection building, rating application, and image sync (if enabled) back-to-back for all series.
 
 ##### Notes:
@@ -332,7 +332,8 @@ GET    /vfs/tree/{seriesId}?root={name}                          -> GetVfsTreeSe
   - `refresh`: (default false) set to true to re-resolve series display titles from current provider settings and update the blueprint cache.
   - `summary`: (default false) set to true to omit nested `rootFiles` and `seasons` for rapid VFS Browser loading.
   - When `summary=false`, show-level local extra subfolders (such as `Scenes/` or `Shorts/`) are grouped into separate `isLocal` branches without `/metadata` links.
-  - Each series includes a pre-resolved `theme` object (`hasTheme`, `slug`, `upgrade`, `state`, `tooltip`, `sourceDir`), and each season includes pre-computed `displayName`, `isMovie`, `isLocal`, `metadataKey`, and `metadataLabel` fields.
+  - Each series includes a pre-resolved `theme` object (`hasTheme`, `slug`, `upgrade`, `state`, `tooltip`, `sourceDir`).
+    - With each season including pre-computed `displayName`, `isMovie`, `isLocal`, `metadataKey`, `metadataLabel`, and (for movies) `localSubfolders` fields.
   - When more than one root tab exists, a pre-merged virtual `All` tab is prepended.
   - Returns an `ETag` header and responds with `304 Not Modified` when `If-None-Match` matches (ignored when `refresh=true`).
 - `GetVfsTreeSeries` returns the pre-serialized `rootFiles` and `seasons` payload for a single series ID (optionally scoped to `root`), used for lazy row expansion in the VFS Browser.
@@ -558,7 +559,7 @@ POST   /animethemes/webm/download                                -> DownloadAnim
 
 ```
 GET    /animethemes/mp3                                          -> AnimeThemesMp3
-       [?path={path}&slug={slug}&offset={int}&batch={true|false}&force={true|false}&seasonal={true|false}&queue={true|false}]
+       [?path={path}&slug={slug}&offset={int}&batch={true|false}&force={true|false}&seasonal={true|false}&recent={int}&queue={true|false}&seriesId={int}]
 GET    /animethemes/mp3/cache                                    -> GetAnimeThemesMp3Cache
 GET    /animethemes/mp3/audit?queue={true|false}                 -> AuditAnimeThemesMp3
 GET    /animethemes/mp3/stream?path={path}                       -> AnimeThemesMp3Stream
@@ -567,14 +568,14 @@ GET    /animethemes/mp3/random?refresh={true|false}              -> AnimeThemesM
 ```
 
 - `AnimeThemesMp3` generates or batches Theme.mp3 files using parallelism.
-  - `path`: (required) relative or absolute Shoko/Plex path (must resolve inside a configured Shoko managed folder).
+  - `path`: (optional when `batch=true`) relative or absolute Shoko/Plex path (empty runs across all qualifying VFS-enabled import roots).
   - `slug`: (optional) specific theme identifier (e.g., OP1).
   - `offset`: (default 0) selection index when multiple themes match.
   - `batch`: (default false) set to true to recursively process subfolders.
   - `force`: (default false) set to true to overwrite existing `Theme.mp3` files.
   - `seasonal`: (default false) if `batch=true`, filter processing to anime which started airing in the current season (with a one-month early buffer).
-  - `queue`: (default false) only applies when `batch=true`; enqueues the batch MP3 run in Shoko's queue and returns immediately.
-    - Single-folder generation (`batch=false`) always runs inline and returns the result for immediate playback.
+  - `recent`: (optional) if `batch=true`, limit processing to the N most recently imported Shoko series (1–1000, ordered by `LocalID` descending).
+  - `queue`: (default false) enqueues batch runs (`AtMp3BatchJob`) or single-series VFS Browser runs (`AtMp3SingleJob`, with optional `seriesId` blueprint refresh) in Shoko's queue and returns immediately.
   - Response payloads use camelCase properties; skipped items include a normalized `skipReason` code (`exists`, `not-found`, `seasonal`, or `duplicate`).
 - `GetAnimeThemesMp3Cache` returns the dictionary of cached `Theme.mp3` folder paths mapped to their respective theme slugs.
 - `AuditAnimeThemesMp3` audits existing non-OP `Theme.mp3` files to check if an OP is available on AnimeThemes. It also repairs missing local cache slugs via ID3 tags.

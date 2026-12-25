@@ -103,55 +103,78 @@ public class AnimeThemesController(
 
     #region MP3 Generation
 
-    /// <summary>Generates Theme.mp3 files for anime series.</summary>
+    /// <summary>Generates Theme.mp3 files for anime series (empty <c>path</c> with <c>batch=true</c> runs across all qualifying VFS-enabled roots).</summary>
     /// <param name="query">Parameters for the MP3 generation request.</param>
-    /// <param name="queue">When <c>true</c>, enqueues batch MP3 generation in Shoko's queue and returns immediately.</param>
+    /// <param name="queue">When <c>true</c>, enqueues generation in Shoko's queue and returns immediately.</param>
+    /// <param name="seriesId">Optional Shoko Series ID to update in the VFS blueprint after queued single-series generation.</param>
     /// <returns>A task representing the result of the generation.</returns>
     [HttpGet("animethemes/mp3")]
-    public async Task<IActionResult> AnimeThemesMp3([FromQuery] AnimeThemesMp3Query query, [FromQuery] bool queue = false)
+    public async Task<IActionResult> AnimeThemesMp3([FromQuery] AnimeThemesMp3Query query, [FromQuery] bool queue = false, [FromQuery] int? seriesId = null)
     {
-        if (string.IsNullOrWhiteSpace(query.Path))
-            return BadRequest(new RelayResponse<object>(Status: "error", Message: "path is required"));
-
-        string mappedPath = PlexClient.MapPlexPathToShokoPath(query.Path);
         string? fullFolderPath = null;
-        try
+        if (string.IsNullOrWhiteSpace(query.Path))
         {
-            if (Path.IsPathRooted(mappedPath))
-                fullFolderPath = VfsShared.TrimRoot(mappedPath, fullPath: true);
-            else
+            if (!query.Batch)
+                return BadRequest(new RelayResponse<object>(Status: "error", Message: "path is required when batch is false"));
+        }
+        else
+        {
+            string mappedPath = PlexClient.MapPlexPathToShokoPath(query.Path);
+            try
             {
-                string relativeCandidate = VfsShared.NormalizeSeparators(mappedPath).TrimLeadingSlashes();
-                foreach (var folderPath in VfsShared.GetManagedFolderPaths(videoService))
+                if (Path.IsPathRooted(mappedPath))
+                    fullFolderPath = VfsShared.TrimRoot(mappedPath, fullPath: true);
+                else
                 {
-                    string candidate = Path.GetFullPath(Path.Combine(folderPath, relativeCandidate));
-                    if (VfsShared.IsPathUnderDirectory(candidate, folderPath) && fileSystem.DirectoryExists(candidate))
+                    string relativeCandidate = VfsShared.NormalizeSeparators(mappedPath).TrimLeadingSlashes();
+                    foreach (var folderPath in VfsShared.GetManagedFolderPaths(videoService))
                     {
-                        fullFolderPath = VfsShared.TrimRoot(candidate);
-                        break;
+                        string candidate = Path.GetFullPath(Path.Combine(folderPath, relativeCandidate));
+                        if (VfsShared.IsPathUnderDirectory(candidate, folderPath) && fileSystem.DirectoryExists(candidate))
+                        {
+                            fullFolderPath = VfsShared.TrimRoot(candidate);
+                            break;
+                        }
                     }
                 }
             }
-        }
-        catch (ArgumentException)
-        {
-            return BadRequest(new RelayResponse<object>(Status: "error", Message: "Invalid path."));
-        }
+            catch (ArgumentException)
+            {
+                return BadRequest(new RelayResponse<object>(Status: "error", Message: "Invalid path."));
+            }
 
-        if (string.IsNullOrEmpty(fullFolderPath) || !IsInsideManagedFolders(fullFolderPath, allowRoot: true))
-            return BadRequest(new RelayResponse<object>(Status: "error", Message: "Path must be inside a configured Shoko managed folder."));
+            if (string.IsNullOrEmpty(fullFolderPath) || !IsInsideManagedFolders(fullFolderPath, allowRoot: true))
+                return BadRequest(new RelayResponse<object>(Status: "error", Message: "Path must be inside a configured Shoko managed folder."));
+        }
 
         query = query with { Path = fullFolderPath };
 
         if (query.Batch)
             return await ExecuteQueuedJobAsync<AtMp3BatchJob>(ShokoRelayConstants.TaskAtMp3Build, queue, job =>
                 {
-                    job.FolderPath = fullFolderPath;
+                    job.FolderPath = fullFolderPath ?? string.Empty;
                     job.Slug = query.Slug;
                     job.Offset = query.Offset;
                     job.Force = query.Force;
                     job.Seasonal = query.Seasonal;
+                    job.Recent = query.Recent;
                 })
+                .ConfigureAwait(false);
+
+        if (queue)
+            return await ExecuteQueuedJobAsync<AtMp3SingleJob>(
+                    ShokoRelayConstants.TaskAtMp3Build,
+                    queue: true,
+                    job =>
+                    {
+                        job.FolderPath = fullFolderPath!;
+                        job.SeriesId = seriesId;
+                        job.Slug = query.Slug;
+                        job.Offset = query.Offset;
+                        job.Force = query.Force;
+                    },
+                    storeForDashboard: false
+                )
                 .ConfigureAwait(false);
 
         // Single generation does not require a persistent log file, but still uses the VfsLock for safety.

@@ -96,9 +96,9 @@ public sealed class AtWebmDownloadJob(AnimeThemesWebmDownloader webmDownloader, 
 
 #endregion
 
-#region MP3 Batch & Audit
+#region MP3 BatchSingleAudit
 
-/// <summary>Queue job generating <c>Theme.mp3</c> files in batch across a directory tree.</summary>
+/// <summary>Queue job generating <c>Theme.mp3</c> files in batch across a directory tree or all qualifying roots.</summary>
 [NetworkRequired]
 [DatabaseRequired]
 [LimitConcurrency(1)]
@@ -107,7 +107,7 @@ public sealed class AtWebmDownloadJob(AnimeThemesWebmDownloader webmDownloader, 
 public sealed class AtMp3BatchJob(AnimeThemesMp3Generator mp3Generator, IJobCancellationAccessor cancellation, IJobProgressAccessor progress, ILogger<AtMp3BatchJob> logger)
     : RelayJobBase(cancellation, progress, logger)
 {
-    /// <summary>Root directory path to process.</summary>
+    /// <summary>Root directory path to process, or empty to scan all qualifying VFS-enabled roots.</summary>
     [JobKeyMember("path", 0)]
     public string FolderPath { get; set; } = string.Empty;
 
@@ -127,13 +127,20 @@ public sealed class AtMp3BatchJob(AnimeThemesMp3Generator mp3Generator, IJobCanc
     [JobKeyMember("seasonal", 4)]
     public bool Seasonal { get; set; }
 
+    /// <summary>Optional count of most recently imported series to target.</summary>
+    [JobKeyMember("recent", 5)]
+    public int? Recent { get; set; }
+
     /// <inheritdoc/>
     [JsonIgnore]
     public override string TypeName => $"{ShokoRelayConstants.Name}: Generate Theme.mp3 Batch";
 
     /// <inheritdoc/>
     [JsonIgnore]
-    public override string Title => $"{ShokoRelayConstants.Name}: Generate Theme.mp3 Batch ({Path.GetFileName(FolderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))})";
+    public override string Title =>
+        string.IsNullOrWhiteSpace(FolderPath)
+            ? (Recent is > 0 ? $"{ShokoRelayConstants.Name}: Generate Theme.mp3 (Recent {Recent})" : $"{ShokoRelayConstants.Name}: Generate Theme.mp3 (All Roots)")
+            : $"{ShokoRelayConstants.Name}: Generate Theme.mp3 Batch ({Path.GetFileName(FolderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))})";
 
     /// <inheritdoc/>
     public override Task Process() =>
@@ -141,11 +148,85 @@ public sealed class AtMp3BatchJob(AnimeThemesMp3Generator mp3Generator, IJobCanc
             ShokoRelayConstants.TaskAtMp3Build,
             $"{ShokoRelayConstants.TaskAtMp3Build}.report",
             Report.BuildAtMp3Report,
-            () => mp3Generator.ProcessBatchAsync(new AnimeThemesMp3Query(FolderPath, Slug, Offset, Batch: true, Force, Seasonal), CancellationToken, Progress),
+            () => mp3Generator.ProcessBatchAsync(new AnimeThemesMp3Query(FolderPath, Slug, Offset, Batch: true, Force, Seasonal, Recent), CancellationToken, Progress),
             result => result.Items.Any(item => item.Status == "cancelled"),
             semaphore: VfsShared.VfsLock,
             summarize: static result => BuildSummary(result.Errors, $"processed: {result.Processed}, skipped: {result.Skipped}")
         );
+}
+
+/// <summary>Queue job generating a single <c>Theme.mp3</c> file from the VFS Browser without overwriting the batch report.</summary>
+[NetworkRequired]
+[DatabaseRequired]
+[LimitConcurrency(1)]
+[DisallowConcurrencyGroup("ShokoRelay_VFS")]
+[JobKeyGroup("ShokoRelay")]
+public sealed class AtMp3SingleJob(AnimeThemesMp3Generator mp3Generator, VfsBuilder vfsBuilder, IJobCancellationAccessor cancellation, IJobProgressAccessor progress, ILogger<AtMp3SingleJob> logger)
+    : RelayJobBase(cancellation, progress, logger)
+{
+    /// <summary>Physical series directory path to process.</summary>
+    [JobKeyMember("path", 0)]
+    public string FolderPath { get; set; } = string.Empty;
+
+    /// <summary>Optional primary Shoko Series ID to rebuild in the VFS blueprint after generating a theme.</summary>
+    [JobKeyMember("seriesId", 1)]
+    public int? SeriesId { get; set; }
+
+    /// <summary>Optional theme slug filter.</summary>
+    [JobKeyMember("slug", 2)]
+    public string? Slug { get; set; }
+
+    /// <summary>Theme index offset.</summary>
+    [JobKeyMember("offset", 3)]
+    public int Offset { get; set; }
+
+    /// <summary>Whether to overwrite an existing <c>Theme.mp3</c> file.</summary>
+    [JobKeyMember("force", 4)]
+    public bool Force { get; set; }
+
+    /// <inheritdoc/>
+    [JsonIgnore]
+    public override string TypeName => $"{ShokoRelayConstants.Name}: Generate Theme.mp3";
+
+    /// <inheritdoc/>
+    [JsonIgnore]
+    public override string Title =>
+        SeriesId is > 0
+            ? $"{ShokoRelayConstants.Name}: Generate Theme.mp3 [{SeriesId.Value}]"
+            : $"{ShokoRelayConstants.Name}: Generate Theme.mp3 ({Path.GetFileName(FolderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))})";
+
+    /// <inheritdoc/>
+    public override async Task Process()
+    {
+        string jobKey = !string.IsNullOrEmpty(TrackedJobKey) ? TrackedJobKey : JobKeyBuilder.BuildFor(this);
+        await VfsShared.VfsLock.WaitAsync(CancellationToken).ConfigureAwait(false);
+        try
+        {
+            TaskHelper.StartTask(ShokoRelayConstants.TaskAtMp3Build);
+            Progress.Report(0);
+            var result = await mp3Generator.ProcessSingleAsync(new AnimeThemesMp3Query(FolderPath, Slug, Offset, Batch: false, Force, Seasonal: false), null, CancellationToken).ConfigureAwait(false);
+            if (result.Status == "ok" && (SeriesId ?? result.SeriesId) is int refreshSeriesId && refreshSeriesId > 0)
+                vfsBuilder.Build(refreshSeriesId, cleanRoot: false, cancellationToken: CancellationToken);
+
+            TaskHelper.CompleteTask(ShokoRelayConstants.TaskAtMp3Build, result, jobKey, storeForDashboard: false);
+            Progress.Report(100);
+        }
+        catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
+        {
+            TaskHelper.CompleteTask(ShokoRelayConstants.TaskAtMp3Build, new { status = "cancelled" }, jobKey, storeForDashboard: false);
+            throw;
+        }
+        catch (Exception exception)
+        {
+            Logger.LogWarning(exception, "AnimeThemes MP3: Single queued generation failed for '{Path}'", FolderPath);
+            TaskHelper.CompleteTask(ShokoRelayConstants.TaskAtMp3Build, new { status = "error", message = exception.Message }, jobKey, storeForDashboard: false);
+            throw;
+        }
+        finally
+        {
+            VfsShared.VfsLock.Release();
+        }
+    }
 }
 
 /// <summary>Queue job auditing cached non-OP1 <c>Theme.mp3</c> files for available upgrades.</summary>
