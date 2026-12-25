@@ -332,14 +332,14 @@ public partial class AnimeThemesMapping(
         }
 
         if (resolvedEntries.Count == 0)
-            return 0;
+            return await HealMissingAniDbIdsAsync(cancellationToken).ConfigureAwait(false);
 
+        int addedCount = 0;
         await VfsShared.VfsLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             var (latestComments, entries) = await ReadMappingFileAsync(mapPath, cancellationToken).ConfigureAwait(false);
             var existingByPath = entries.ToDictionary(entry => entry.FilePath, StringComparer.OrdinalIgnoreCase);
-            int addedCount = 0;
 
             foreach (var entry in resolvedEntries)
             {
@@ -360,12 +360,93 @@ public partial class AnimeThemesMapping(
                 await SaveMappingFileAsync(mapPath, latestComments, entries, cancellationToken).ConfigureAwait(false);
                 logger.LogInformation("AnimeThemes Map: Appended {Count} new entries to mapping file.", addedCount);
             }
-
-            return addedCount;
         }
         finally
         {
             VfsShared.VfsLock.Release();
+        }
+
+        int healedCount = await HealMissingAniDbIdsAsync(cancellationToken).ConfigureAwait(false);
+        return addedCount + healedCount;
+    }
+
+    /// <summary>Re-queries GraphQL metadata for any mapping entries stuck with <c>AniDbId &lt;= 0</c> and atomically updates the CSV when new IDs are found.</summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="holdsVfsLock">When <c>true</c>, assumes the caller already holds <see cref="VfsShared.VfsLock"/>.</param>
+    /// <returns>The count of entries repaired with a valid AniDB ID.</returns>
+    public async Task<int> HealMissingAniDbIdsAsync(CancellationToken cancellationToken = default, bool holdsVfsLock = false)
+    {
+        string mapPath = Path.Combine(configProvider.ConfigDirectory, ShokoRelayConstants.FileAtMapping);
+        List<AnimeThemesMappingEntry> missingEntries;
+
+        if (!holdsVfsLock)
+            await VfsShared.VfsLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var (_, initialEntries) = await ReadMappingFileAsync(mapPath, cancellationToken).ConfigureAwait(false);
+            missingEntries = [.. initialEntries.Where(static entry => entry.AniDbId <= 0)];
+        }
+        finally
+        {
+            if (!holdsVfsLock)
+                VfsShared.VfsLock.Release();
+        }
+
+        if (missingEntries.Count == 0)
+            return 0;
+
+        var healedByPath = new Dictionary<string, AnimeThemesMappingEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var staleEntry in missingEntries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var (lookup, _) = await FetchMetadataAsync(Path.GetFileName(staleEntry.FilePath), null, cancellationToken).ConfigureAwait(false);
+                if (lookup is { AniDbId: > 0 })
+                    healedByPath[staleEntry.FilePath] = new AnimeThemesMappingEntry(staleEntry.FilePath, lookup);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                logger.LogDebug(exception, "AnimeThemes Map: Self-heal lookup failed for '{Path}'", staleEntry.FilePath);
+            }
+        }
+
+        if (healedByPath.Count == 0)
+            return 0;
+
+        if (!holdsVfsLock)
+            await VfsShared.VfsLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var (latestComments, entries) = await ReadMappingFileAsync(mapPath, cancellationToken).ConfigureAwait(false);
+            int healedCount = 0;
+
+            for (int entryIndex = 0; entryIndex < entries.Count; entryIndex++)
+                if (entries[entryIndex].AniDbId <= 0 && healedByPath.TryGetValue(entries[entryIndex].FilePath, out var healedEntry))
+                {
+                    entries[entryIndex] = healedEntry;
+                    healedCount++;
+                    logger.LogInformation(
+                        "AnimeThemes Map: Self-healed missing AniDB ID for '{Path}' -> VideoID: {VideoId}, AniDB ID: {AnidbId}",
+                        healedEntry.FilePath,
+                        healedEntry.VideoId,
+                        healedEntry.AniDbId
+                    );
+                }
+
+            if (healedCount > 0)
+                await SaveMappingFileAsync(mapPath, latestComments, entries, cancellationToken).ConfigureAwait(false);
+
+            return healedCount;
+        }
+        finally
+        {
+            if (!holdsVfsLock)
+                VfsShared.VfsLock.Release();
         }
     }
 
@@ -519,21 +600,23 @@ public partial class AnimeThemesMapping(
         var videoEntry = await _apiClient.FetchVideoWithArtistsAsync(fileName, cancellationToken).ConfigureAwait(false);
         if (videoEntry == null)
             return (null, false);
-        var first = videoEntry.Animethemeentries?.Nodes?.FirstOrDefault();
-        if (first?.Animetheme == null)
+        var first = videoEntry.Entries?.Nodes?.FirstOrDefault();
+        if (first?.Theme == null)
             return (null, false);
 
         string[] seasonOrder = ["Winter", "Spring", "Summer", "Fall"];
-        var allAnime = videoEntry.Animethemeentries?.Nodes?.Select(entry => entry.Animetheme?.Anime).Where(anime => anime != null).ToList() ?? [];
+        var allAnime = videoEntry.Entries?.Nodes?.Select(entry => entry.Theme?.Anime).Where(anime => anime != null).ToList() ?? [];
 
         var best = allAnime
             .Select(entry => new
             {
                 Entry = entry,
                 Year = entry!.Year ?? 9999,
-                SeasonOrder = entry.Season != null ? Array.IndexOf(seasonOrder, entry.Season) : 9999,
+                SeasonOrder = entry.Season != null && Array.FindIndex(seasonOrder, season => string.Equals(season, entry.Season, StringComparison.OrdinalIgnoreCase)) is int seasonIndex && seasonIndex >= 0
+                    ? seasonIndex
+                    : 9999,
                 Ids = entry
-                    .Resources?.Nodes?.Where(resource => string.Equals(resource.Site, "aniDB", StringComparison.OrdinalIgnoreCase) && resource.ExternalId.HasValue)
+                    .ResourcesV2?.Where(resource => string.Equals(resource.Site, "ANIDB", StringComparison.OrdinalIgnoreCase) && resource.ExternalId is > 0)
                     .Select(resource => resource.ExternalId!.Value)
                     .OrderBy(id => id)
                     .ToList(),
@@ -546,7 +629,14 @@ public partial class AnimeThemesMapping(
 
         int anidbId = overrideAnidbId ?? best?.Ids?[0] ?? 0;
         bool idMissing = anidbId <= 0;
-        var theme = first.Animetheme;
+        var theme = first.Theme;
+        string normalizedOverlap = videoEntry.Overlap?.ToUpperInvariant() switch
+        {
+            "TRANS" => "Transition",
+            "OVER" => "Over",
+            "NONE" => "None",
+            var raw => raw ?? "",
+        };
 
         return (
             new AnimeThemesVideoLookup(
@@ -555,7 +645,7 @@ public partial class AnimeThemesMapping(
                 videoEntry.Nc,
                 theme.Slug ?? "",
                 first.Version,
-                string.Join(" / ", theme.Song?.Performances?.Select(performance => performance.Artist?.Name?.Main).Where(name => !string.IsNullOrEmpty(name)) ?? []),
+                string.Join(" / ", theme.Song?.Staff?.Select(staff => staff.Artist?.Name?.Main).Where(name => !string.IsNullOrEmpty(name)) ?? []),
                 theme.Song?.Title?.Romaji ?? "",
                 videoEntry.Lyrics,
                 videoEntry.Subbed,
@@ -565,7 +655,7 @@ public partial class AnimeThemesMapping(
                 videoEntry.Source ?? "",
                 videoEntry.Resolution ?? 0,
                 first.Episodes ?? "",
-                videoEntry.Overlap ?? ""
+                normalizedOverlap
             ),
             idMissing
         );

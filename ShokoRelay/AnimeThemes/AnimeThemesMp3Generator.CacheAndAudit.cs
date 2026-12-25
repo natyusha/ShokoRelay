@@ -150,7 +150,7 @@ public partial class AnimeThemesMp3Generator
                                     return;
 
                                 var anime = await _apiClient.FetchAnimeThemesAsync(series.AnidbAnimeID, token).ConfigureAwait(false);
-                                var animethemes = anime?.FirstOrDefault()?.Animethemes ?? [];
+                                var animethemes = anime?.FirstOrDefault()?.Themes ?? [];
                                 var firstOpTheme = animethemes.Where(theme => theme.Slug != null && IsOp(theme.Slug)).OrderBy(theme => ExtractSlugNumber(theme.Slug!)).FirstOrDefault();
                                 var firstEdTheme = animethemes.Where(theme => theme.Slug != null && IsEd(theme.Slug)).OrderBy(theme => ExtractSlugNumber(theme.Slug!)).FirstOrDefault();
 

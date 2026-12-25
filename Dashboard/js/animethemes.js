@@ -35,7 +35,7 @@
     if (force) params.set("force", "true");
     if (batch) params.set("batch", "true");
     if (mode === 1) params.set("seasonal", "true");
-    else if (mode === 2) params.set("recent", String(activeAtConfig?.Playback?.AnimeThemesMp3RecentCount || 10));
+    else if (mode === 2 && !hasPath) params.set("recent", String(activeAtConfig?.Playback?.AnimeThemesMp3RecentCount || 10));
     return params;
   };
   // #endregion

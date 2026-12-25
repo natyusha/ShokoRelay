@@ -260,14 +260,14 @@ public class AnimeThemesWebmDownloader(
                 var recentProgress = progress.Throttle().ForItems(targetCount);
                 recentProgress.Report(0);
                 int remaining = targetCount;
-                int page = 1;
+                string? afterCursor = null;
                 bool hasNext = true;
                 string[] seasonOrder = ["Winter", "Spring", "Summer", "Fall"];
 
                 while (hasNext && remaining > 0 && !cancellationToken.IsCancellationRequested)
                 {
-                    var response = await _apiClient.FetchRecentVideosAsync(Math.Min(remaining, RecentPageSize), page, cancellationToken).ConfigureAwait(false);
-                    var videos = response?.Data;
+                    var response = await _apiClient.FetchRecentVideosAsync(Math.Min(remaining, RecentPageSize), afterCursor, cancellationToken).ConfigureAwait(false);
+                    var videos = response?.Nodes;
                     if (videos == null || videos.Count == 0)
                         break;
 
@@ -278,10 +278,14 @@ public class AnimeThemesWebmDownloader(
                         remaining--;
 
                         var primaryAnime = video
-                            .Animethemeentries?.Nodes?.Select(node => node.Animetheme?.Anime)
+                            .Entries?.Nodes?.Select(node => node.Theme?.Anime)
                             .Where(anime => anime != null)
                             .OrderBy(anime => anime!.Year ?? 9999)
-                            .ThenBy(anime => anime!.Season != null ? Array.IndexOf(seasonOrder, anime.Season) : 9999)
+                            .ThenBy(anime =>
+                                anime!.Season != null && Array.FindIndex(seasonOrder, season => string.Equals(season, anime.Season, StringComparison.OrdinalIgnoreCase)) is int seasonIndex && seasonIndex >= 0
+                                    ? seasonIndex
+                                    : 9999
+                            )
                             .FirstOrDefault();
 
                         try
@@ -294,32 +298,36 @@ public class AnimeThemesWebmDownloader(
                         }
                     }
 
-                    hasNext = response?.PaginatorInfo?.HasMorePages ?? false;
-                    page++;
+                    hasNext = response?.PageInfo?.HasNextPage ?? false;
+                    afterCursor = response?.PageInfo?.EndCursor;
+                    if (string.IsNullOrEmpty(afterCursor))
+                        break;
                 }
             }
             else
             {
                 bool nameLimitActive = !string.IsNullOrWhiteSpace(query.Name);
-                int page = 1;
+                string? afterCursor = null;
+                int pageCount = 0;
                 bool hasNext = true;
 
                 while (hasNext && !cancellationToken.IsCancellationRequested)
                 {
-                    if (nameLimitActive && (downloaded >= NameFilterMaxDownloads || page > NameFilterMaxPages))
+                    if (nameLimitActive && (downloaded >= NameFilterMaxDownloads || pageCount >= NameFilterMaxPages))
                         break;
 
-                    var response = await _apiClient.FetchAnimePageAsync(query.Year, query.Season, query.Name, page, cancellationToken).ConfigureAwait(false);
-                    var animeList = response?.Data;
+                    var response = await _apiClient.FetchAnimePageAsync(query.Year, query.Season, query.Name, afterCursor, cancellationToken).ConfigureAwait(false);
+                    var animeList = response?.Nodes;
                     if (animeList == null || animeList.Count == 0)
                         break;
+                    pageCount++;
 
                     foreach (var anime in animeList)
                     {
                         if (nameLimitActive && downloaded >= NameFilterMaxDownloads)
                             break;
 
-                        foreach (var theme in anime.Animethemes ?? [])
+                        foreach (var theme in anime.Themes ?? [])
                         {
                             if ((nameLimitActive && downloaded >= NameFilterMaxDownloads) || cancellationToken.IsCancellationRequested)
                                 break;
@@ -327,7 +335,7 @@ public class AnimeThemesWebmDownloader(
                             try
                             {
                                 var details = await _apiClient.FetchAnimeThemeWithArtistsAsync(theme.Id, cancellationToken).ConfigureAwait(false);
-                                var video = details?.Animethemeentries?.FirstOrDefault()?.Videos?.Nodes?.FirstOrDefault();
+                                var video = details?.Entries?.FirstOrDefault()?.Videos?.Nodes?.FirstOrDefault();
                                 if (video != null)
                                     await DownloadSingleVideoAsync(video.Basename, video.Link, anime.Year, anime.Season, $"theme ID {theme.Id}").ConfigureAwait(false);
                             }
@@ -343,8 +351,10 @@ public class AnimeThemesWebmDownloader(
                         }
                     }
 
-                    hasNext = response?.PaginatorInfo?.HasMorePages ?? false;
-                    page++;
+                    hasNext = response?.PageInfo?.HasNextPage ?? false;
+                    afterCursor = response?.PageInfo?.EndCursor;
+                    if (string.IsNullOrEmpty(afterCursor))
+                        break;
                 }
 
                 if (nameLimitActive && downloaded >= NameFilterMaxDownloads)

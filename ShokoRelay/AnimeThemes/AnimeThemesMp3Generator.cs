@@ -361,10 +361,10 @@ public partial class AnimeThemesMp3Generator(
             string? audioUrl = null;
             var (slugRaw, slugDisplay, songTitle, artist, animeTitle, animeSlug) = ("", "", "", "", "", "");
 
-            if (entry?.Animethemes != null && entry.Animethemes.Count > 0)
+            if (entry?.Themes != null && entry.Themes.Count > 0)
             {
                 var validThemes = entry
-                    .Animethemes.Where(theme =>
+                    .Themes.Where(theme =>
                     {
                         if (string.IsNullOrEmpty(query.Slug))
                             return theme.Slug != null && (IsOp(theme.Slug) || IsEd(theme.Slug));
@@ -403,7 +403,7 @@ public partial class AnimeThemesMp3Generator(
                 if (validThemes.Count > index)
                 {
                     var themeDetail = await _apiClient.FetchAnimeThemeWithArtistsAsync(validThemes[index].Id, cancellationToken).ConfigureAwait(false);
-                    audioUrl = themeDetail?.Animethemeentries?.FirstOrDefault()?.Videos?.Nodes?.FirstOrDefault()?.Audio?.Link;
+                    audioUrl = themeDetail?.Entries?.FirstOrDefault()?.Videos?.Nodes?.FirstOrDefault()?.Audio?.Link;
 
                     if (!string.IsNullOrEmpty(audioUrl))
                     {
@@ -412,7 +412,7 @@ public partial class AnimeThemesMp3Generator(
                         slugDisplay = $"{(basePart.StartsWith("OP", StringComparison.OrdinalIgnoreCase) ? "Opening" : "Ending")} {basePart[2..]}".Trim() + AnimeThemesHelper.FormatSlugTag(suffixPart);
                         songTitle = themeDetail.Song?.Title?.Romaji ?? "";
 
-                        var artists = themeDetail.Song?.Performances?.Select(performance => performance.Artist).ToList();
+                        var artists = themeDetail.Song?.Staff?.Select(staff => staff.Artist).ToList();
                         artist =
                             artists?.Count > 1 ? string.Join("; ", artists.Select(artistItem => artistItem?.Name?.Main).Where(name => !string.IsNullOrEmpty(name))) : artists?.FirstOrDefault()?.Name?.Main ?? "";
 

@@ -5,16 +5,16 @@ using System.Text.Json.Serialization;
 
 namespace ShokoRelay.AnimeThemes;
 
-/// <summary>HTTP client for AnimeThemes API interactions with rate limiting and JSON deserialization.</summary>
+/// <summary>HTTP client for AnimeThemes GraphQL API interactions with rate limiting and JSON deserialization.</summary>
 /// <param name="httpClient">HTTP client.</param>
 /// <param name="logger">Logger instance.</param>
 public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesApi>? logger = null)
 {
     #region Setup & State
 
-    private const string AtApiBase = "https://graphql.animethemes.moe/";
+    private const string AtApiBase = "https://rs.animethemes.moe/graphql";
     private static readonly TimeSpan s_minRequestInterval = TimeSpan.FromSeconds(0.7);
-    private static readonly JsonSerializerOptions s_jsonOptions = new() { PropertyNameCaseInsensitive = true };
+    private static readonly JsonSerializerOptions s_jsonOptions = new() { PropertyNameCaseInsensitive = true, NumberHandling = JsonNumberHandling.AllowReadingFromString };
 
     private readonly HttpClient _http = httpClient ?? new HttpClient();
     private readonly SemaphoreSlim _rateLock = new(1, 1);
@@ -27,47 +27,62 @@ public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesAp
 
     #region API Methods
 
-    /// <summary>Fetch video metadata with included audio, theme info, anime data, and song artists in a single optimized call.</summary>
-    /// <param name="videoBaseName">The base name of the video file to query.</param>
+    /// <summary>Fetch video metadata with included audio, theme info, anime data, and song staff artists by exact basename.</summary>
+    /// <param name="videoBaseName">The basename (or filename without extension) of the video file to query.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A <see cref="VideoWithAudioEntry"/> containing metadata, or null if not found.</returns>
-    public async Task<VideoWithAudioEntry?> FetchVideoWithArtistsAsync(string videoBaseName, CancellationToken cancellationToken) =>
-        (
-            await PostGraphQlAsync<VideoPaginationResponse>(
-                    @"query($basename: Mixed) {
-              videoPagination(where: { column: BASENAME, operator: EQ, value: $basename }) {
-                data {
-                  id basename nc subbed lyrics uncen resolution source overlap audio { link }
-                  animethemeentries {
-                    nodes {
-                      version episodes nsfw spoiler
-                      animetheme {
-                        id slug
-                        anime { id title { romaji } season year resources { nodes { externalId site } } }
-                        song { title { romaji } performances { artist { name { main } } } }
+    public async Task<VideoWithAudioEntry?> FetchVideoWithArtistsAsync(string videoBaseName, CancellationToken cancellationToken)
+    {
+        string stem = Path.GetFileNameWithoutExtension(videoBaseName);
+        if (string.IsNullOrWhiteSpace(stem))
+            return null;
+
+        const string Query =
+            @"query($search: String!, $page: Int!) {
+              search(search: $search, first: 25, page: $page) {
+                videos {
+                  pageInfo { hasNextPage }
+                  data {
+                    id basename filename nc subbed lyrics uncen resolution source overlap audio { link }
+                    entries {
+                      nodes {
+                        version episodes nsfw spoiler
+                        theme {
+                          id slug
+                          anime { id title { romaji } season year resourcesV2 { externalId site } }
+                          song { title { romaji } staff { artist { name { main } } } }
+                        }
                       }
                     }
                   }
                 }
               }
-            }",
-                    new { basename = videoBaseName },
-                    cancellationToken
-                )
-                .ConfigureAwait(false)
-        )?.VideoPagination?.Data?.FirstOrDefault();
+            }";
 
-    /// <summary>Fetch anime and available themes for mp3 generation with a given AniDB ID.</summary>
+        for (int pageNumber = 1; pageNumber <= 3; pageNumber++)
+        {
+            var videos = (await PostGraphQlAsync<SearchVideosResponse>(Query, new { search = stem, page = pageNumber }, cancellationToken).ConfigureAwait(false))?.Search?.Videos;
+            var match = videos?.Data?.FirstOrDefault(video =>
+                string.Equals(video.Basename, videoBaseName, StringComparison.OrdinalIgnoreCase) || string.Equals(video.Filename, stem, StringComparison.OrdinalIgnoreCase)
+            );
+            if (match != null || videos?.PageInfo?.HasNextPage != true)
+                return match;
+        }
+
+        return null;
+    }
+
+    /// <summary>Fetch anime and available themes for MP3 generation with a given AniDB ID.</summary>
     /// <param name="anidbId">The AniDB ID of the series.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A list of <see cref="AnimeThemesEntry"/> containing theme metadata, or null if not found.</returns>
     public async Task<List<AnimeThemesEntry>?> FetchAnimeThemesAsync(int anidbId, CancellationToken cancellationToken) =>
         (
-            await PostGraphQlAsync<FindAnimeResponse>(
+            await PostGraphQlAsync<FilterAnimeByExternalSiteResponse>(
                     @"query($anidbId: [Int!]) {
-              findAnimeByExternalSite(site: ANIDB, id: $anidbId) {
+              filterAnimeByExternalSite(site: ANIDB, id: $anidbId) {
                 title { romaji } slug
-                animethemes { id slug }
+                themes { id slug }
               }
             }",
                     new { anidbId = new[] { anidbId } },
@@ -76,19 +91,19 @@ public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesAp
                 .ConfigureAwait(false)
         )?.Anime;
 
-    /// <summary>Fetch animetheme details for mp3 generation, including artists.</summary>
+    /// <summary>Fetch anime theme details for MP3 generation, including song staff artists.</summary>
     /// <param name="themeId">The internal AnimeThemes theme ID.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A <see cref="ThemeWithAudioWrapper"/> containing audio and artist info, or null if not found.</returns>
     public async Task<ThemeWithAudioWrapper?> FetchAnimeThemeWithArtistsAsync(int themeId, CancellationToken cancellationToken) =>
         (
-            await PostGraphQlAsync<AnimeThemePaginationResponse>(
-                    @"query($themeId: Mixed) {
-              animethemePagination(where: { column: ID, operator: EQ, value: $themeId }) {
-                data {
+            await PostGraphQlAsync<ThemeConnectionResponse>(
+                    @"query($themeId: Int!) {
+              themeConnection(filter: { idIn: [$themeId] }, pagination: { first: 1 }) {
+                nodes {
                   id slug
-                  song { title { romaji } performances { artist { name { main } } } }
-                  animethemeentries {
+                  song { title { romaji } staff { artist { name { main } } } }
+                  entries {
                     version episodes nsfw spoiler
                     videos {
                       nodes { id basename link audio { link } }
@@ -101,63 +116,63 @@ public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesAp
                     cancellationToken
                 )
                 .ConfigureAwait(false)
-        )?.AnimethemePagination?.Data?.FirstOrDefault();
+        )?.ThemeConnection?.Nodes?.FirstOrDefault();
 
-    /// <summary>Fetch a paginated list of anime matching specific filters for bulk WebM downloads.</summary>
+    /// <summary>Fetch a cursor-paginated list of anime matching specific filters for bulk WebM downloads.</summary>
     /// <param name="year">Optional broadcast year filter.</param>
     /// <param name="season">Optional broadcast season filter.</param>
     /// <param name="name">Optional anime name filter.</param>
-    /// <param name="page">The current pagination page.</param>
+    /// <param name="afterCursor">Optional cursor from the previous page's <c>endCursor</c>.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A <see cref="AnimePagination"/> containing a page of anime results.</returns>
-    public async Task<AnimePagination?> FetchAnimePageAsync(int? year, string? season, string? name, int page, CancellationToken cancellationToken)
+    /// <returns>An <see cref="AnimeConnection"/> containing a page of anime results.</returns>
+    public async Task<AnimeConnection?> FetchAnimePageAsync(int? year, string? season, string? name, string? afterCursor, CancellationToken cancellationToken)
     {
         var filters = new List<string>();
-        var variables = new Dictionary<string, object?> { ["page"] = page };
-        var varDefs = new List<string> { "$page: Int" };
+        var variables = new Dictionary<string, object?> { ["after"] = afterCursor };
+        var varDefs = new List<string> { "$after: String" };
 
         if (year.HasValue)
-            filters.Add($"{{ column: YEAR, operator: EQ, value: {year.Value} }}");
+            filters.Add($"year: {year.Value}");
         if (!string.IsNullOrWhiteSpace(season) && season.All(char.IsAsciiLetter))
-            filters.Add($"{{ column: SEASON, operator: EQ, value: {season.ToUpperInvariant()} }}");
+            filters.Add($"season: {season.ToUpperInvariant()}");
         if (!string.IsNullOrWhiteSpace(name))
         {
-            varDefs.Add("$name: Mixed");
-            variables["name"] = $"%{name}%";
-            filters.Add("{ column: TITLE_ROMAJI, operator: LIKE, value: $name }");
+            varDefs.Add("$titleLike: String");
+            variables["titleLike"] = $"%{name}%";
+            filters.Add("titleLike: $titleLike");
         }
 
-        string whereClause = filters.Count > 0 ? $"where: {{ AND: [{string.Join(", ", filters)}] }}" : "";
+        string filterArg = filters.Count > 0 ? $", filter: {{ {string.Join(", ", filters)} }}" : string.Empty;
         string query =
             $@"query({string.Join(", ", varDefs)}) {{
-          animePagination(page: $page, first: 15, {whereClause}) {{
-            paginatorInfo {{ hasMorePages }}
-            data {{
+          animeConnection(pagination: {{ first: 15, after: $after }}{filterArg}) {{
+            pageInfo {{ hasNextPage endCursor }}
+            nodes {{
               id title {{ romaji }} season year
-              animethemes {{ id slug }}
+              themes {{ id slug }}
             }}
           }}
         }}";
 
-        return (await PostGraphQlAsync<AnimePaginationResponse>(query, variables, cancellationToken).ConfigureAwait(false))?.AnimePagination;
+        return (await PostGraphQlAsync<AnimeConnectionResponse>(query, variables, cancellationToken).ConfigureAwait(false))?.AnimeConnection;
     }
 
-    /// <summary>Fetches a paginated list of the most recently added AnimeThemes videos ordered by creation date descending.</summary>
+    /// <summary>Fetches a cursor-paginated list of the most recently added AnimeThemes videos ordered by creation date descending.</summary>
     /// <param name="first">Maximum number of video entries to request on this page.</param>
-    /// <param name="page">The 1-based pagination page index.</param>
+    /// <param name="afterCursor">Optional cursor from the previous page's <c>endCursor</c>.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A <see cref="RecentVideoPagination"/> containing a page of recently added videos.</returns>
-    public async Task<RecentVideoPagination?> FetchRecentVideosAsync(int first, int page, CancellationToken cancellationToken)
+    /// <returns>A <see cref="RecentVideoConnection"/> containing a page of recently added videos.</returns>
+    public async Task<RecentVideoConnection?> FetchRecentVideosAsync(int first, string? afterCursor, CancellationToken cancellationToken)
     {
         const string Query =
-            @"query($first: Int, $page: Int) {
-          videoPagination(first: $first, page: $page, sort: [CREATED_AT_DESC]) {
-            paginatorInfo { hasMorePages }
-            data {
+            @"query($first: Int, $after: String) {
+          videoConnection(pagination: { first: $first, after: $after }, sort: [CREATED_AT_DESC]) {
+            pageInfo { hasNextPage endCursor }
+            nodes {
               id basename link
-              animethemeentries {
+              entries {
                 nodes {
-                  animetheme {
+                  theme {
                     anime { year season }
                   }
                 }
@@ -166,7 +181,7 @@ public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesAp
           }
         }";
 
-        return (await PostGraphQlAsync<RecentVideoPaginationResponse>(Query, new { first, page }, cancellationToken).ConfigureAwait(false))?.VideoPagination;
+        return (await PostGraphQlAsync<RecentVideoConnectionResponse>(Query, new { first, after = afterCursor }, cancellationToken).ConfigureAwait(false))?.VideoConnection;
     }
 
     #endregion
@@ -302,29 +317,43 @@ public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesAp
     /// <param name="Message">Error description text.</param>
     public sealed record GraphQlError(string? Message);
 
-    /// <summary>Response for video pagination queries.</summary>
-    /// <param name="VideoPagination">The paginated video results container.</param>
-    public sealed record VideoPaginationResponse(VideoPagination? VideoPagination);
+    /// <summary>Response for search video queries.</summary>
+    /// <param name="Search">The search container.</param>
+    public sealed record SearchVideosResponse(SearchVideosContainer? Search);
 
-    /// <summary>Container for paginated video entries.</summary>
+    /// <summary>Container holding paginated video search results.</summary>
+    /// <param name="Videos">The paginated video results container.</param>
+    public sealed record SearchVideosContainer(VideoPagination? Videos);
+
+    /// <summary>Container for offset-paginated video entries.</summary>
     /// <param name="Data">Collection of video entries.</param>
-    public sealed record VideoPagination(List<VideoWithAudioEntry>? Data);
+    /// <param name="PageInfo">Offset pagination metadata.</param>
+    public sealed record VideoPagination(List<VideoWithAudioEntry>? Data, OffsetPageInfo? PageInfo);
+
+    /// <summary>Offset pagination metadata.</summary>
+    /// <param name="HasNextPage">True if another page exists.</param>
+    public sealed record OffsetPageInfo(bool HasNextPage);
+
+    /// <summary>Cursor pagination metadata.</summary>
+    /// <param name="HasNextPage">True if additional pages exist.</param>
+    /// <param name="EndCursor">Opaque cursor pointing to the last item of the current page.</param>
+    public sealed record CursorPageInfo(bool HasNextPage, string? EndCursor);
 
     /// <summary>Response for anime filtering by external site queries.</summary>
     /// <param name="Anime">Matching anime entities.</param>
-    public sealed record FindAnimeResponse([property: JsonPropertyName("findAnimeByExternalSite")] List<AnimeThemesEntry>? Anime);
+    public sealed record FilterAnimeByExternalSiteResponse([property: JsonPropertyName("filterAnimeByExternalSite")] List<AnimeThemesEntry>? Anime);
 
-    /// <summary>Response for anime theme pagination queries.</summary>
-    /// <param name="AnimethemePagination">The paginated anime theme results container.</param>
-    public sealed record AnimeThemePaginationResponse(AnimeThemePagination? AnimethemePagination);
+    /// <summary>Response for anime theme connection queries.</summary>
+    /// <param name="ThemeConnection">The theme connection results container.</param>
+    public sealed record ThemeConnectionResponse(ThemeConnection? ThemeConnection);
 
-    /// <summary>Container for paginated anime theme entries.</summary>
-    /// <param name="Data">Collection of anime theme metadata wrappers.</param>
-    public sealed record AnimeThemePagination(List<ThemeWithAudioWrapper>? Data);
+    /// <summary>Container for theme connection entries.</summary>
+    /// <param name="Nodes">Collection of anime theme metadata wrappers.</param>
+    public sealed record ThemeConnection(List<ThemeWithAudioWrapper>? Nodes);
 
-    /// <summary>Response for paginated anime queries.</summary>
-    /// <param name="AnimePagination">Paginated anime response container.</param>
-    public sealed record AnimePaginationResponse(AnimePagination? AnimePagination);
+    /// <summary>Response for cursor-paginated anime queries.</summary>
+    /// <param name="AnimeConnection">Paginated anime response container.</param>
+    public sealed record AnimeConnectionResponse(AnimeConnection? AnimeConnection);
 
     /// <summary>Multilingual title representation containing romanized text.</summary>
     /// <param name="Romaji">Romanized title string.</param>
@@ -339,22 +368,18 @@ public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesAp
     /// <param name="Site">Identifier of the external site.</param>
     public sealed record ResourceItem([property: JsonPropertyName("externalId")] int? ExternalId, string? Site);
 
-    /// <summary>Connection container for external resource references.</summary>
-    /// <param name="Nodes">List of linked resource nodes.</param>
-    public sealed record ResourceConnection(List<ResourceItem>? Nodes);
-
     /// <summary>Information about a performing artist or creator.</summary>
     /// <param name="Name">Name details of the artist.</param>
     public sealed record ArtistInfo(NameInfo? Name);
 
-    /// <summary>Performance link associating an artist with a musical composition.</summary>
-    /// <param name="Artist">The performing artist details.</param>
-    public sealed record PerformanceInfo(ArtistInfo? Artist);
+    /// <summary>Song staff entry associating an artist with a song.</summary>
+    /// <param name="Artist">The credited artist details.</param>
+    public sealed record SongStaffInfo(ArtistInfo? Artist);
 
-    /// <summary>Metadata for a musical song, including title and participating performances.</summary>
+    /// <summary>Metadata for a musical song, including title and participating staff.</summary>
     /// <param name="Title">The song composition title.</param>
-    /// <param name="Performances">List of credited artist performances.</param>
-    public sealed record SongInfo(TitleInfo? Title, List<PerformanceInfo>? Performances);
+    /// <param name="Staff">List of credited staff entries.</param>
+    public sealed record SongInfo(TitleInfo? Title, List<SongStaffInfo>? Staff);
 
     /// <summary>Link to an audio or video resource.</summary>
     /// <param name="Link">The direct resource URL.</param>
@@ -363,10 +388,10 @@ public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesAp
     /// <summary>Minimal anime metadata associated with a video theme entry.</summary>
     /// <param name="Id">Anime ID.</param>
     /// <param name="Title">Title of the anime.</param>
-    /// <param name="Season">Airing season name.</param>
+    /// <param name="Season">Airing season enum string.</param>
     /// <param name="Year">Airing broadcast year.</param>
-    /// <param name="Resources">Linked external database resources.</param>
-    public sealed record VideoAnimeOnly(int Id, TitleInfo? Title, string? Season, int? Year, ResourceConnection? Resources);
+    /// <param name="ResourcesV2">Direct list of linked external database resources.</param>
+    public sealed record VideoAnimeOnly(int Id, TitleInfo? Title, string? Season, int? Year, List<ResourceItem>? ResourcesV2);
 
     /// <summary>Detailed theme metadata including song information and series context.</summary>
     /// <param name="Id">Theme ID.</param>
@@ -380,28 +405,30 @@ public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesAp
     /// <param name="Episodes">Episode range string.</param>
     /// <param name="Nsfw">Not Safe For Work status flag.</param>
     /// <param name="Spoiler">Spoiler status flag.</param>
-    /// <param name="Animetheme">Associated theme metadata.</param>
-    public sealed record VideoThemeEntryWrapper(int Version, string? Episodes, bool Nsfw, bool Spoiler, VideoThemeFull? Animetheme);
+    /// <param name="Theme">Associated theme metadata.</param>
+    public sealed record VideoThemeEntryWrapper(int Version, string? Episodes, bool Nsfw, bool Spoiler, VideoThemeFull? Theme);
 
     /// <summary>Relay connection container for theme entries linked to a video.</summary>
     /// <param name="Nodes">List of theme entry nodes.</param>
-    public sealed record VideoThemeEntryConnection(List<VideoThemeEntryWrapper>? Nodes);
+    public sealed record VideoEntryConnection(List<VideoThemeEntryWrapper>? Nodes);
 
     /// <summary>Entry representing a video file and its associated technical attributes and audio links.</summary>
     /// <param name="Id">The unique video ID.</param>
-    /// <param name="Basename">Physical basename of the video file.</param>
+    /// <param name="Basename">Physical basename including extension.</param>
+    /// <param name="Filename">Video filename without extension.</param>
     /// <param name="Nc">No Credits status flag.</param>
     /// <param name="Subbed">Subtitles present flag.</param>
     /// <param name="Lyrics">Timed lyrics present flag.</param>
     /// <param name="Uncen">Uncensored status flag.</param>
     /// <param name="Resolution">Vertical video resolution in pixels.</param>
-    /// <param name="Source">Media source type (e.g., BD, TV, Web).</param>
-    /// <param name="Overlap">Overlap type status.</param>
-    /// <param name="Animethemeentries">Connection to associated theme entries.</param>
+    /// <param name="Source">Media source type (e.g., BD, TV, WEB).</param>
+    /// <param name="Overlap">Overlap enum string (NONE, TRANS, OVER).</param>
+    /// <param name="Entries">Connection to associated theme entries.</param>
     /// <param name="Audio">Associated audio stream details.</param>
     public sealed record VideoWithAudioEntry(
         int Id,
         string? Basename,
+        string? Filename,
         bool Nc,
         bool Subbed,
         bool Lyrics,
@@ -409,7 +436,7 @@ public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesAp
         int? Resolution,
         string? Source,
         string? Overlap,
-        VideoThemeEntryConnection? Animethemeentries,
+        VideoEntryConnection? Entries,
         AudioLink? Audio
     );
 
@@ -421,8 +448,8 @@ public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesAp
     /// <summary>Entry representing an anime and its available themes.</summary>
     /// <param name="Title">Romanized anime title.</param>
     /// <param name="Slug">Anime URL slug ID.</param>
-    /// <param name="Animethemes">List of themes associated with the anime.</param>
-    public sealed record AnimeThemesEntry(TitleInfo? Title, string? Slug, List<AnimeTheme>? Animethemes);
+    /// <param name="Themes">List of themes associated with the anime.</param>
+    public sealed record AnimeThemesEntry(TitleInfo? Title, string? Slug, List<AnimeTheme>? Themes);
 
     /// <summary>Entry representing a video and its audio link within a theme.</summary>
     /// <param name="Id">Video ID.</param>
@@ -433,7 +460,7 @@ public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesAp
 
     /// <summary>Relay connection container for videos associated with a theme entry.</summary>
     /// <param name="Nodes">List of video nodes.</param>
-    public sealed record ThemeVideoConnection(List<ThemeVideoEntry>? Nodes);
+    public sealed record EntryVideoConnection(List<ThemeVideoEntry>? Nodes);
 
     /// <summary>Entry representing a specific version or episode range for a theme.</summary>
     /// <param name="Version">Version number of the entry.</param>
@@ -441,47 +468,43 @@ public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesAp
     /// <param name="Nsfw">Not Safe For Work status flag.</param>
     /// <param name="Spoiler">Spoiler status flag.</param>
     /// <param name="Videos">Connection to associated video entries.</param>
-    public sealed record ThemeAudioEntry(int Version, string? Episodes, bool Nsfw, bool Spoiler, ThemeVideoConnection? Videos);
+    public sealed record ThemeAudioEntry(int Version, string? Episodes, bool Nsfw, bool Spoiler, EntryVideoConnection? Videos);
 
-    /// <summary>Wrapper for theme metadata including song info and video entries.</summary>
+    /// <summary>Wrapper for theme metadata including song info and entry entries.</summary>
     /// <param name="Id">Theme ID.</param>
     /// <param name="Slug">Theme type slug.</param>
     /// <param name="Song">Song composition details.</param>
-    /// <param name="Animethemeentries">List of theme entry versions and associations.</param>
-    public sealed record ThemeWithAudioWrapper(int Id, string? Slug, SongInfo? Song, List<ThemeAudioEntry>? Animethemeentries);
+    /// <param name="Entries">List of theme entry versions and associations.</param>
+    public sealed record ThemeWithAudioWrapper(int Id, string? Slug, SongInfo? Song, List<ThemeAudioEntry>? Entries);
 
-    /// <summary>Anime entity containing themes for pagination listings.</summary>
+    /// <summary>Anime entity containing themes for connection listings.</summary>
     /// <param name="Id">Anime ID.</param>
     /// <param name="Title">Title of the anime.</param>
-    /// <param name="Season">Airing season.</param>
+    /// <param name="Season">Airing season enum string.</param>
     /// <param name="Year">Airing broadcast year.</param>
-    /// <param name="Animethemes">Associated themes.</param>
-    public sealed record AnimeThemeAnime(int Id, TitleInfo? Title, string? Season, int? Year, List<AnimeTheme>? Animethemes);
+    /// <param name="Themes">Associated themes.</param>
+    public sealed record AnimeThemeAnime(int Id, TitleInfo? Title, string? Season, int? Year, List<AnimeTheme>? Themes);
 
-    /// <summary>Pagination information for GraphQL queries.</summary>
-    /// <param name="HasMorePages">True if additional result pages exist.</param>
-    public sealed record PaginatorInfo(bool HasMorePages);
+    /// <summary>Container for cursor-paginated anime list responses.</summary>
+    /// <param name="Nodes">Page of anime entries.</param>
+    /// <param name="PageInfo">Cursor pagination metadata.</param>
+    public sealed record AnimeConnection(List<AnimeThemeAnime>? Nodes, CursorPageInfo? PageInfo);
 
-    /// <summary>Container for paginated anime list responses.</summary>
-    /// <param name="Data">Page of anime entries.</param>
-    /// <param name="PaginatorInfo">Pagination metadata.</param>
-    public sealed record AnimePagination(List<AnimeThemeAnime>? Data, PaginatorInfo? PaginatorInfo);
+    /// <summary>Response for cursor-paginated recent video queries.</summary>
+    /// <param name="VideoConnection">The paginated recent video results container.</param>
+    public sealed record RecentVideoConnectionResponse(RecentVideoConnection? VideoConnection);
 
-    /// <summary>Response for paginated recent video queries.</summary>
-    /// <param name="VideoPagination">The paginated recent video results container.</param>
-    public sealed record RecentVideoPaginationResponse(RecentVideoPagination? VideoPagination);
+    /// <summary>Container for cursor-paginated recent video entries.</summary>
+    /// <param name="Nodes">Page of recent video entries.</param>
+    /// <param name="PageInfo">Cursor pagination metadata.</param>
+    public sealed record RecentVideoConnection(List<RecentVideoEntry>? Nodes, CursorPageInfo? PageInfo);
 
-    /// <summary>Container for paginated recent video entries.</summary>
-    /// <param name="Data">Page of recent video entries.</param>
-    /// <param name="PaginatorInfo">Pagination metadata.</param>
-    public sealed record RecentVideoPagination(List<RecentVideoEntry>? Data, PaginatorInfo? PaginatorInfo);
-
-    /// <summary>Lightweight video entry returned by recent video pagination queries.</summary>
+    /// <summary>Lightweight video entry returned by recent video connection queries.</summary>
     /// <param name="Id">The unique video ID.</param>
     /// <param name="Basename">Physical basename of the video file.</param>
     /// <param name="Link">The direct video resource URL.</param>
-    /// <param name="Animethemeentries">Connection to associated theme entries.</param>
-    public sealed record RecentVideoEntry(int Id, string? Basename, string? Link, VideoThemeEntryConnection? Animethemeentries);
+    /// <param name="Entries">Connection to associated theme entries.</param>
+    public sealed record RecentVideoEntry(int Id, string? Basename, string? Link, VideoEntryConnection? Entries);
 
     #endregion
 }

@@ -96,7 +96,7 @@ public sealed class AtWebmDownloadJob(AnimeThemesWebmDownloader webmDownloader, 
 
 #endregion
 
-#region MP3 BatchSingleAudit
+#region MP3 Batch & Single
 
 /// <summary>Queue job generating <c>Theme.mp3</c> files in batch across a directory tree or all qualifying roots.</summary>
 [NetworkRequired]
@@ -228,6 +228,10 @@ public sealed class AtMp3SingleJob(AnimeThemesMp3Generator mp3Generator, VfsBuil
         }
     }
 }
+
+#endregion
+
+#region MP3 Audit
 
 /// <summary>Queue job auditing cached non-OP1 <c>Theme.mp3</c> files for available upgrades.</summary>
 [NetworkRequired]

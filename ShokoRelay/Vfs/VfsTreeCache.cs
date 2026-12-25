@@ -214,6 +214,7 @@ public static class VfsTreeCache
                     bool isAnimeTheme =
                         string.Equals(subFolderName, "Shorts", StringComparison.OrdinalIgnoreCase)
                         && !string.IsNullOrEmpty(file.Source)
+                        && Path.IsPathRooted(file.Source)
                         && animeThemesDirs.Any(themeDir => Path.GetFullPath(file.Source).StartsWith(themeDir, VfsShared.PathComparison));
 
                     if (isAttach || (!isShokoExtra && !isAnimeTheme))

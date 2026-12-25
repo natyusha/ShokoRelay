@@ -37,6 +37,9 @@ public partial class AnimeThemesMapping
             if (!File.Exists(mapPath))
                 throw new FileNotFoundException("Mapping file not found");
 
+            if (seriesFilter == null || seriesFilter.Count == 0)
+                await HealMissingAniDbIdsAsync(cancellationToken, holdsVfsLock: true).ConfigureAwait(false);
+
             var entries = AnimeThemesHelper.ParseMappingContentWithComments(await VfsShared.ReadAllTextSharedAsync(mapPath, cancellationToken).ConfigureAwait(false)).Entries;
             var (stopwatch, state) = (Stopwatch.StartNew(), new MappingState());
             string? absoluteThemeRoot = VfsShared.ResolveAnimeThemesAbsolutePath();
