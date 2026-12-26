@@ -296,6 +296,15 @@ public class ShokoController(
         return Content(CastHelper.BuildCreditReport(MetadataService, type), "text/csv; charset=utf-8");
     }
 
+    /// <summary>Generates a sectioned CSV report listing every Shoko series with its AniDB, TMDB, and AniList IDs and default titles grouped by link completeness.</summary>
+    /// <returns>A plain-text CSV report grouped into Fully Linked, Missing TMDB Link, Missing AniList Link, and Has No Links sections.</returns>
+    [HttpGet("reports/links")]
+    public IActionResult GetLinksReport()
+    {
+        Response.Headers.ContentDisposition = $"inline; filename=\"{ShokoRelayConstants.FileLinksReport}\"";
+        return Content(Report.BuildLinksReport(MetadataService), "text/csv; charset=utf-8");
+    }
+
     #endregion
 
     #region Source Linking

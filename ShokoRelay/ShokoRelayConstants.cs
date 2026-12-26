@@ -49,6 +49,9 @@ public static partial class ShokoRelayConstants
     /// <summary>Filename for the diagnostic credits CSV report.</summary>
     public const string FileCreditsReport = "credits-report.csv";
 
+    /// <summary>Filename for the diagnostic series links CSV report.</summary>
+    public const string FileLinksReport = "links-report.csv";
+
     /// <summary>Filename for user preferences.</summary>
     public const string FilePreferences = "preferences.json";
 

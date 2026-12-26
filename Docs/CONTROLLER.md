@@ -419,11 +419,14 @@ POST   /sync-watched                                             -> SyncPlexWatc
 ```
 GET   /reports/tags                                              -> GetTagReport
 GET   /reports/credits?type={all|cast|crew|companies}            -> GetCreditReport
+GET   /reports/links                                             -> GetLinksReport
 ```
 
 - `GetTagReport` generates an in-memory CSV report of all tags across Shoko series after applying the default tag overrides (`default_tag_overrides.csv`).
 - `GetCreditReport` generates an in-memory CSV report of credits across Shoko series after applying the default credit overrides (`default_credit_overrides.csv`).
   - `type`: (default `all`) `all` follows the configured `CrewListings` and `CompanyListings` settings; `cast`, `crew`, and `companies` generate dedicated per-bucket reports ignoring those settings.
+- `GetLinksReport` generates an in-memory CSV report listing every Shoko series (`shokoId`, `anidbId`, `anidbTitle`, `tmdbId`, `tmdbTitle`, `anilistId`, `anilistTitle` using each source's default title).
+  - The report is grouped into `Fully Linked`, `Missing TMDB Link`, `Missing AniList Link`, and `Has No Links` sections.
 
 ##### Notes:
 
