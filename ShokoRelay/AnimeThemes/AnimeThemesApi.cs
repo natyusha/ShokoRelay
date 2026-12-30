@@ -12,7 +12,7 @@ public class AnimeThemesApi(HttpClient? httpClient = null, ILogger<AnimeThemesAp
 {
     #region Setup & State
 
-    private const string AtApiBase = "https://rs.animethemes.moe/graphql";
+    private const string AtApiBase = "https://graphql.animethemes.moe";
     private static readonly TimeSpan s_minRequestInterval = TimeSpan.FromSeconds(0.7);
     private static readonly JsonSerializerOptions s_jsonOptions = new() { PropertyNameCaseInsensitive = true, NumberHandling = JsonNumberHandling.AllowReadingFromString };
 
