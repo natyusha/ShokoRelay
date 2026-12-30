@@ -297,12 +297,13 @@ public class ShokoController(
     }
 
     /// <summary>Generates a sectioned CSV report listing every Shoko series with its AniDB, TMDB, and AniList IDs and default titles grouped by link completeness.</summary>
+    /// <param name="includeEpisodes">When <c>true</c>, includes indented per-episode link and default title rows beneath each series entry.</param>
     /// <returns>A plain-text CSV report grouped into Fully Linked, Missing TMDB Link, Missing AniList Link, and Has No Links sections.</returns>
     [HttpGet("reports/links")]
-    public IActionResult GetLinksReport()
+    public IActionResult GetLinksReport([FromQuery] bool includeEpisodes = false)
     {
         Response.Headers.ContentDisposition = $"inline; filename=\"{ShokoRelayConstants.FileLinksReport}\"";
-        return Content(Report.BuildLinksReport(MetadataService), "text/csv; charset=utf-8");
+        return Content(Report.BuildLinksReport(MetadataService, includeEpisodes), "text/csv; charset=utf-8");
     }
 
     #endregion

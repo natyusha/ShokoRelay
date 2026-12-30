@@ -272,14 +272,16 @@ public static partial class Report
 
     /// <summary>Builds a sectioned CSV report listing every Shoko series and its TMDB/AniList links and default titles grouped by link completeness.</summary>
     /// <param name="metadataService">The Shoko metadata service used to enumerate all series.</param>
+    /// <param name="includeEpisodes">When <c>true</c>, emits indented per-episode link and default title rows beneath each series row.</param>
     /// <returns>A CSV-formatted report string grouped into Fully Linked, Missing TMDB Link, Missing AniList Link, and Has No Links buckets.</returns>
-    public static string BuildLinksReport(IMetadataService metadataService)
+    public static string BuildLinksReport(IMetadataService metadataService, bool includeEpisodes = false)
     {
         bool hasAniListSource = MetadataSource.TryGet("anilist", out var anilistSource);
         var fullyLinked = new List<string>();
         var missingTmdb = new List<string>();
         var missingAniList = new List<string>();
         var hasNoLinks = new List<string>();
+        var (fullyLinkedCount, missingTmdbCount, missingAniListCount, hasNoLinksCount) = (0, 0, 0, 0);
 
         // Escapes a CSV field using RFC-4180 quoting while flattening embedded line breaks
         static string EscapeCsvField(string? value)
@@ -297,6 +299,26 @@ public static partial class Report
                 ? defaultTitle
                 : (entity.Titles.FirstOrDefault(static title => title.Type == TitleType.Main && !string.IsNullOrEmpty(title.Value))?.Value ?? entity.PreferredTitle?.Value ?? string.Empty);
 
+        // Resolves an episode's AniDB-only title so linked provider titles cannot mask mismatches in the AniDB column
+        static string GetAniDbEpisodeTitle(IShokoEpisode episode) =>
+            episode.Titles.FirstOrDefault(static title => title.Source == MetadataSource.AniDB && title.Language == TitleLanguage.Main && !string.IsNullOrEmpty(title.Value))?.Value
+            ?? episode.Titles.FirstOrDefault(static title => title.Source == MetadataSource.AniDB && title.Type == TitleType.Main && !string.IsNullOrEmpty(title.Value))?.Value
+            ?? episode
+                .Titles.FirstOrDefault(static title => title.Source == MetadataSource.AniDB && title.LanguageCode.Equals("en", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(title.Value))
+                ?.Value
+            ?? episode.DefaultTitle?.Value
+            ?? string.Empty;
+
+        // Orders standard episodes first, followed by specials, other, and remaining extra types
+        static int GetEpisodeTypeOrder(EpisodeType type) =>
+            type switch
+            {
+                EpisodeType.Episode => 0,
+                EpisodeType.Special => 1,
+                EpisodeType.Other => 2,
+                _ => 3,
+            };
+
         // Collects distinct linked IDs and native default titles for a metadata source across series and episode-level movie links
         static (string Ids, string Titles) ResolveSourceLinks(IShokoSeries series, MetadataSource source, bool prefixType)
         {
@@ -310,6 +332,31 @@ public static partial class Report
             foreach (var linkedMovie in (series.GetLinkedMovies(source) ?? []).Concat(series.Episodes.SelectMany(episode => episode.GetLinkedMovies(source) ?? [])))
                 if (seenIds.Add(linkedMovie.ID))
                     entries.Add((prefixType ? $"movie/{linkedMovie.ID.ID}" : linkedMovie.ID.ID, GetDefaultTitle(linkedMovie)));
+
+            return entries.Count == 0
+                ? (string.Empty, string.Empty)
+                : (string.Join("; ", entries.Select(static entry => entry.Id)), string.Join("; ", entries.Select(static entry => entry.Title).Where(static title => !string.IsNullOrWhiteSpace(title))));
+        }
+
+        // Collects distinct linked episode/movie coordinates and native default titles for a single Shoko episode
+        static (string Ids, string Titles) ResolveEpisodeLinks(IShokoEpisode episode, MetadataSource source, bool isTmdb)
+        {
+            var entries = new List<(string Id, string Title)>();
+            var seenIds = new HashSet<MetadataGuid>();
+
+            foreach (var linkedEpisode in episode.GetLinkedEpisodes(source) ?? [])
+                if (seenIds.Add(linkedEpisode.ID))
+                {
+                    string? parentId = linkedEpisode.Series?.ID.ID;
+                    string formattedId = !string.IsNullOrEmpty(parentId)
+                        ? (isTmdb ? $"tv/{parentId}/s{linkedEpisode.SeasonNumber ?? 0}e{linkedEpisode.EpisodeNumber}" : $"{parentId}/e{linkedEpisode.EpisodeNumber}")
+                        : (isTmdb ? $"ep/{linkedEpisode.ID.ID}" : linkedEpisode.ID.ID);
+                    entries.Add((formattedId, GetDefaultTitle(linkedEpisode)));
+                }
+
+            foreach (var linkedMovie in episode.GetLinkedMovies(source) ?? [])
+                if (seenIds.Add(linkedMovie.ID))
+                    entries.Add((isTmdb ? $"movie/{linkedMovie.ID.ID}" : linkedMovie.ID.ID, GetDefaultTitle(linkedMovie)));
 
             return entries.Count == 0
                 ? (string.Empty, string.Empty)
@@ -332,6 +379,7 @@ public static partial class Report
 
             bool hasTmdb = tmdbIds.Length > 0;
             bool hasAniList = anilistIds.Length > 0;
+            bool hasAnySeriesLink = hasTmdb || hasAniList;
 
             string row = string.Join(
                 ',',
@@ -344,36 +392,83 @@ public static partial class Report
                 EscapeCsvField(anilistTitles)
             );
 
+            List<string> targetBucket;
             if (hasTmdb && hasAniList)
-                fullyLinked.Add(row);
+            {
+                targetBucket = fullyLinked;
+                fullyLinkedCount++;
+            }
             else if (!hasTmdb && !hasAniList)
-                hasNoLinks.Add(row);
+            {
+                targetBucket = hasNoLinks;
+                hasNoLinksCount++;
+            }
             else if (!hasTmdb)
-                missingTmdb.Add(row);
+            {
+                targetBucket = missingTmdb;
+                missingTmdbCount++;
+            }
             else
-                missingAniList.Add(row);
+            {
+                targetBucket = missingAniList;
+                missingAniListCount++;
+            }
+
+            targetBucket.Add(row);
+
+            if (!includeEpisodes)
+                continue;
+
+            foreach (var episode in series.Episodes.OrderBy(static episode => GetEpisodeTypeOrder(episode.Type)).ThenBy(static episode => episode.EpisodeNumber).ThenBy(static episode => episode.LocalID))
+            {
+                var (tmdbEpisodeIds, tmdbEpisodeTitles) = ResolveEpisodeLinks(episode, MetadataSource.TMDB, isTmdb: true);
+                var (anilistEpisodeIds, anilistEpisodeTitles) = hasAniListSource ? ResolveEpisodeLinks(episode, anilistSource!, isTmdb: false) : (string.Empty, string.Empty);
+                bool hasAnyEpisodeLink = tmdbEpisodeIds.Length > 0 || anilistEpisodeIds.Length > 0;
+
+                if (!hasAnyEpisodeLink && (!hasAnySeriesLink || episode.Type is not (EpisodeType.Episode or EpisodeType.Special or EpisodeType.Other)))
+                    continue;
+
+                targetBucket.Add(
+                    "  "
+                        + string.Join(
+                            ',',
+                            episode.LocalID,
+                            episode.AnidbEpisodeID,
+                            episode.Type,
+                            episode.EpisodeNumber,
+                            EscapeCsvField(GetAniDbEpisodeTitle(episode)),
+                            EscapeCsvField(tmdbEpisodeIds),
+                            EscapeCsvField(tmdbEpisodeTitles),
+                            EscapeCsvField(anilistEpisodeIds),
+                            EscapeCsvField(anilistEpisodeTitles)
+                        )
+                );
+            }
         }
 
-        int total = fullyLinked.Count + missingTmdb.Count + missingAniList.Count + hasNoLinks.Count;
+        int total = fullyLinkedCount + missingTmdbCount + missingAniListCount + hasNoLinksCount;
+        string modePrefix = includeEpisodes ? "Include Episodes = True | " : string.Empty;
         var stringBuilder = new StringBuilder();
         stringBuilder.AppendLine(
-            $"## Series Links Report (Total: {total} | Fully Linked: {fullyLinked.Count} | Missing TMDB: {missingTmdb.Count} | Missing AniList: {missingAniList.Count} | Has No Links: {hasNoLinks.Count}) ##"
+            $"## Series Links Report ({modePrefix}Total: {total} | Fully Linked: {fullyLinkedCount} | Missing TMDB: {missingTmdbCount} | Missing AniList: {missingAniListCount} | Has No Links: {hasNoLinksCount}) ##"
         );
 
         // Appends a titled CSV bucket section with column headers and rows
-        void AppendSection(string sectionTitle, List<string> rows)
+        void AppendSection(string sectionTitle, int seriesCount, List<string> rows)
         {
             stringBuilder.AppendLine();
-            stringBuilder.AppendLine($"## {sectionTitle} ({rows.Count}) ##");
+            stringBuilder.AppendLine($"## {sectionTitle} ({seriesCount}) ##");
             stringBuilder.AppendLine("#shokoId,anidbId,anidbTitle,tmdbId,tmdbTitle,anilistId,anilistTitle");
+            if (includeEpisodes)
+                stringBuilder.AppendLine("#  epShokoId,anidbEpId,type,number,anidbEpTitle,tmdbEpId,tmdbEpTitle,anilistEpId,anilistEpTitle");
             foreach (var row in rows)
                 stringBuilder.AppendLine(row);
         }
 
-        AppendSection("Fully Linked", fullyLinked);
-        AppendSection("Missing TMDB Link", missingTmdb);
-        AppendSection("Missing AniList Link", missingAniList);
-        AppendSection("Has No Links", hasNoLinks);
+        AppendSection("Fully Linked", fullyLinkedCount, fullyLinked);
+        AppendSection("Missing TMDB Link", missingTmdbCount, missingTmdb);
+        AppendSection("Missing AniList Link", missingAniListCount, missingAniList);
+        AppendSection("Has No Links", hasNoLinksCount, hasNoLinks);
 
         return stringBuilder.ToString();
     }
