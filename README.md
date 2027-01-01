@@ -172,7 +172,8 @@ Once all of the desired libraries have been created, return to the Shoko Relay d
 <details>
 <summary><b>Legacy Library Conversion</b></summary><br />
 
-> [!WARNING]
+> #### ⚠️ Warning
+>
 > Before making any changes to your legacy Plex libraries, make sure your watched states are backed up to Shoko:
 >
 > 1. Link your Plex account via **Start Plex Auth** (if not already linked), open **Quick Actions > Watch Sync Menu**, and set **Sync Direction** to **Plex 🡺 Shoko**.
@@ -182,7 +183,8 @@ Once all of the desired libraries have been created, return to the Shoko Relay d
 >
 > While the conversion steps below are confirmed to work, several users have run into a Plex UI issue where the agent cannot be changed on a legacy library (the exact cause is unknown). If you encounter this problem, it is much faster to create a new Shoko Relay library instead of troubleshooting it. Once the new library is scanned, open the **Watch Sync Menu**, clear **Temporary Library Filter**, and set **Sync Direction** to **Plex 🡸 Shoko** to restore your backed-up watched states.
 
-> [!IMPORTANT]
+> #### ❗ Important
+>
 > These conversion steps **will not work** unless **Empty trash automatically after every scan** is disabled in Plex under **Settings > Library** (otherwise Plex will purge the items before the VFS links are recreated).
 
 Due to the VFS only containing links to your media, any mismatched negative-season entries (such as `Season -4` / `Other` or other non-standard types) can be cleaned up directly in Plex without touching your source files:
