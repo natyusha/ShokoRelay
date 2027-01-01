@@ -408,8 +408,12 @@ public partial class ImageSyncService
 
                 // Alternate TMDB and custom Shoko ordering groups do not emit IMetadataSeasonCrossReference rows; resolve owning series via GetSeason
                 if (!matchedSeasonXref && metadataService.GetSeason(xref.EntityID) is { } orderingSeason)
-                    foreach (var linkedShokoSeries in orderingSeason.Series.ShokoSeries)
-                        seriesWithExistingSeasonPosters.Add(OverrideHelper.GetPrimary(linkedShokoSeries.LocalID, metadataService));
+                    try
+                    {
+                        foreach (var linkedShokoSeries in orderingSeason.Series.ShokoSeries)
+                            seriesWithExistingSeasonPosters.Add(OverrideHelper.GetPrimary(linkedShokoSeries.LocalID, metadataService));
+                    }
+                    catch (NullReferenceException) { }
             }
         }
 
