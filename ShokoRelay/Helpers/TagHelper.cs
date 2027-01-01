@@ -30,14 +30,14 @@ public static partial class TagHelper
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     // csharpier-ignore
-    /// <summary>Abbreviations or acronyms that should be fully capitalised</summary>
+    /// <summary>Abbreviations or acronyms that should be fully capitalized</summary>
     private static readonly FrozenSet<string> s_forceUpper = new[] {
         "3d", "bdsm", "cg", "cgi", "ed", "fff", "ffm", "ii", "milf", "mmf", "mmm", "neet", "npc", "op", "rpg", "tbs", "tv",              // AniDB
         "a.i.", "bl", "diy", "gl", "jsdf", "lgbt", "mma", "mmorpg", "ntr", "ol", "ona", "ova", "pov", "ptsd", "ufo", "us", "vr", "vrmmo" // TMDB
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     // csharpier-ignore
-    /// <summary>Special cases where a specific capitalisation style is preferred</summary>
+    /// <summary>Special cases where a specific capitalization style is preferred</summary>
     private static readonly FrozenDictionary<string, string> s_forceSpecial = new[] {
         "-Christian", "-Japanese", "AnimeFesta", "ComicFesta", "d'Etat", "JDrama", "noitaminA",                                          // AniDB
         "VTuber", "YouTuber"                                                                                                             // TMDB
@@ -174,14 +174,14 @@ public static partial class TagHelper
             .Replace(text.ToLowerInvariant(), static match =>
                 s_forceLower.Contains(match.Value) ? match.Value.ToLowerInvariant()
                 : s_forceUpper.Contains(match.Value) ? match.Value.ToUpperInvariant()
-                // Capitalise all words accounting for apostrophes first
+                // Capitalize all words accounting for apostrophes first
                 : char.ToUpperInvariant(match.Value[0]) + match.Value[1..]
             );
 
-        // Force capitalise the first character no matter what
+        // Force capitalize the first character no matter what
         result = char.ToUpperInvariant(result[0]) + result[1..];
 
-        // Force capitalise the first character of the last word no matter what
+        // Force capitalize the first character of the last word no matter what
         int lastSpaceIndex = result.LastIndexOf(' ');
         if (lastSpaceIndex >= 0 && lastSpaceIndex < result.Length - 1)
             result = result[..(lastSpaceIndex + 1)] + char.ToUpperInvariant(result[lastSpaceIndex + 1]) + result[(lastSpaceIndex + 2)..];

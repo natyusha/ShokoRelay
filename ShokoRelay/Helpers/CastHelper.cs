@@ -717,10 +717,10 @@ public static class CastHelper
         ///   Matching priority order:
         ///   1. <c>OriginalTitle</c> against secondary <c>OriginalTitle</c> (whitespace stripped)
         ///   2. <c>OriginalTitle</c> against secondary alternative <c>Titles</c> (whitespace stripped)
-        ///   3. Romanised <c>Title</c> against secondary <c>Title</c>
-        ///   4. Flipped romanised <c>Title</c> against secondary <c>Title</c>
-        ///   5. Romanised <c>Title</c> against secondary alternative <c>Titles</c>
-        ///   6. Flipped romanised <c>Title</c> against secondary alternative <c>Titles</c> (and their flipped variants)
+        ///   3. Romanized <c>Title</c> against secondary <c>Title</c>
+        ///   4. Flipped romanized <c>Title</c> against secondary <c>Title</c>
+        ///   5. Romanized <c>Title</c> against secondary alternative <c>Titles</c>
+        ///   6. Flipped romanized <c>Title</c> against secondary alternative <c>Titles</c> (and their flipped variants)
         /// </remarks>
         /// <param name="anidbCreator">The AniDB creator entity.</param>
         /// <param name="anidbName">The fallback AniDB creator or character name.</param>

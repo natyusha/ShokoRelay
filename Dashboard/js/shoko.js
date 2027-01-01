@@ -252,7 +252,7 @@
         const input = document.createElement("input");
         input.type = "text";
         input.className = "plex-auth sync-user-mapping-input";
-        input.placeholder = "PlexUser;PIN, PlexUser2";
+        input.placeholder = "PlexUser1;PIN, PlexUser2";
         input.value = entry.plexUsers || "";
         input.onfocus = () => {
           activeMappingRowInput = input;

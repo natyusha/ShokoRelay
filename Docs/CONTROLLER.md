@@ -52,12 +52,12 @@ GET    /diagnostics                                              -> GetDiagnosti
 - `Logout` clears the signed `HttpOnly` administrator session cookie.
 - `VerifyAuth` checks whether the caller satisfies administrator authorization when `Advanced.RequireAuth` is enabled (or unconditionally when `force=true`, used before enabling auth).
   - Passing `player=true` permits an unauthenticated status check when `RequireAuth` is set to `Allow Player Access`.
-- `GetDashboardPage` Serves the main settings dashboard (`dashboard.cshtml`).
-- `GetBrowserPage` Serves the stand-alone VFS browser (`browser.cshtml`).
-  - `seriesId`: (optional) automatically switch to a matching root tab, expand the series folder, and scroll directly to it via Shoko SeriesID
-  - `anidbId`: (optional) automatically switch to a matching root tab, expand the series folder, and scroll directly to it via AniDB ID
-- `GetPlayerPage` Serves the stand-alone AnimeThemes video player (`player.cshtml`).
-- `GetAssetFile` Serves static assets (JS, CSS, fonts, images) from the `dashboard` folder using MIME type mapping and path traversal boundary checks.
+- `GetDashboardPage` serves the main settings dashboard (`dashboard.cshtml`).
+- `GetBrowserPage` serves the standalone VFS browser (`browser.cshtml`).
+  - `seriesId`: (optional) automatically switch to a matching root tab, expand the series folder, and scroll directly to it via Shoko SeriesID.
+  - `anidbId`: (optional) automatically switch to a matching root tab, expand the series folder, and scroll directly to it via AniDB ID.
+- `GetPlayerPage` serves the standalone AnimeThemes video player (`player.cshtml`).
+- `GetAssetFile` serves static assets (JS, CSS, fonts, images) from the `dashboard` folder using MIME type mapping and path traversal boundary checks.
 - `GetConfig` returns the current configuration payload (JSON) used by the dashboard page.
   - The `ConfigProvider` handles serialization, sorting (Provider settings first in [RelayConfig.cs](https://github.com/natyusha/ShokoRelay/blob/master/ShokoRelay/Config/RelayConfig.cs) order), and sanitization. Structure is nested into `Automation`, `Playback`, and `Advanced`.
   - This also includes `anidb_vfs_overrides.csv`, available WebUI `themes`, pre-parsed `userMappings`, computed `links`, `scheduleStatus`, `ffmpeg` availability, and `vfsInitialized` state.
@@ -65,8 +65,8 @@ GET    /diagnostics                                              -> GetDiagnosti
     - These entries are all in the response separately from the main payload.
 - `SaveConfig` persists automation/provider settings (tokens handled separately) and synchronizes Shoko's non-trumped scheduled action triggers.
   - This returns updated `scheduleStatus`, `links`, `userMappings`, `ffmpeg`, `vfsInitialized`, and `normalized` text fields so cleaned values refresh immediately in the UI.
-  - The text fields include: `folderExclusions`, `managedFolderExclusions`, `collectionExclusions`, `tagOverrides`
-  - `/config` does not expose the Plex token. Instead the response includes `PlexLibrary.HasToken`.
+  - The text fields include: `folderExclusions`, `managedFolderExclusions`, `collectionExclusions`, `tagOverrides`.
+  - `/config` does not expose the Plex token. Instead, the response includes `PlexLibrary.HasToken`.
 - `ImportProviderLink` parses a pasted `/options/{overrides}` provider URL, applies matching provider overrides, and persists settings.
   - This returns the imported count alongside refreshed `links`, `scheduleStatus`, and `userMappings`.
 - `SaveUserMappings` normalizes and persists watch-sync user mappings from either structured per-Shoko-user rows or a raw pipe-delimited string, returning updated `userMappings` and `scheduleStatus`.
@@ -150,7 +150,7 @@ GET    /metadata/{ratingKey}/extras                              -> GetMetadataE
 - `Match` looks up a series by filename, title, or Shoko Relay GUID. Priority is given to manual IDs when `manual=1`, followed by IDs found in `filename`, then `guid`.
   - `filename`: The file path provided by Plex.
   - `title`: The Shoko Series ID (used when `manual=1`; also supports `a{AniDBID}` and `m{EpisodeID}` for movies).
-  - `guid`: (largely unused) Optional Shoko Relay GUID fallback (e.g., `tv.plex.agents.custom.shoko://show/123` or `tv.plex.agents.custom.shoko.movie://movie/m890`) when `filename` is omitted.
+  - `guid`: (largely unused) Optional Shoko Relay GUID fallback (e.g. `tv.plex.agents.custom.shoko://show/123` or `tv.plex.agents.custom.shoko.movie://movie/m890`) when `filename` is omitted.
   - `manual`: (default 0) set to 1 to force identification via the `title` parameter.
     - Manual title searches are intentionally omitted since files always originate from the VFS and encode expected IDs.
   - Testing the `GET` endpoint would use the following format: `/matches?title={ShokoSeriesID}&manual=1`
@@ -158,7 +158,7 @@ GET    /metadata/{ratingKey}/extras                              -> GetMetadataE
 - `GetCollectionImage` returns the image from the `!CollectionMetadata` directory matching the given Shoko group name/ID or a Plex smart collection rating key prefixed with 'sc'.
   - `t`: (optional) timestamp ticks used for cache busting.
   - `name`: (optional) the collection name for smart collections since they have no mapping to a group ID.
-  - `suffix`: (optional) the artwork type suffix (e.g. -logo, -backdrop, -square)
+  - `suffix`: (optional) the artwork type suffix (e.g. -logo, -backdrop, -square).
 - `GetMetadata` returns full metadata for a ratingKey (movie/series/season/episode).
   - `includeChildren`: (default 0) set to 1 to embed immediate children in the response.
 - `GetChildren` / `GetGrandchildren` return only the immediate or second-level child items respectively.
@@ -170,7 +170,7 @@ GET    /metadata/{ratingKey}/extras                              -> GetMetadataE
 
 - Advanced Provider Overrides: Users can specify provider options directly via the base URL in Plex by appending an `options` segment.
   - Example: `http(s)://{ShokoHost}:{ShokoPort}/api/plugin/ShokoRelay/options/SeriesTitleLanguage=EN;TmdbImageLanguage=EN`
-  - Because Plex requires every added Metadata Provider to have a unique `identifier`, `/options/{overrides}` appends a suffix to the scheme
+  - Because Plex requires every added Metadata Provider to have a unique `identifier`, `/options/{overrides}` appends a suffix to the scheme.
     - The format is as follows: `tv.plex.agents.custom.shoko.{customName}` and `tv.plex.agents.custom.shoko.movie.{customName}`, defaulting to `options` (`tv.plex.agents.custom.shoko.options`).
   - To add multiple `/options/` providers in Plex, set `CustomName=<name>` inside the overrides (e.g. `.../options/CustomName=english;SeriesTitleLanguage=EN;TmdbImageLanguage=EN`).
     - Non-alphanumeric characters are normalized to `-`.
@@ -178,7 +178,7 @@ GET    /metadata/{ratingKey}/extras                              -> GetMetadataE
     - Semicolons are used as delimiters (multiline or delimiter-containing values such as `TagOverrides` support `\uXXXX` escapes).
   - Per-agent `/options/{overrides}` strings are cached by agent identifier in `agent_overrides.cache`.
     - This allows per-library Collection Generation and Critic Rating tasks to honour each library's overrides automatically once Plex has queried the `/options/` provider.
-  - Settings primarily utilized by global tasks (e.g., `Sync`, `VFS`) fall outside the scope of Plex's per-library overrides and fallback to the globally configured dashboard values.
+  - Settings primarily utilized by global tasks (e.g. `Sync`, `VFS`) fall outside the scope of Plex's per-library overrides and fall back to the globally configured dashboard values.
 - TMDB episode-numbering is honoured when enabled (uses `IShokoEpisode.GetLinkedEpisodes(MetadataSource.TMDB)`).
 - Hidden episodes are excluded from all metadata results.
 - Supported `RatingKey` formats:
@@ -215,8 +215,8 @@ GET    /plex/users                                               -> GetPlexUsers
 
 - `StartPlexAuth` initiates the PIN-based OAuth flow by requesting a unique pairing code and authorization URL from Plex.tv.
 - `GetPlexAuthStatus` polls for PIN completion; upon success, it saves the authentication token to the primary account and triggers discovery of servers and Shoko Relay libraries.
-  - `secondary`: when true allows adding an account as a secondary
-- `RefreshPlexLibraries` uses all saved tokens to force re-discovery of accessible Plex servers then updates server URIs and the list of Shoko Relay libraries.
+  - `secondary`: when true, allows adding an account as a secondary.
+- `RefreshPlexLibraries` uses all saved tokens to force re-discovery of accessible Plex servers, then updates server URIs and the list of Shoko Relay libraries.
 - `UnlinkPlex` revokes all linked tokens at Plex.tv and deletes the `plex.token` file.
 - `RemovePlexAccount` revokes a secondary account's token at Plex.tv and removes it from `plex.token`.
 - `GetPlexUsers` queries Plex.tv and discovered servers across all linked accounts to list available Admin, Home, Friend, and Shared Server accounts for watch-sync user mapping.
@@ -251,7 +251,7 @@ GET    /plex/automation/run?queue={true|false}                   -> RunPlexAutom
   - `clean`: (default true) if true and `PlexMetadataPath` is configured, prunes old cached custom posters and themes from Plex's local metadata directory.
   - `dryRun`: (default false) if true, previews collection assignments, image/theme uploads, and empty deletions without modifying Plex.
   - Artwork and theme audio are uploaded via direct file streaming to avoid loopback network restrictions on private IP addresses.
-  - This will also scan Plex for smart collection names allowing their metadata, artwork, and themes to be set.
+  - This will also scan Plex for smart collection names, allowing their metadata, artwork, and themes to be set.
   - Collection `contentRating` defaults to the highest (most restrictive) rating among the collection's contained series unless overridden by `<mpaa>` in a collection `.nfo`.
   - Collections matching keywords configured in `Advanced.CollectionExclusions` are protected from item unassignment and deletion.
 - `SetPlexCollectionLocks` sets or removes Plex lock states on collection metadata fields (`title`, `titleSort`, `summary`, `contentRating`, `theme`) without modifying their current values.
@@ -261,7 +261,7 @@ GET    /plex/automation/run?queue={true|false}                   -> RunPlexAutom
   - `libraryName`: (optional) restrict processing to a specific Plex library title.
   - `dryRun`: (default false) if true, previews lock state changes without modifying Plex.
 - `ClearPlexCollectionAssets` deletes all uploaded collection artwork (`posters`, `art`, `clearLogos`, `squareArt`) and `themes` from Plex's local `Uploads/` directories.
-  - It also clears their active Plex metadata references, and removes matching entries from `collections_shokorelay.cache`.
+  - It also clears their active Plex metadata references and removes matching entries from `collections_shokorelay.cache`.
   - Requires `Advanced.PlexMetadataPath` (Plex Data Path) to be configured and accessible on disk.
   - `filter`: (optional) comma-separated Shoko or AniDB (`a`-prefixed) series IDs to target matching collections.
   - `libraryName`: (optional) restrict processing to a specific Plex library title.
@@ -299,7 +299,7 @@ POST /plex/webhook                                             -> PluginPlexWebh
 - Success logs use the format: `user='Name', series='Title', episode='S01E01'`.
 - Rating events update Shoko episode ratings via `IUserDataService.RateEpisode` (or remove them via `IUserDataService.UnrateEpisode` when cleared) if `Automation.ShokoSyncWatchedIncludeRatings` is enabled.
 - Progress events (`media.stop` / `media.pause`) update the VideoUserData ProgressPosition via `IUserDataService.SaveVideoUserData`.
-- When `Automation.ShokoSyncWatchedIgnoreRewatches` is enabled, `media.scrobble` events for episodes already marked watched in Shoko are ignored preserving original `LastPlayedAt` watch dates.
+- When `Automation.ShokoSyncWatchedIgnoreRewatches` is enabled, `media.scrobble` events for episodes already marked watched in Shoko are ignored, preserving original `LastPlayedAt` watch dates.
 
 ---
 
@@ -320,7 +320,7 @@ GET    /vfs/tree?refresh={true|false}&summary={true|false}       -> GetVfsTree
 GET    /vfs/tree/{seriesId}?root={name}                          -> GetVfsTreeSeries
 ```
 
-- `BuildVfs` (all query parameters are optional)
+- `BuildVfs` (all query parameters are optional).
   - `run`: (default false) set to true to execute the VFS construction.
   - `clean`: (default true) clear the existing root before building.
   - `filter`: (optional) comma-separated Shoko or AniDB (prefixed with an 'a') series IDs.
@@ -333,7 +333,7 @@ GET    /vfs/tree/{seriesId}?root={name}                          -> GetVfsTreeSe
   - `summary`: (default false) set to true to omit nested `rootFiles` and `seasons` for rapid VFS Browser loading.
   - When `summary=false`, show-level local extra subfolders (such as `Scenes/` or `Shorts/`) are grouped into separate `isLocal` branches without `/metadata` links.
   - Each series includes a pre-resolved `theme` object (`hasTheme`, `slug`, `upgrade`, `state`, `tooltip`, `sourceDir`).
-    - With each season including pre-computed `displayName`, `isMovie`, `isLocal`, `metadataKey`, `metadataLabel`, and (for movies) `localSubfolders` fields.
+    - Each season includes pre-computed `displayName`, `isMovie`, `isLocal`, `metadataKey`, `metadataLabel`, and (for movies) `localSubfolders` fields.
   - When more than one root tab exists, a pre-merged virtual `All` tab is prepended.
   - Returns an `ETag` header and responds with `304 Not Modified` when `If-None-Match` matches (ignored when `refresh=true`).
 - `GetVfsTreeSeries` returns the pre-serialized `rootFiles` and `seasons` payload for a single series ID (optionally scoped to `root`), used for lazy row expansion in the VFS Browser.
@@ -354,10 +354,10 @@ GET    /vfs/tree/{seriesId}?root={name}                          -> GetVfsTreeSe
 - Executing `BuildVfs` also generates or updates `vfs_blueprint.cache` in the plugin's `CachePath`.
 - If `Advanced.DisableVfsGeneration` is enabled, the endpoints will act as if a dry-run is being performed.
   - This will simulate the build in memory to populate the caches and frontend UI without writing actual symlinks/directories to disk.
-- If `Advanced.HardlinkedVfsPath` is configured `!ShokoRelayVFS` and `!ShokoRelayMovieVFS` are written under the configured path instead of inside the managed folder.
-  - The setting is a dictionary mapping Shoko managed folder names to custom output base paths (seeded with `"ManagedFolderName": ""` in `preferences.json` by default)
+- If `Advanced.HardlinkedVfsPath` is configured, `!ShokoRelayVFS` and `!ShokoRelayMovieVFS` are written under the configured path instead of inside the managed folder.
+  - The setting is a dictionary mapping Shoko managed folder names to custom output base paths (seeded with `"ManagedFolderName": ""` in `preferences.json` by default).
     - _Requires VFS generation to be using `HardLinks`, or `Automatic` on Windows._
-- `Advanced.AnimeThemesRootPath` can be set to an absolute path when VFS generation uses hard links (`HardLinks`, or `Automatic` on Windows); otherwise it acts as a per-root folder name.
+- `Advanced.AnimeThemesRootPath` can be set to an absolute path when VFS generation uses hard links (`HardLinks`, or `Automatic` on Windows); otherwise, it acts as a per-root folder name.
   - When an absolute path is active, all themes are served from that single directory and `Advanced.AnimeThemesCrossRootMode` is bypassed (cross-volume links fall back to symbolic links).
 - `Advanced.CollectionMetadataRootPath` can be set to either a per-root folder name or an absolute path in any VFS generation mode.
 - `Advanced.AnimeThemesMp3Folders` is seeded with `[]` in `preferences.json` by default (leaving it empty scans all VFS-enabled managed folders).
@@ -390,16 +390,16 @@ POST   /sync-watched                                             -> SyncPlexWatc
   - `threshold`: (optional) percentage threshold override (1-100) for Plex trash empty. Defaults to `Advanced.EmptyPlexTrashThreshold`.
 - `RunShokoImport` triggers a scan of managed folders.
 - `SyncPlexWatched` synchronizes watched state between Plex and Shoko (`Plex 🡺 Shoko`, `Plex 🡸 Shoko`, or `Plex ⇄ Shoko`).
-  - `dryRun`: (default true) If true, skip database and Plex server writes.
+  - `dryRun`: (default true) if true, skip database and Plex server writes.
   - `sinceHours`: (optional) limit processing to items viewed within this window.
-  - `ratings`: (default to configuration) set to true/false to override the `Automation.ShokoSyncWatchedIncludeRatings` setting.
-  - `progress`: (default to configuration) set to true/false to override the `Automation.ShokoSyncWatchedIncludeProgress` setting.
-  - `ignoreRewatches`: (default to configuration) set to true/false to override the `Automation.ShokoSyncWatchedIgnoreRewatches` setting.
+  - `ratings`: (defaults to configuration) set to true/false to override the `Automation.ShokoSyncWatchedIncludeRatings` setting.
+  - `progress`: (defaults to configuration) set to true/false to override the `Automation.ShokoSyncWatchedIncludeProgress` setting.
+  - `ignoreRewatches`: (defaults to configuration) set to true/false to override the `Automation.ShokoSyncWatchedIgnoreRewatches` setting.
     - When enabled during a `Plex 🡺 Shoko` sync, unwatched Shoko episodes query Plex's `/status/sessions/history/all` endpoint.
     - This is done to use the earliest recorded `viewedAt` timestamp for `LastPlayedAt`.
   - `import`: (default false) Direction: true for `Plex 🡸 Shoko` (Import to Plex), false for `Plex 🡺 Shoko` (Sync to Shoko). Ignored when `bidirectional` is true.
   - `bidirectional`: (default false) set to true to synchronize in both directions sequentially (`Plex ⇄ Shoko`: `Plex 🡺 Shoko` followed by `Plex 🡸 Shoko`).
-  - `users`: (default to configuration) Restrict sync to specific user groups (`0: All`, `1: Admin`, `2: Mapped`, `3: None`). Defaults to configuration.
+  - `users`: (defaults to configuration) restrict sync to specific user groups (`0: All`, `1: Admin`, `2: Mapped`, `3: None`).
   - `libraryName`: (optional) restrict processing to a specific Plex library name (e.g. `Anime`).
     - If the library does not use Shoko Relay and it is a `Plex 🡺 Shoko` sync, a fallback mode which matches physical filenames instead of GUIDs will be used.
   - Direction and exclusion settings are read from `AutomationConfig`.
@@ -426,9 +426,9 @@ GET   /reports/links?includeEpisodes={true|false}                -> GetLinksRepo
 - `GetCreditReport` generates an in-memory CSV report of credits across Shoko series after applying the default credit overrides (`default_credit_overrides.csv`).
   - `type`: (default `all`) `all` follows the configured `CrewListings` and `CompanyListings` settings; `cast`, `crew`, and `companies` generate dedicated per-bucket reports ignoring those settings.
 - `GetLinksReport` generates an in-memory CSV report listing every Shoko series using each source's default title.
-  - Each series row includes the following data: `shokoId`, `anidbId`, `anidbTitle`, `tmdbId`, `tmdbTitle`, `anilistId`, `anilistTitle`
+  - Each series row includes the following data: `shokoId`, `anidbId`, `anidbTitle`, `tmdbId`, `tmdbTitle`, `anilistId`, `anilistTitle`.
   - `includeEpisodes`: (default `false`) set to `true` to include indented per-episode link and default title rows beneath each series entry.
-    - Each episode row includes the following data: `epShokoId`, `anidbEpId`, `type`, `number`, `anidbEpTitle`, `tmdbEpId`, `tmdbEpTitle`, `anilistEpId`, `anilistEpTitle`
+    - Each episode row includes the following data: `epShokoId`, `anidbEpId`, `type`, `number`, `anidbEpTitle`, `tmdbEpId`, `tmdbEpTitle`, `anilistEpId`, `anilistEpTitle`.
   - The report is grouped into `Fully Linked`, `Missing TMDB Link`, `Missing AniList Link`, and `Has No Links` sections.
 
 ##### Notes:
@@ -444,7 +444,7 @@ POST   /shoko/purge-relay-custom-images                          -> PurgeLocalIm
 POST   /shoko/purge-all-custom-images                            -> PurgeAllLocalImages
 ```
 
-- `PurgeLocalImages` removes and purges all Shoko Relay uploaded custom user-submitted posters and Plex-generated episode screenshots from Shoko.
+- `PurgeLocalImages` removes and purges all custom user-submitted posters uploaded by Shoko Relay and Plex-generated episode screenshots from Shoko.
 - `PurgeAllLocalImages` removes and purges all custom user-submitted posters and Plex-generated episode screenshots from Shoko.
 
 ##### Notes:
@@ -461,7 +461,7 @@ POST   /map-symlinks                                             -> ProcessSourc
 ```
 
 - `ProcessSourceLinks` manages relative symlinks from protected source folders to the library based on a text-based mapping file, or purges existing links.
-  - `mapFile`: (required if not purging) path to the `.txt` file relative to the Import Root (e.g., `!Source/symlinks.txt`).
+  - `mapFile`: (required if not purging) path to the `.txt` file relative to the Import Root (e.g. `!Source/symlinks.txt`).
     - Enforces boundary validation and `.txt` extension checks to prevent directory traversal.
   - `purgeLinks`: (default false) set to true to recursively remove all symlinks and `_attach` folders in the import roots.
 
@@ -473,7 +473,7 @@ The mapping file uses a pipe-delimited (`|`) and semicolon-delimited (`;`) struc
 
 - Segment 1 (Source):
   - `Path`: Extracted from the first double-quoted string.
-  - `Tags`: Extracted from the 3rd semicolon-separated group. Tags are split by commas and appended to the destination filename in brackets (e.g., `[tag1] [tag2]`).
+  - `Tags`: Extracted from the 3rd semicolon-separated group. Tags are split by commas and appended to the destination filename in brackets (e.g. `[tag1] [tag2]`).
 - Segment 2 (Destination):
   - `Path`: Extracted from the second double-quoted string. Used as the base for the symlink and sidecar renaming.
 - Segments 3+ (Optional):
@@ -487,8 +487,8 @@ The mapping file uses a pipe-delimited (`|`) and semicolon-delimited (`;`) struc
   - Source paths are resolved relative to the directory containing the mapping file.
   - Destination paths are resolved relative to the Import Root and validated against path traversal outside the root.
   - Sidecar Renaming: Sidecar files (any file starting with `{baseName}`) are linked and renamed by replacing the source base name with the tagged destination base name.
-  - Attachment Handling: Source folders ending in `_attachments` (e.g., `Anime_attachments`) are created as physical `_attach` folders at the destination (e.g., `Anime_attach`)
-    - Their contents (fonts) will be linked as individual relative file symlinks, allowing `purgeLinks` to remove them without touching the originals
+  - Attachment Handling: Source folders ending in `_attachments` (e.g. `Anime_attachments`) are created as physical `_attach` folders at the destination (e.g. `Anime_attach`).
+    - Their contents (fonts) will be linked as individual relative file symlinks, allowing `purgeLinks` to remove them without touching the originals.
   - Relative Pathing: Links are created with relative targets and remain valid as long as the relative depth between the source and destination remains consistent.
   - Bookkeeping: Lines that are successfully processed are automatically prefixed with `#` to prevent redundant processing in future runs.
 
@@ -515,12 +515,14 @@ POST   /animethemes/vfs/import                                   -> ImportAnimeT
   - Bitmask flags: `1:NC, 2:Lyrics, 4:Subs, 8:Uncen, 16:NSFW, 32:Spoil, 64:Trans, 128:Over`.
   - Honours `Advanced.AnimeThemesCrossRootMode` (`Disabled`, `HardlinkOrCopy`, `Move`) to transfer missing `.webm` files across VFS-enabled managed folders before linking.
     - This records cross-root transfer counts and details in `at-vfs-build.report` too.
-- `AnimeThemesVfsMap` generates the mapping CSV, tests a single filename mapping, or updates/populates mapping fields in the CSV without redownloading the video.
+- `AnimeThemesVfsMap` generates the mapping CSV, tests a single filename mapping, or updates/populates mapping fields in the CSV without re-downloading the video.
   - `path`: (optional) provide a filename or relative path to preview its mapping result, or update it.
   - `save`: (default false) set to true to update or save the resolved metadata fields into `anidb_animethemes_xrefs.csv` and refresh its VFS link.
   - `anidbId`: (optional) manually override or provide the AniDB ID when saving.
   - `queue`: (default false) only applies when `path` is omitted; enqueues the full mapping build in Shoko's queue and returns immediately.
   - The filename generation respects the `Advanced.AnimeThemesAppendTags` setting.
+- `ImportAnimeThemesMapping` downloads the curated mapping CSV (`anidb_animethemes_xrefs.csv`) from GitHub.
+  - This overwrites the local file in the plugin's configuration directory, invalidates the player cache, and returns the imported entry `count`.
 
 ---
 
@@ -573,9 +575,9 @@ HEAD   /animethemes/mp3/stream?path={path}                       -> AnimeThemesM
 GET    /animethemes/mp3/random?refresh={true|false}              -> AnimeThemesMp3Random
 ```
 
-- `AnimeThemesMp3` generates or batches Theme.mp3 files using parallelism.
+- `AnimeThemesMp3` generates or batches `Theme.mp3` files using parallelism.
   - `path`: (optional when `batch=true`) relative or absolute Shoko/Plex path (empty runs across all qualifying VFS-enabled import roots).
-  - `slug`: (optional) specific theme identifier (e.g., OP1).
+  - `slug`: (optional) specific theme identifier (e.g. `OP1`).
   - `offset`: (default 0) selection index when multiple themes match.
   - `batch`: (default false) set to true to recursively process subfolders.
   - `force`: (default false) set to true to overwrite existing `Theme.mp3` files.
@@ -597,5 +599,5 @@ GET    /animethemes/mp3/random?refresh={true|false}              -> AnimeThemesM
 - Mapping de-duplication logic:
   - BD Prioritization: If metadata for multiple video files results in the same filename, BD (Blu-ray) sources are prioritized.
     - If a BD source is available, all non-BD sources (TV, Web, etc.) for that specific filename are skipped.
-  - Numbering: If multiple sources of the same priority (e.g., multiple BDs or multiple TV rips) result in the same filename, they are de-duplicated by appending ` (2)`, ` (3)`, etc.
-  - Overrides: Themes originating from secondary series in an override group receive a prefix (e.g., `P2 ❯ `, `P3 ❯ `) to distinguish them from the primary series themes.
+  - Numbering: If multiple sources of the same priority (e.g. multiple BDs or multiple TV rips) result in the same filename, they are de-duplicated by appending ` (2)`, ` (3)`, etc.
+  - Overrides: Themes originating from secondary series in an override group receive a prefix (e.g. `P2 ❯ `, `P3 ❯ `) to distinguish them from the primary series themes.

@@ -1,6 +1,6 @@
 /**
  * @file player.js
- * @description Video engine, controls, hotkeys, and bootstrap logic for the Shoko Relay stand-alone AnimeThemes VFS video player.
+ * @description Video engine, controls, hotkeys, and bootstrap logic for the Shoko Relay standalone AnimeThemes VFS video player.
  */
 (() => {
   const { base, shokoBase, configUrl, element, fetchJson, setTooltip, unwrapConfig, setValueByPath, openModal, updatePlaybackTooltip, saveSettings, getData, createPlayerTree } = window._sr;

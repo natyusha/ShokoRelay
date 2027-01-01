@@ -492,7 +492,7 @@
           <div id="plex-secondary-auth" class="full">
             <button id="plex-add-account" class="plex-secondary-state" type="button">Add Secondary Account</button>
           </div>
-          <small>The primary account can only be unlinked from the main Plex Authentication panel</small>
+          <small>The primary account can only be unlinked from the main Plex Authentication panel.</small>
         </div>
         <footer>
           <button id="plex-accounts-close" class="cancel" type="button" data-autofocus>Close</button>
@@ -503,15 +503,15 @@
 
     <!-- #region MARK: Overrides Modal
     -->
-    <div id="overrides-modal" class="modal-overlay" aria-hidden="true" role="dialog" aria-modal="true">
+    <div id="overrides-modal" class="modal-overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="vfs-overrides-modal-title">
       <div class="modal overrides" role="document">
-        <header>VFS Overrides Editor</header>
+        <header id="vfs-overrides-modal-title">VFS Overrides Editor</header>
         <div class="modal-body">
           <textarea id="overrides-text" placeholder="{{ OverridesPlaceholder }}"></textarea>
         </div>
         <footer>
-          <button id="overrides-cancel" class="cancel">Cancel</button>
-          <button id="overrides-save">Save</button>
+          <button id="overrides-cancel" class="cancel" type="button">Cancel</button>
+          <button id="overrides-save" type="button">Save</button>
         </footer>
       </div>
     </div>
@@ -539,7 +539,7 @@
             <button id="at-dl-recent-btn" type="button">Download Recently Added</button>
           </div>
           <hr class="divider" />
-          <small>Please use the AnimeThemes batch torrent for bulk downloads</small>
+          <small>Please use the AnimeThemes batch torrent for bulk downloads.</small>
         </div>
         <footer>
           <button id="at-dl-cancel" class="cancel" type="button">Cancel</button>
@@ -550,16 +550,16 @@
 
     <!-- #region MARK: Confirm Modal
     -->
-    <div id="confirm-modal" class="modal-overlay" aria-hidden="true" role="dialog" aria-modal="true">
+    <div id="confirm-modal" class="modal-overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
       <div class="modal confirmation" role="document">
-        <header>Confirm Action</header>
+        <header id="confirm-modal-title">Confirm Action</header>
         <div class="modal-body">
           <p id="confirm-message">Are you sure you wish to proceed?</p>
         </div>
         <footer>
-          <button id="confirm-cancel" class="cancel">Cancel</button>
-          <button id="confirm-dry" class="cancel">Dry Run</button>
-          <button id="confirm-exec" class="danger">Confirm</button>
+          <button id="confirm-cancel" class="cancel" type="button">Cancel</button>
+          <button id="confirm-dry" class="cancel" type="button">Dry Run</button>
+          <button id="confirm-exec" class="danger" type="button">Confirm</button>
         </footer>
       </div>
     </div>
@@ -590,7 +590,7 @@
             </button>
           </div>
           <hr />
-          <small>The settings below also apply to the webhook</small>
+          <small>The settings below also apply to the webhook.</small>
           <label class="shoko-checkbox">
             <input id="sync-ratings" type="checkbox" />
             <span class="shoko-checkbox-icon" aria-hidden="true">
@@ -653,7 +653,7 @@
               </div>
             </div>
             <div id="sync-user-rows" class="sync-user-rows"></div>
-            <input id="sync-user-mappings" class="plex-auth" type="text" placeholder="ShokoUser,PlexUser;PIN,PlexUser2|ShokoUser2,PlexUser3" hidden />
+            <input id="sync-user-mappings" class="plex-auth" type="text" placeholder="ShokoUser,PlexUser1;PIN,PlexUser2|ShokoUser2,PlexUser3" hidden />
             <div id="sync-detected-wrap" hidden>
               <hr class="divider" />
               <div id="sync-detected-users" class="sync-detected-users"></div>
@@ -662,14 +662,14 @@
         </div>
         <footer>
           <button id="sync-cancel-button" class="cancel">Cancel</button>
-          <div class="dsbld-wrap"><button id="sync-dry-button" class="cancel sync-user">Dry Run</button></div>
-          <div class="dsbld-wrap"><button id="sync-start-button" class="sync-user">Start Sync</button></div>
+          <div class="dsbld-wrap"><button id="sync-dry-button" class="cancel sync-user" type="button">Dry Run</button></div>
+          <div class="dsbld-wrap"><button id="sync-start-button" class="sync-user" type="button">Start Sync</button></div>
         </footer>
       </div>
     </div>
     <!-- #endregion -->
 
-    <!-- #region MARK: AnimeThemes MP3 Settings Modal
+    <!-- #region MARK: MP3 Settings Modal
     -->
     <div id="at-mp3-settings-modal" class="modal-overlay" aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="at-mp3-settings-modal-title">
       <div class="modal sync" role="document">
@@ -704,7 +704,7 @@
             </span>
           </label>
           <hr class="divider" />
-          <small>Leaving <b>Path Filter</b> empty runs across all qualifying import roots</small>
+          <small>Leaving <b>Path Filter</b> empty runs across all qualifying import roots.</small>
         </div>
         <footer>
           <button id="at-mp3-settings-close" class="cancel" type="button" data-autofocus>Close</button>
@@ -727,7 +727,7 @@
           <input id="provider-link-options" class="copy-link" type="text" readonly />
           <label for="provider-link-movie-options">Movie Provider Link (With Options) <small>Click to copy</small></label>
           <input id="provider-link-movie-options" class="copy-link" type="text" readonly />
-          <small>Change <code>CustomName=Options</code> when adding multiple <code>/options/</code> providers in Plex.</small>
+          <small>Change <code>CustomName=&lt;name&gt;</code> when adding multiple <code>/options/</code> providers in Plex.</small>
           <hr class="divider" />
           <label for="provider-link-import">Import Options From Link</label>
           <div class="full">
@@ -762,35 +762,35 @@
             </small>
             <h4>Use Shoko Sort Titles</h4>
             <small>
-              Formats series and collection sort titles using Shoko's sorting rules (stripping leading articles/punctuation and grouping non A-Z starts under <code>#</code>) while preserving appended alternate
-              titles. Manually configured sort titles set on series or group in Shoko are always used regardless of this setting.
+              Formats series and collection sort titles using Shoko's sorting rules (stripping leading articles/punctuation and grouping non-A-Z starts under <code>#</code>) while preserving appended alternate
+              titles. Manually configured sort titles set on a series or group in Shoko are always used regardless of this setting.
             </small>
             <h4>Tag Weights</h4>
             <small>
               Many tags on AniDB use a
-              <a href="https://wiki.anidb.net/Tags#Star-rating_-_the_Weight_system" target="_blank" rel="noopener noreferrer" title="AniDB Wiki">3 Star Weight System</a> which represents a value from 0 (no
-              stars) to 600 (3 stars) and determines how relevant the tag is to the series it is applied to. By setting this value you can filter out tags below a certain star threshold.
+              <a href="https://wiki.anidb.net/Tags#Star-rating_-_the_Weight_system" target="_blank" rel="noopener noreferrer" title="AniDB Wiki">3-Star Weight System</a>, which represents a value from 0 (no
+              stars) to 600 (3 stars) and determines how relevant the tag is to the series it is applied to. By setting this value, you can filter out tags below a certain star threshold.
             </small>
             <h4>Tag Overrides</h4>
             <small>
               Tags can easily be merged or blocked using this setting. The first tag on a new line becomes the target, with all subsequent tags merged into it:
               <code>Target Tag,Source Tag 1,Source Tag 2</code>. You can also blacklist tags by prefixing a new line with a semicolon: <code>;Blocked Tag 1,Blocked Tag 2</code>. There is a
               <a href="https://raw.githubusercontent.com/natyusha/ShokoRelay/master/Data/default_tag_overrides.csv" target="_blank" rel="noopener noreferrer" title="Default Tag Overrides">large list of tags</a>
-              which are already blocked/merged by default. Anything on a merge or block line which references one of them will supersede it. It should also be noted that this allows custom tag names to be
-              assigned as the target tag name does not have to exist in Shoko.
+              that are already blocked/merged by default. Anything on a merge or block line that references one of them will supersede it. It should also be noted that this allows custom tag names to be
+              assigned (as the target tag name does not have to exist in Shoko).
             </small>
           </section>
           <section>
             <h3>Language</h3>
             <h4>Series Alt Title Language</h4>
             <small>
-              Generally this is the only setting that needs to be changed in this section as it isn't configurable in Shoko. Make sure to set it to something other than the "Series Title Language" as it is
-              searchable in Plex which can make finding some things much easier.
+              Generally, this is the only setting that needs to be changed in this section (it isn't configurable in Shoko). Make sure to set it to something other than the "Series Title Language", as it is
+              searchable in Plex. This can make finding some things much easier.
             </small>
             <h4>Description Language</h4>
             <small>
-              An explicit Shoko group description (<code>HasCustomDescription</code>) is always used for collections when set; otherwise the collection description resolves from the group's primary series using
-              this language priority.
+              An explicit Shoko group description (<code>HasCustomDescription</code>) is always used for collections when set. Otherwise, the collection description resolves from the group's primary series
+              using this language priority.
             </small>
             <h4>Collection Title Language</h4>
             <small>
@@ -800,14 +800,14 @@
             <div class="full">
               <ul class="help-list">
                 <li><code>SHOKO</code><small>Shoko's Preferred Title</small></li>
-                <li><code>X-MAIN</code><small>Romanised Main Title</small></li>
+                <li><code>X-MAIN</code><small>Romanized Main Title</small></li>
                 <li><code>EN</code><small>English</small></li>
                 <li><code>JA</code><small>Japanese</small></li>
                 <li><code>ZH</code><small>Chinese</small></li>
                 <li><code>KO</code><small>Korean</small></li>
               </ul>
               <ul class="help-list">
-                <li><code>NONE</code><small>No Language *for images</small></li>
+                <li><code>NONE</code><small>No Language (for images)</small></li>
                 <li><code>ES</code><small>Spanish</small></li>
                 <li><code>FR</code><small>French</small></li>
                 <li><code>PT</code><small>Portuguese</small></li>
@@ -819,22 +819,22 @@
           <section>
             <h3>Advanced</h3>
             <h4>VFS Rebuild Required</h4>
-            <small>Any setting that includes a <strong>⟳</strong> symbol requires a VFS rebuild to take effect. This is because they directly affect how the VFS is generated.</small>
+            <small>Any settings that include a <strong>⟳</strong> symbol require a VFS rebuild to take effect. This is because they directly affect how the VFS is generated.</small>
             <h4>Shoko Server URL / Plex Server URL</h4>
-            <small>These settings can be ignored unless you want to use specific Shoko/Plex server URLs or are having issues with the auto detection.</small>
+            <small>These settings can be ignored unless you want to use specific Shoko/Plex server URLs or are having issues with the auto-detection.</small>
             <h4>Require Authentication</h4>
             <small>
-              Will cause Shoko administrator authentication to be required for all dashboard config, report, and task endpoints. Static UI assets, Plex metadata provider routes, and the Plex webhook are exempt.
-              "Full" enforces authentication everywhere and "Allow Player Access" allows the AnimeThemes Player to be used without auth (with the favourites feature disabled). When authenticated there is also a
-              logout button in the bottom right of the dashboard.
+              This setting will cause Shoko administrator authentication to be required for all dashboard config, report, and task endpoints. Static UI assets, Plex metadata provider routes, and the Plex
+              webhook are exempt. "Full" enforces authentication everywhere, and "Allow Player Access" allows the AnimeThemes Player to be used without auth (with the favourites feature disabled). When
+              authenticated, there is also a logout button in the bottom right of the dashboard.
             </small>
             <h4>VFS Generation Mode</h4>
             <small>
-              Generally, symlinks are the best choice here but users with Plex running on Windows (who use local files that are not shared over a network) may experience issues with them and Plex's scanner. To
-              mitigate this, "Automatic" uses hard links on Windows for local volumes and automatically falls back to relative symbolic links for network shares or cross-volume targets (which requires
+              Symlinks are the best choice here, but users with Plex running on Windows (who use local files that are not shared over a network) may experience issues with them and Plex's scanner. To mitigate
+              this, "Automatic" uses hard links on Windows for local volumes and automatically falls back to relative symbolic links for network shares or cross-volume targets (which requires
               <a href="https://learn.microsoft.com/en-us/windows/advanced-settings/developer-mode" target="_blank" rel="noopener noreferrer">Windows Developer Mode</a>
-              or Administrator privileges), while using symbolic links on other operating systems. If your Shoko Server is on Windows, but you know symlinks will work for your setup (because the files are not
-              stored locally), setting this option to "Symbolic Links" is recommended. Conversely, if your Shoko Server is not on Windows, but is creating links for files that a Plex Server on Windows will
+              or Administrator privileges), while using symbolic links on other operating systems. If your Shoko Server is on Windows but you know symlinks will work for your setup (because the files are not
+              stored locally), setting this option to "Symbolic Links" is recommended. Conversely, if your Shoko Server is not on Windows but is creating links for files that a Plex Server on Windows will
               consume locally, you should set this option to "Hard Links".
             </small>
             <h4>Sidecar Watch Mode</h4>
@@ -844,16 +844,16 @@
               allow forcing a specific mode.
             </small>
             <h4>Path Mappings</h4>
-            <small>Configure this if your Plex server has different mappings than Shoko and you want to bypass auto detection for a marginal performance improvement. Nothing else requires it.</small>
+            <small>Configure this if your Plex server has different mappings than Shoko and you want to bypass auto-detection for a marginal performance improvement. Nothing else requires it.</small>
             <h4>Folder Exclusions</h4>
             <small>
-              Allows specific folders within your Shoko managed destinations to be ignored during VFS generation. Any Shoko managed folders that are not marked as "Destination" or "None" as well as
+              Allows specific folders within your Shoko "managed destinations" to be ignored during VFS generation. Any Shoko "managed folders" that are not marked as "Destination" or "None", as well as
               <code>!ShokoRelayVFS</code>, <code>!ShokoRelayMovieVFS</code>, "AnimeThemes Path" (per-root folder name, or absolute path when using hard links), and "Collection Metadata Path" (per-root folder
-              name or absolute path) are excluded by default. These exclusions are also registered with Shoko's video service as "Ignored Folders" which will not be scanned as media. To avoid cases where Shoko
-              isn't scanning things you might want it to, ensure unique folder names are used here. Anything which matches Plex's
-              <a href="https://support.plex.tv/articles/local-files-for-tv-show-trailers-and-extras/" target="_blank" rel="noopener noreferrer" title="Plex Articles">
-                Local Files for TV Show Trailers and Extras
-              </a>
+              name or absolute path) are excluded by default. These exclusions are also registered with Shoko's video service as "Ignored Folders", which will not be scanned as media. To avoid cases where Shoko
+              isn't scanning things you might want it to, ensure unique folder names are used here. Anything that matches Plex's
+              <a href="https://support.plex.tv/articles/local-files-for-tv-show-trailers-and-extras/" target="_blank" rel="noopener noreferrer" title="Plex Articles"
+                >Local Files for TV Show Trailers and Extras</a
+              >
               will also be ignored unless the "Plex Local Extras" setting is disabled.
             </small>
             <h4>Managed Folder Exclusions</h4>
@@ -869,7 +869,7 @@
             <h4>Defer VFS Creation</h4>
             <small>
               Delays the creation of VFS links until the configured "Plex Fixup Delay" has elapsed. This should ensure that Shoko has completely finished downloading all metadata before Plex ever sees the
-              files. This also skips the forced metadata refresh and it is intended for users who rely entirely on Plex's default file-system scanner.
+              files. This also skips the forced metadata refresh and is intended for users who rely entirely on Plex's default filesystem scanner.
             </small>
             <h4>Plex Image Sync</h4>
             <small>
@@ -880,21 +880,19 @@
             <h4>Plex Data Path</h4>
             <small>
               The path to the Metadata subfolder located in
-              <a href="https://support.plex.tv/articles/202915258-where-is-the-plex-media-server-data-directory-located/" target="_blank" rel="noopener noreferrer" title="Plex Articles">
-                Plex's Data Directory
-              </a>
-              . This is used exclusively for the image and theme cleanup task that is run at the start of collection generation.
+              <a href="https://support.plex.tv/articles/202915258-where-is-the-plex-media-server-data-directory-located/" target="_blank" rel="noopener noreferrer" title="Plex Articles">Plex's Data Directory</a
+              >. This is used exclusively for the image and theme cleanup task that is run at the start of collection generation.
             </small>
             <h4>Empty Plex Trash Threshold</h4>
             <small>
-              Safely empty the Plex trash during a "Purge Missing" action or during the scheduled Plex automation. The threshold represents the maximum percentage of your library that is allowed to be in the
+              Safely empties the Plex trash during a "Purge Missing" action or during the scheduled Plex automation. The threshold represents the maximum percentage of your library that is allowed to be in the
               trash before the operation aborts. This acts as a safety net against accidentally wiping your entire Plex library if a network drive disconnects.
             </small>
             <h4>Plex Fixup Delay</h4>
             <small>
               Sometimes Shoko may not have acquired all of the metadata for a series when it is first scanned into Plex. This setting attempts to mitigate this by waiting for new files to be added to the VFS,
-              then triggering a delayed regeneration and Plex metadata refresh. This action is debounced so adding multiple episodes within the configured delay will not trigger it multiple times. If Plex is
-              authed all enabled Plex automations will be run for the series as well.
+              then triggering a delayed regeneration and Plex metadata refresh. This action is debounced, so adding multiple episodes within the configured delay will not trigger it multiple times. If Plex is
+              authenticated, all enabled Plex automations will be run for the series as well.
             </small>
           </section>
         </div>
