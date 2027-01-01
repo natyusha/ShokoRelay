@@ -49,6 +49,7 @@ Installation can be completed via Shoko's WebUI (Recommended) or Manually. Both 
 
 - Once the Server has loaded navigate to **Settings** in Shoko's WebUI and click the "Dashboard" button under **Plugins > Shoko Relay**
   - Shoko Relay's dashboard is also available at the following URL: `http(s)://{ShokoHost}:{ShokoPort}/api/plugin/ShokoRelay/dashboard`
+- If you plan to rely on Plex's built-in automatic and partial scans instead of **Force Partial Scans**, enable **Provider Settings > Advanced > Defer VFS Creation** before generating the VFS
 - ##### Mandatory:
   - Click the **Generate VFS** button in the "Shoko: VFS" section to initialize your collection
     - First time generation may take several minutes to complete with a large library
@@ -141,6 +142,9 @@ Enable the following options in Shoko to ensure that Plex has at least one sourc
 - Optional: Under **additional providers** select **Plex NFO Series** then click the **+**
 - Under **additional providers** select **Plex Local Media** then click the **+**
 - Ensure that the additional provider(s) are above the **Shoko Relay** primary entry and **Save**
+- Recommended: In Plex under **Settings > Library**, disable **Empty trash automatically after every scan**
+  - This prevents Plex from deleting items if a drive or network share temporarily disconnects or while VFS links are being regenerated
+  - Shoko Relay already empties the trash safely using the configured **Empty Plex Trash Threshold** whenever the Plex automation runs
 
 #### Library
 
@@ -178,17 +182,21 @@ Once all of the desired libraries have been created, return to the Shoko Relay d
 >
 > While the conversion steps below are confirmed to work, several users have run into a Plex UI issue where the agent cannot be changed on a legacy library (the exact cause is unknown). If you encounter this problem, it is much faster to create a new Shoko Relay library instead of troubleshooting it. Once the new library is scanned, open the **Watch Sync Menu**, clear **Temporary Library Filter**, and set **Sync Direction** to **Plex 🡸 Shoko** to restore your backed-up watched states.
 
+> [!IMPORTANT]
+> These conversion steps **will not work** unless **Empty trash automatically after every scan** is disabled in Plex under **Settings > Library** (otherwise Plex will purge the items before the VFS links are recreated).
+
 Due to the VFS only containing links to your media, any mismatched negative-season entries (such as `Season -4` / `Other` or other non-standard types) can be cleaned up directly in Plex without touching your source files:
 
-1. Complete the library setup steps above using your original `ShokoRelay.bundle` library as the base
-2. Wait for the initial library scan to finish, then run **Refresh All Metadata** on the converted library
-3. Once complete, open the library's **Library** tab in Plex and change the view filter at the top from **TV Shows** to **Seasons**
-4. Change the sort order from **By Show** to **By Season** so all remaining negative seasons (e.g. `Season -4`, `Other`, `Season -1`, etc.) are grouped together
-5. Multi-select the negative seasons using `Shift+Click`, open the `...` menu, and click **Delete**
+1. Ensure **Empty trash automatically after every scan** is disabled in Plex under **Settings > Library**
+2. Complete the library setup steps above using your original `ShokoRelay.bundle` library as the base
+3. Wait for the initial library scan to finish, then run **Refresh All Metadata** on the converted library
+4. Once complete, open the library's **Library** tab in Plex and change the view filter at the top from **TV Shows** to **Seasons**
+5. Change the sort order from **By Show** to **By Season** so all remaining negative seasons (e.g. `Season -4`, `Other`, `Season -1`, etc.) are grouped together
+6. Multi-select the negative seasons using `Shift+Click`, open the `...` menu, and click **Delete**
    - _This requires **Allow media deletion** to be enabled in Plex under **Settings > Library** and only deletes the VFS links, leaving your physical files untouched_
-6. In Plex under **Settings > Troubleshooting**, run **Clean Bundles** and **Optimize Database**
-7. Return to the Shoko Relay dashboard and click **Shoko: VFS > Generate** to recreate the deleted VFS links
-8. Run **Scan Library Files** for the relevant libraries in Plex to re-import the decoupled entries
+7. In Plex under **Settings > Troubleshooting**, run **Clean Bundles** and **Optimize Database**
+8. Return to the Shoko Relay dashboard and click **Shoko: VFS > Generate** to recreate the deleted VFS links
+9. Run **Scan Library Files** for the relevant libraries in Plex to re-import the decoupled entries
 
 </details>
 
