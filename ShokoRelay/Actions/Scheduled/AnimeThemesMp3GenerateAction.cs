@@ -24,7 +24,12 @@ public class AnimeThemesMp3GenerateAction(AnimeThemesMp3Generator mp3Generator, 
     public TimeSpan? MinimumInterval => TimeSpan.FromHours(1);
 
     /// <inheritdoc/>
-    public Task<ActionValidationResult?> Validate(CancellationToken token) =>
+    public Task<ActionValidationResult?> Validate(CancellationToken token) => ValidateMp3Targets(mp3Generator);
+
+    /// <summary>Validates that at least one eligible MP3 target folder exists before running a scheduled batch.</summary>
+    /// <param name="mp3Generator">AnimeThemes MP3 generator.</param>
+    /// <returns>A validation failure if no eligible folders resolve; otherwise, <c>null</c>.</returns>
+    internal static Task<ActionValidationResult?> ValidateMp3Targets(AnimeThemesMp3Generator mp3Generator) =>
         Task.FromResult<ActionValidationResult?>(
             mp3Generator.ResolveScheduledTargetFolders().Count == 0
                 ? new(Settings.Advanced.AnimeThemesMp3Folders.Count > 0 ? "None of the configured AnimeThemes MP3 folders exist or could be resolved." : "No VFS-enabled managed folders were found.")
@@ -66,12 +71,7 @@ public class AnimeThemesMp3RecentAction(AnimeThemesMp3Generator mp3Generator, IL
     public TimeSpan? MinimumInterval => TimeSpan.FromHours(1);
 
     /// <inheritdoc/>
-    public Task<ActionValidationResult?> Validate(CancellationToken token) =>
-        Task.FromResult<ActionValidationResult?>(
-            mp3Generator.ResolveScheduledTargetFolders().Count == 0
-                ? new(Settings.Advanced.AnimeThemesMp3Folders.Count > 0 ? "None of the configured AnimeThemes MP3 folders exist or could be resolved." : "No VFS-enabled managed folders were found.")
-                : null
-        );
+    public Task<ActionValidationResult?> Validate(CancellationToken token) => AnimeThemesMp3GenerateAction.ValidateMp3Targets(mp3Generator);
 
     /// <inheritdoc/>
     public Task Execute(IProgress<decimal> progress, CancellationToken token) =>

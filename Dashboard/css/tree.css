@@ -249,23 +249,17 @@ a.vfs-link:hover {
 #tree details[open] > summary .tree-icon.expand {
   display: none;
 }
-#tree li::after,
 #tree summary .tree-icon {
   display: block;
   position: absolute;
   top: calc(var(--spacing) / 2 - var(--radius));
   left: calc(var(--spacing) - var(--radius) - 1px);
-  border-radius: 50%;
-  background: var(--border-color);
-  width: calc(2 * var(--radius));
-  height: calc(2 * var(--radius));
-}
-#tree summary .tree-icon {
-  display: block;
   z-index: 1;
   border: 1px solid var(--text-color);
   border-radius: 2px;
   background: var(--inset-color);
+  width: calc(2 * var(--radius));
+  height: calc(2 * var(--radius));
 }
 #tree summary .tree-icon::before,
 #tree summary .tree-icon::after {

@@ -317,7 +317,7 @@
 
       const response = await fetchJson(`${base}/tasks/active`, {}, false);
       const activeTasks = getData(response) || [];
-      if (response.isOk && !activeTasks.includes(window._sr.tasks?.atMp3Build || "at-mp3-build")) {
+      if (response.isOk && !activeTasks.includes("at-mp3-build")) {
         const finishedIds = [...queuedThemeIds];
         queuedThemeIds.clear();
         clearInterval(themeQueuePollTimer);

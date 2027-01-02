@@ -400,7 +400,7 @@ public partial class CollectionService
             if (collectionId <= 0 || !cache.ContainsKey(themeCacheKey))
                 return;
 
-            if (VfsShared.ResolveCollectionMetadataAbsolutePath() is { } absMetadataPath && !fileSystem.DirectoryExists(absMetadataPath))
+            if (VfsShared.ResolveCollectionMetadataAbsolutePath() is { } absMetadataPath && Path.GetDirectoryName(absMetadataPath) is { Length: > 0 } parentDir && !fileSystem.DirectoryExists(parentDir))
                 return;
 
             if (series != null && VfsShared.HasOfflineManagedFolder(series, metadataService, fileSystem))

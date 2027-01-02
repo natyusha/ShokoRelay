@@ -329,9 +329,9 @@ public partial class ImageSyncService
         var directoryFilesCache = new Dictionary<string, string[]>(VfsShared.PathComparer);
         string? absoluteMetadataPath = VfsShared.ResolveCollectionMetadataAbsolutePath();
 
-        if (absoluteMetadataPath != null && !fileSystem.DirectoryExists(absoluteMetadataPath))
+        if (absoluteMetadataPath != null && Path.GetDirectoryName(absoluteMetadataPath) is { Length: > 0 } parentDir && !fileSystem.DirectoryExists(parentDir))
         {
-            logger.LogWarning("ImageSyncService: Skipping collection poster sync -> configured Collection Metadata Path '{Path}' is offline.", absoluteMetadataPath);
+            logger.LogWarning("ImageSyncService: Skipping collection poster sync -> Collection Metadata Path parent '{Path}' is offline.", parentDir);
             return;
         }
 

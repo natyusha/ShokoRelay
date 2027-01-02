@@ -319,6 +319,20 @@ public static partial class Report
                 _ => 3,
             };
 
+        // Appends distinct linked movies into entries using optional TMDB type prefixes
+        static void AppendMovies(IEnumerable<IMovie>? movies, List<(string Id, string Title)> entries, HashSet<MetadataGuid> seenIds, bool prefixType)
+        {
+            foreach (var linkedMovie in movies ?? [])
+                if (seenIds.Add(linkedMovie.ID))
+                    entries.Add((prefixType ? $"movie/{linkedMovie.ID.ID}" : linkedMovie.ID.ID, GetDefaultTitle(linkedMovie)));
+        }
+
+        // Formats collected (Id, Title) entries into semicolon-separated ID and title strings
+        static (string Ids, string Titles) FormatLinkEntries(List<(string Id, string Title)> entries) =>
+            entries.Count == 0
+                ? (string.Empty, string.Empty)
+                : (string.Join("; ", entries.Select(static entry => entry.Id)), string.Join("; ", entries.Select(static entry => entry.Title).Where(static title => !string.IsNullOrWhiteSpace(title))));
+
         // Collects distinct linked IDs and native default titles for a metadata source across series and episode-level movie links
         static (string Ids, string Titles) ResolveSourceLinks(IShokoSeries series, MetadataSource source, bool prefixType)
         {
@@ -329,13 +343,8 @@ public static partial class Report
                 if (seenIds.Add(linkedSeries.ID))
                     entries.Add((prefixType ? $"tv/{linkedSeries.ID.ID}" : linkedSeries.ID.ID, GetDefaultTitle(linkedSeries)));
 
-            foreach (var linkedMovie in (series.GetLinkedMovies(source) ?? []).Concat(series.Episodes.SelectMany(episode => episode.GetLinkedMovies(source) ?? [])))
-                if (seenIds.Add(linkedMovie.ID))
-                    entries.Add((prefixType ? $"movie/{linkedMovie.ID.ID}" : linkedMovie.ID.ID, GetDefaultTitle(linkedMovie)));
-
-            return entries.Count == 0
-                ? (string.Empty, string.Empty)
-                : (string.Join("; ", entries.Select(static entry => entry.Id)), string.Join("; ", entries.Select(static entry => entry.Title).Where(static title => !string.IsNullOrWhiteSpace(title))));
+            AppendMovies((series.GetLinkedMovies(source) ?? []).Concat(series.Episodes.SelectMany(episode => episode.GetLinkedMovies(source) ?? [])), entries, seenIds, prefixType);
+            return FormatLinkEntries(entries);
         }
 
         // Collects distinct linked episode/movie coordinates and native default titles for a single Shoko episode
@@ -354,13 +363,8 @@ public static partial class Report
                     entries.Add((formattedId, GetDefaultTitle(linkedEpisode)));
                 }
 
-            foreach (var linkedMovie in episode.GetLinkedMovies(source) ?? [])
-                if (seenIds.Add(linkedMovie.ID))
-                    entries.Add((isTmdb ? $"movie/{linkedMovie.ID.ID}" : linkedMovie.ID.ID, GetDefaultTitle(linkedMovie)));
-
-            return entries.Count == 0
-                ? (string.Empty, string.Empty)
-                : (string.Join("; ", entries.Select(static entry => entry.Id)), string.Join("; ", entries.Select(static entry => entry.Title).Where(static title => !string.IsNullOrWhiteSpace(title))));
+            AppendMovies(episode.GetLinkedMovies(source), entries, seenIds, isTmdb);
+            return FormatLinkEntries(entries);
         }
 
         foreach (var series in (metadataService.GetAllShokoSeries() ?? []).OrderBy(static series => series.LocalID))
