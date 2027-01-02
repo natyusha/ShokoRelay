@@ -32,14 +32,8 @@ public partial class AnimeThemesMapping(
     /// <summary>Monotonically incremented counter tracking mapping CSV updates for instant player cache invalidation.</summary>
     private static long s_mappingVersion;
 
-    /// <summary>Monotonically incremented counter tracking WebM cache updates for instant player cache invalidation.</summary>
-    private static long s_webmCacheVersion;
-
     /// <summary>Gets the current monotonic mapping CSV version.</summary>
     public static long MappingVersion => Volatile.Read(ref s_mappingVersion);
-
-    /// <summary>Gets the current monotonic WebM cache version.</summary>
-    public static long WebmCacheVersion => Volatile.Read(ref s_webmCacheVersion);
 
     #endregion
 
@@ -381,7 +375,7 @@ public partial class AnimeThemesMapping(
         foreach (int healedAniDbId in healedAniDbIds)
             affectedAniDbIds.Add(healedAniDbId);
 
-        // Apply VFS links and update webm_animethemes.cache for newly mapped or healed Shoko series so they appear immediately in the Player
+        // Apply VFS links and update vfs_blueprint.cache for newly mapped or healed Shoko series so they appear immediately in the Player
         var refreshSeriesIds = affectedAniDbIds.Select(anidbId => metadataService.GetShokoSeriesByAnidbID(anidbId)?.LocalID).OfType<int>().Distinct().ToList();
         if (refreshSeriesIds.Count > 0)
         {

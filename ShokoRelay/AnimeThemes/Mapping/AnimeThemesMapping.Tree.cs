@@ -41,14 +41,17 @@ public partial class AnimeThemesMapping
     /// <summary>Mapping CSV version associated with <see cref="s_cachedWebmItemsJson"/>.</summary>
     private static long s_lastWebmMapVersion = -1;
 
-    /// <summary>WebM cache version associated with <see cref="s_cachedWebmItemsJson"/>.</summary>
-    private static long s_lastWebmCacheVersion = -1;
+    /// <summary>Mapping CSV UTC last-write timestamp associated with <see cref="s_cachedWebmItemsJson"/>.</summary>
+    private static DateTime s_lastWebmMapWriteUtc = DateTime.MinValue;
 
     /// <summary>Configuration instance snapshot associated with <see cref="s_cachedWebmItemsJson"/>.</summary>
     private static RelayConfig? s_lastWebmSettings;
 
     /// <summary>Blueprint save version associated with <see cref="s_cachedWebmItemsJson"/>.</summary>
     private static long s_lastWebmBlueprintVersion = -1;
+
+    /// <summary>Blueprint UTC last-write timestamp associated with <see cref="s_cachedWebmItemsJson"/>.</summary>
+    private static DateTime s_lastWebmBlueprintWriteUtc = DateTime.MinValue;
 
     /// <summary>Monotonic tick timestamp when <see cref="s_cachedWebmItemsJson"/> was built.</summary>
     private static long s_cachedWebmTicks;
@@ -88,15 +91,18 @@ public partial class AnimeThemesMapping
     /// <returns>A tuple describing whether the client copy matched, the active ETag, and the raw JSON payload.</returns>
     public (bool NotModified, string ETag, string? JsonPayload) GetWebmTreeResponse(bool refresh = false, bool summary = false, Func<string, bool>? matchesIfNoneMatch = null)
     {
+        string mapPath = Path.Combine(configProvider.ConfigDirectory, ShokoRelayConstants.FileAtMapping);
         var currentSettings = Settings;
         long mapVersion = MappingVersion;
-        long webmVersion = WebmCacheVersion;
         long blueprintVersion = VfsShared.BlueprintVersion;
+        DateTime mapLastWriteUtc = File.GetLastWriteTimeUtc(mapPath);
+        DateTime blueprintLastWriteUtc = File.GetLastWriteTimeUtc(VfsShared.BlueprintFilePath);
         long nowTicks = Environment.TickCount64;
         string playbackMode = currentSettings.Playback.AnimeThemesWebmMode;
         string? cachedItemsJson = null;
         string? cachedSummaryCoreJson = null;
         long cachedTreeVersion = 0;
+        bool storeResponse = true;
 
         if (!refresh)
             lock (s_webmCacheLock)
@@ -105,8 +111,9 @@ public partial class AnimeThemesMapping
                     && s_cachedWebmSummaryCoreJson != null
                     && ReferenceEquals(s_lastWebmSettings, currentSettings)
                     && s_lastWebmMapVersion == mapVersion
-                    && s_lastWebmCacheVersion == webmVersion
+                    && s_lastWebmMapWriteUtc == mapLastWriteUtc
                     && s_lastWebmBlueprintVersion == blueprintVersion
+                    && s_lastWebmBlueprintWriteUtc == blueprintLastWriteUtc
                     && nowTicks - s_cachedWebmTicks < 300_000
                 )
                 {
@@ -117,57 +124,79 @@ public partial class AnimeThemesMapping
 
         if (cachedItemsJson == null)
         {
-            var (builtItemsJson, builtSummaryCoreJson) = BuildWebmTreePayloads(
-                Path.Combine(configProvider.ConfigDirectory, ShokoRelayConstants.FileAtMapping),
-                Path.Combine(configProvider.CacheDirectory, ShokoRelayConstants.FileAtWebmCache)
-            );
+            var (builtItemsJson, builtSummaryCoreJson) = BuildWebmTreePayloads(mapPath);
 
             lock (s_webmCacheLock)
             {
-                if (!string.Equals(s_cachedWebmItemsJson, builtItemsJson, StringComparison.Ordinal))
-                {
-                    s_cachedWebmItemsJson = builtItemsJson;
-                    s_cachedWebmSummaryCoreJson = builtSummaryCoreJson;
-                    s_cachedFullResponse = null;
-                    s_cachedSummaryResponse = null;
-                    s_cachedWebmVersion++;
-                }
+                bool inputsUnchanged =
+                    mapVersion == MappingVersion
+                    && blueprintVersion == VfsShared.BlueprintVersion
+                    && mapLastWriteUtc == File.GetLastWriteTimeUtc(mapPath)
+                    && blueprintLastWriteUtc == File.GetLastWriteTimeUtc(VfsShared.BlueprintFilePath);
 
-                s_lastWebmSettings = currentSettings;
-                s_lastWebmMapVersion = mapVersion;
-                s_lastWebmCacheVersion = webmVersion;
-                s_lastWebmBlueprintVersion = blueprintVersion;
-                s_cachedWebmTicks = Environment.TickCount64;
-                cachedItemsJson = s_cachedWebmItemsJson;
-                cachedSummaryCoreJson = s_cachedWebmSummaryCoreJson;
-                cachedTreeVersion = s_cachedWebmVersion;
+                if (inputsUnchanged)
+                {
+                    if (!string.Equals(s_cachedWebmItemsJson, builtItemsJson, StringComparison.Ordinal))
+                    {
+                        s_cachedWebmItemsJson = builtItemsJson;
+                        s_cachedWebmSummaryCoreJson = builtSummaryCoreJson;
+                        s_cachedFullResponse = null;
+                        s_cachedSummaryResponse = null;
+                        s_cachedWebmVersion++;
+                    }
+
+                    s_lastWebmSettings = currentSettings;
+                    s_lastWebmMapVersion = mapVersion;
+                    s_lastWebmMapWriteUtc = mapLastWriteUtc;
+                    s_lastWebmBlueprintVersion = blueprintVersion;
+                    s_lastWebmBlueprintWriteUtc = blueprintLastWriteUtc;
+                    s_cachedWebmTicks = Environment.TickCount64;
+                    cachedItemsJson = s_cachedWebmItemsJson;
+                    cachedSummaryCoreJson = s_cachedWebmSummaryCoreJson;
+                    cachedTreeVersion = s_cachedWebmVersion;
+                }
+                else
+                {
+                    storeResponse = false;
+                    cachedItemsJson = builtItemsJson;
+                    cachedSummaryCoreJson = builtSummaryCoreJson;
+                    cachedTreeVersion = s_cachedWebmVersion;
+                }
             }
         }
 
         var (favsVersion, favsJson) = GetFavouriteIdsSnapshot();
-        string etag = $"\"wt{(summary ? "-s" : "")}{cachedTreeVersion}-fav{favsVersion}-{playbackMode}\"";
-        if (!refresh && matchesIfNoneMatch?.Invoke(etag) == true)
+        string etag = storeResponse
+            ? $"\"wt{(summary ? "-s" : "")}{cachedTreeVersion}-fav{favsVersion}-{playbackMode}\""
+            : $"\"wt{(summary ? "-s" : "")}{cachedTreeVersion}-t{nowTicks}-fav{favsVersion}-{playbackMode}\"";
+        if (storeResponse && !refresh && matchesIfNoneMatch?.Invoke(etag) == true)
             return (true, etag, null);
 
         string cacheKey = $"{(summary ? "s" : "f")}:{cachedTreeVersion}:{favsVersion}:{playbackMode}";
         lock (s_webmCacheLock)
         {
-            var cachedResponse = summary ? s_cachedSummaryResponse : s_cachedFullResponse;
-            if (cachedResponse != null && string.Equals(cachedResponse.CacheKey, cacheKey, StringComparison.Ordinal))
-                return (false, etag, cachedResponse.Json);
+            if (storeResponse)
+            {
+                var cachedResponse = summary ? s_cachedSummaryResponse : s_cachedFullResponse;
+                if (cachedResponse != null && string.Equals(cachedResponse.CacheKey, cacheKey, StringComparison.Ordinal))
+                    return (false, etag, cachedResponse.Json);
+            }
 
             string playbackModeJson = JsonSerializer.Serialize(playbackMode);
             string responseJson = summary
                 ? $"{{{cachedSummaryCoreJson},\"favourites\":{favsJson},\"playbackMode\":{playbackModeJson}}}"
                 : $"{{\"items\":{cachedItemsJson},\"favourites\":{favsJson},\"playbackMode\":{playbackModeJson}}}";
 
-            var createdResponse = new CachedTreeResponse(cacheKey, responseJson);
-            if (summary)
-                s_cachedSummaryResponse = createdResponse;
-            else
-                s_cachedFullResponse = createdResponse;
+            if (storeResponse)
+            {
+                var createdResponse = new CachedTreeResponse(cacheKey, responseJson);
+                if (summary)
+                    s_cachedSummaryResponse = createdResponse;
+                else
+                    s_cachedFullResponse = createdResponse;
+            }
 
-            return (false, etag, createdResponse.Json);
+            return (false, etag, responseJson);
         }
     }
 
@@ -210,16 +239,16 @@ public partial class AnimeThemesMapping
 
     #region Player Tree Helpers
 
-    /// <summary>Parses the AnimeThemes mapping CSV and WebM cache, appends unmapped local files, and returns pre-serialized full and summary JSON payloads.</summary>
+    /// <summary>Joins <c>vfs_blueprint.cache</c> against <c>anidb_animethemes_xrefs.csv</c>, appends unmapped local files, and returns pre-serialized full and summary JSON payloads.</summary>
     /// <param name="mapPath">Absolute path to the mapping CSV.</param>
-    /// <param name="cachePath">Absolute path to the WebM cache file.</param>
     /// <returns>A tuple containing the full items JSON array and summary core JSON properties fragment.</returns>
-    private (string ItemsJson, string SummaryCoreJson) BuildWebmTreePayloads(string mapPath, string cachePath)
+    private (string ItemsJson, string SummaryCoreJson) BuildWebmTreePayloads(string mapPath)
     {
         var items = new List<WebmTreeItem>();
-        var seriesTitleCache = new Dictionary<int, (string GroupTitle, string SeriesTitle, int AniDbId)>();
+        var seriesTitleCache = new Dictionary<int, (string GroupTitle, string SeriesTitle, int AniDbId)?>();
         var seenSeriesVideoKeys = new HashSet<(int SeriesId, int VideoId)>();
-        var videoIdToRelativePath = new Dictionary<int, string>();
+        var matchedRelativePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var entriesByRelativePath = new Dictionary<string, AnimeThemesMappingEntry>(StringComparer.OrdinalIgnoreCase);
         List<AnimeThemesMappingEntry> entries = [];
 
         if (File.Exists(mapPath))
@@ -227,70 +256,94 @@ public partial class AnimeThemesMapping
             {
                 entries = AnimeThemesHelper.ParseMappingContentWithComments(VfsShared.ReadAllTextShared(mapPath)).Entries;
                 foreach (var entry in entries)
-                    videoIdToRelativePath.TryAdd(entry.VideoId, entry.FilePath);
+                    entriesByRelativePath.TryAdd(entry.FilePath.TrimLeadingSlashes().ToForwardSlashes(), entry);
             }
             catch (Exception exception)
             {
                 logger.LogWarning(exception, "AnimeThemes Player: Failed to parse mapping CSV for webm tree");
             }
 
-        if (File.Exists(cachePath))
-            try
-            {
-                foreach (var line in VfsShared.ReadLinesShared(cachePath))
-                {
-                    var pipeParts = line.Split('|');
-                    string rawPath = pipeParts[0];
-                    int videoId = (pipeParts.Length > 1 && int.TryParse(pipeParts[1], out var parsedVideoId)) ? parsedVideoId : 0;
-                    int flags = (pipeParts.Length > 2 && int.TryParse(pipeParts[2], out var parsedFlags)) ? parsedFlags : 0;
+        if (entriesByRelativePath.Count > 0)
+        {
+            var animeThemesDirs = VfsShared.GetNormalizedAnimeThemesDirectories(videoService);
+            var blueprint = VfsShared.LoadBlueprint();
+            string movieRootName = VfsShared.ResolveMovieRootFolderName();
 
-                    var segments = rawPath.ToForwardSlashes().Trim().Split('/', StringSplitOptions.RemoveEmptyEntries);
-                    int? seriesId = ResolveWebmTreeSeriesId(segments);
-                    if (!seriesId.HasValue || (videoId > 0 && !seenSeriesVideoKeys.Add((seriesId.Value, videoId))))
+            if (animeThemesDirs.Count > 0 && blueprint.Count > 0)
+                // Order TV VFS roots before Movie VFS roots so duplicate entries in EnabledMaintain mode resolve deterministically
+                foreach (var (vfsRootDir, seriesDict) in blueprint.OrderBy(pair => string.Equals(Path.GetFileName(pair.Key), movieRootName, VfsShared.PathComparison) ? 1 : 0))
+                foreach (var seriesEntry in seriesDict.Values)
+                foreach (var seasonEntry in seriesEntry.Seasons)
+                {
+                    bool isShorts = string.Equals(seasonEntry.Name, "Shorts", StringComparison.Ordinal);
+                    bool isMovie = !isShorts && seasonEntry.Name.StartsWith("Movie ❯ ", StringComparison.Ordinal) && seasonEntry.Name.Length > 8;
+                    if (!isShorts && !isMovie)
                         continue;
 
-                    if (!seriesTitleCache.TryGetValue(seriesId.Value, out var info))
+                    foreach (var file in seasonEntry.Files)
                     {
-                        if (metadataService.GetShokoSeriesByID(seriesId.Value) is { } series)
+                        if (isMovie && !file.Name.ToForwardSlashes().StartsWith("Shorts/", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        if (!VfsShared.TryGetAnimeThemesRelativePath(file.Source, animeThemesDirs, out string relativePath))
+                            continue;
+
+                        if (!entriesByRelativePath.TryGetValue(relativePath, out var entry))
+                            continue;
+
+                        if (!seriesTitleCache.TryGetValue(seriesEntry.SeriesId, out var info))
                         {
-                            var (displayTitle, _, _) = TextHelper.ResolveFullSeriesTitles(series);
-                            var group = metadataService.GetShokoGroupByID(series.TopLevelGroupID);
-                            info = (group != null && TextHelper.ResolveCollectionTitle(group) is { Length: > 0 } groupTitle ? groupTitle : displayTitle, displayTitle, series.AnidbAnimeID);
+                            if (metadataService.GetShokoSeriesByID(seriesEntry.SeriesId) is { } series)
+                            {
+                                var (displayTitle, _, _) = TextHelper.ResolveFullSeriesTitles(series);
+                                var group = metadataService.GetShokoGroupByID(series.TopLevelGroupID);
+                                info = (group != null && TextHelper.ResolveCollectionTitle(group) is { Length: > 0 } groupTitle ? groupTitle : displayTitle, displayTitle, series.AnidbAnimeID);
+                            }
+                            seriesTitleCache[seriesEntry.SeriesId] = info;
                         }
-                        else
-                            info = ($"Series {seriesId.Value}", $"Series {seriesId.Value}", 0);
-                        seriesTitleCache[seriesId.Value] = info;
-                    }
 
-                    items.Add(
-                        BuildWebmTreeItem(
-                            info.GroupTitle,
-                            info.SeriesTitle,
-                            seriesId.Value,
-                            info.AniDbId,
-                            Path.GetFileNameWithoutExtension(segments[^1]),
-                            videoIdToRelativePath.GetValueOrDefault(videoId),
-                            rawPath.ToForwardSlashes().Trim(),
-                            videoId,
-                            (flags & 1) != 0,
-                            (flags & 2) != 0,
-                            (flags & 4) != 0,
-                            (flags & 8) != 0,
-                            (flags & 16) != 0,
-                            (flags & 32) != 0,
-                            (flags & 64) != 0,
-                            (flags & 128) != 0
+                        if (info is not { } seriesInfo)
+                            continue;
+
+                        matchedRelativePaths.Add(relativePath);
+                        if (entry.VideoId > 0 && !seenSeriesVideoKeys.Add((seriesEntry.SeriesId, entry.VideoId)))
+                            continue;
+
+                        string normalizedFileName = VfsShared.NormalizeSeparators(file.Name);
+                        string streamingPath = (
+                            isShorts
+                                ? Path.Combine(vfsRootDir, seriesEntry.SeriesId.ToString(), "Shorts", normalizedFileName)
+                                : Path.Combine(vfsRootDir, seasonEntry.Name[8..], normalizedFileName)
                         )
-                    );
-                }
-            }
-            catch (Exception exception)
-            {
-                logger.LogWarning(exception, "AnimeThemes Player: Failed to parse webm cache");
-            }
+                            .ToForwardSlashes()
+                            .Trim();
 
-        if (entries.Count > 0)
-            AppendMissingMappingWebms(entries, items);
+                        items.Add(
+                            BuildWebmTreeItem(
+                                seriesInfo.GroupTitle,
+                                seriesInfo.SeriesTitle,
+                                seriesEntry.SeriesId,
+                                seriesInfo.AniDbId,
+                                Path.GetFileNameWithoutExtension(normalizedFileName),
+                                entry.FilePath,
+                                streamingPath,
+                                entry.VideoId,
+                                entry.Nc,
+                                entry.Lyrics,
+                                entry.Subbed,
+                                entry.Uncen,
+                                entry.NSFW,
+                                entry.Spoiler,
+                                entry.Overlap == "Transition",
+                                entry.Overlap == "Over"
+                            )
+                        );
+                    }
+                }
+        }
+
+        if (entries.Count > 0 && matchedRelativePaths.Count < entriesByRelativePath.Count)
+            AppendMissingMappingWebms(entries, matchedRelativePaths, items);
 
         // Pre-compute integer folder-sort indices and ordered source-folder roots so the browser avoids receiving long FolderSortKey strings
         var folderSortedItems = items.OrderBy(static item => item.FolderSortKey, StringComparer.Ordinal).ThenBy(static item => item.File, s_naturalComparer).ToList();
@@ -363,34 +416,6 @@ public partial class AnimeThemesMapping
         string itemsJson = JsonSerializer.Serialize(projectedItems);
         string summaryCoreJson = $"\"groups\":{JsonSerializer.Serialize(summaryGroups)},\"folderRoots\":{JsonSerializer.Serialize(folderRoots)},\"totalCount\":{orderedItems.Count}";
         return (itemsJson, summaryCoreJson);
-    }
-
-    /// <summary>Resolves the Shoko Series ID from the path segments of a cached VFS WebM entry.</summary>
-    /// <param name="segments">The normalized path segments of the VFS entry.</param>
-    /// <returns>The resolved primary Shoko Series ID, or <c>null</c> if it could not be determined.</returns>
-    private int? ResolveWebmTreeSeriesId(string[] segments)
-    {
-        // Fast path: determine whether the ID preceding Shorts belongs to a Movie VFS (EpisodeID) or TV VFS (SeriesID)
-        int shortsIndex = Array.FindIndex(segments, static segment => string.Equals(segment, "Shorts", StringComparison.OrdinalIgnoreCase));
-        if (shortsIndex > 0 && int.TryParse(segments[shortsIndex - 1], out int directId))
-        {
-            bool isMovieVfs = shortsIndex > 1 && string.Equals(segments[shortsIndex - 2], VfsShared.ResolveMovieRootFolderName(), StringComparison.OrdinalIgnoreCase);
-            return isMovieVfs
-                ? (metadataService.GetShokoEpisodeByID(directId) is { ShokoSeriesID: var episodeSeriesId } ? OverrideHelper.GetPrimary(episodeSeriesId, metadataService) : null)
-                : metadataService.GetShokoSeriesByID(directId)?.GetPrimaryId(metadataService);
-        }
-
-        if (shortsIndex < 0)
-            for (int segmentIndex = segments.Length - 1; segmentIndex >= 0; segmentIndex--)
-                if (int.TryParse(segments[segmentIndex], out int candidateId))
-                {
-                    if (metadataService.GetShokoSeriesByID(candidateId) is { } series)
-                        return series.GetPrimaryId(metadataService);
-                    if (metadataService.GetShokoEpisodeByID(candidateId) is { ShokoSeriesID: var episodeSeriesId })
-                        return OverrideHelper.GetPrimary(episodeSeriesId, metadataService);
-                }
-
-        return null;
     }
 
     /// <summary>Constructs a pre-sorted player tree item including normalized tags and folder path segments.</summary>
@@ -472,8 +497,9 @@ public partial class AnimeThemesMapping
 
     /// <summary>Appends physically present WebM files from the AnimeThemes mapping CSV whose series are missing or have no active videos in Shoko.</summary>
     /// <param name="entries">Parsed entries from the AnimeThemes mapping CSV.</param>
+    /// <param name="matchedRelativePaths">Normalized relative theme paths already matched from <c>vfs_blueprint.cache</c>.</param>
     /// <param name="items">Target list receiving player tree item payloads.</param>
-    private void AppendMissingMappingWebms(List<AnimeThemesMappingEntry> entries, List<WebmTreeItem> items)
+    private void AppendMissingMappingWebms(List<AnimeThemesMappingEntry> entries, HashSet<string> matchedRelativePaths, List<WebmTreeItem> items)
     {
         try
         {
@@ -493,7 +519,7 @@ public partial class AnimeThemesMapping
             foreach (var entry in entries)
             {
                 string normalizedRelativePath = entry.FilePath.TrimLeadingSlashes().ToForwardSlashes();
-                if (!physicalThemes.TryGetValue(normalizedRelativePath, out var absolutePath))
+                if (matchedRelativePaths.Contains(normalizedRelativePath) || !physicalThemes.TryGetValue(normalizedRelativePath, out var absolutePath))
                     continue;
 
                 // Check if anime is in Shoko and has active physical files without querying the entire database upfront

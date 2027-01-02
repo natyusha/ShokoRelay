@@ -67,9 +67,6 @@ public static partial class ShokoRelayConstants
     /// <summary>Filename for the Theme.mp3 folder cache.</summary>
     public const string FileAtMp3Cache = "mp3_animethemes.cache";
 
-    /// <summary>Filename for the WebM VFS metadata cache.</summary>
-    public const string FileAtWebmCache = "webm_animethemes.cache";
-
     /// <summary>Filename for the Plex token.</summary>
     public const string FilePlexToken = "plex.token";
 

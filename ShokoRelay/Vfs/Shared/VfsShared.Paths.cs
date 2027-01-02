@@ -348,8 +348,29 @@ internal static partial class VfsShared
     /// <param name="source">The source path to inspect.</param>
     /// <param name="normalizedThemeDirs">Normalized directory prefixes from <see cref="GetNormalizedAnimeThemesDirectories"/>.</param>
     /// <returns><c>true</c> if <paramref name="source"/> is rooted inside an AnimeThemes directory; otherwise, <c>false</c>.</returns>
-    public static bool IsAnimeThemesSourcePath(string? source, IReadOnlyList<string> normalizedThemeDirs) =>
-        !string.IsNullOrEmpty(source) && Path.IsPathRooted(source) && normalizedThemeDirs.Any(themeDir => Path.GetFullPath(source).StartsWith(themeDir, PathComparison));
+    public static bool IsAnimeThemesSourcePath(string? source, IReadOnlyList<string> normalizedThemeDirs) => TryGetAnimeThemesRelativePath(source, normalizedThemeDirs, out _);
+
+    /// <summary>Attempts to strip a matching normalized AnimeThemes directory prefix from a rooted file source path.</summary>
+    /// <param name="source">The source path to inspect.</param>
+    /// <param name="normalizedThemeDirs">Normalized directory prefixes from <see cref="GetNormalizedAnimeThemesDirectories"/>.</param>
+    /// <param name="relativePath">Outputs the normalized forward-slash relative path without leading slashes when matched.</param>
+    /// <returns><c>true</c> if <paramref name="source"/> resides under one of <paramref name="normalizedThemeDirs"/>; otherwise, <c>false</c>.</returns>
+    public static bool TryGetAnimeThemesRelativePath(string? source, IReadOnlyList<string> normalizedThemeDirs, out string relativePath)
+    {
+        relativePath = string.Empty;
+        if (string.IsNullOrEmpty(source) || !Path.IsPathRooted(source))
+            return false;
+
+        string fullSource = Path.GetFullPath(source);
+        foreach (string themeDir in normalizedThemeDirs)
+            if (fullSource.StartsWith(themeDir, PathComparison))
+            {
+                relativePath = fullSource[themeDir.Length..].ToForwardSlashes().TrimLeadingSlashes();
+                return relativePath.Length > 0;
+            }
+
+        return false;
+    }
 
     /// <summary>Determines whether a symbolic link target belongs to the configured AnimeThemes repository.</summary>
     /// <param name="filePath">The symbolic link path on disk.</param>

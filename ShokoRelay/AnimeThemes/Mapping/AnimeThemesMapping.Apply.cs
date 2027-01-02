@@ -44,13 +44,12 @@ public partial class AnimeThemesMapping
             var (stopwatch, state) = (Stopwatch.StartNew(), new MappingState());
             string? absoluteThemeRoot = VfsShared.ResolveAnimeThemesAbsolutePath();
             string themeRootName = VfsShared.ResolveAnimeThemesFolderName();
-            string vfsRoot = VfsShared.ResolveRootFolderName();
             string movieRootName = VfsShared.ResolveMovieRootFolderName();
             var transferMode = absoluteThemeRoot != null ? AnimeThemesTransferMode.Disabled : Settings.Advanced.AnimeThemesCrossRootMode;
             if (absoluteThemeRoot != null && Settings.Advanced.AnimeThemesCrossRootMode != AnimeThemesTransferMode.Disabled)
                 logger.LogDebug("AnimeThemes VFS: Absolute AnimeThemes Path '{Path}' is active; cross-root transfer mode is ignored (cross-volume links fall back to symbolic links).", absoluteThemeRoot);
 
-            // Pre-index entries by AniDB ID and Video ID for instant lookups
+            // Pre-index entries by AniDB ID for instant lookups
             var entriesByAniDb = entries.Where(entry => entry.AniDbId > 0).ToLookup(entry => entry.AniDbId);
 
             var seriesToQuery =
@@ -68,7 +67,7 @@ public partial class AnimeThemesMapping
 
             // Pre-build cross-root index when transfer mode is enabled
             CrossRootContext? crossRootContext =
-                transferMode != AnimeThemesTransferMode.Disabled ? BuildCrossRootContext(themeRootName, transferMode, seriesFilter, entries, entriesByAniDb, folderGroups, cancellationToken) : null;
+                transferMode != AnimeThemesTransferMode.Disabled ? BuildCrossRootContext(themeRootName, transferMode, seriesFilter, entriesByAniDb, folderGroups, cancellationToken) : null;
             var themeDirIdentities = new ConcurrentDictionary<string, Lazy<HashSet<StatIdentity>>>(VfsShared.PathComparer);
             var webmListingOptions = new FileSystemListingOptions { Recursive = true, Extensions = [".webm"] };
 
@@ -195,24 +194,12 @@ public partial class AnimeThemesMapping
                                         : null;
                                 if (VfsShared.TryCreateLink(item.SourcePath, destinationPath, logger, fileSystem, targetOverride: relativeTarget))
                                 {
-                                    int bitmask =
-                                        (item.Entry.Nc ? 1 : 0)
-                                        | (item.Entry.Lyrics ? 2 : 0)
-                                        | (item.Entry.Subbed ? 4 : 0)
-                                        | (item.Entry.Uncen ? 8 : 0)
-                                        | (item.Entry.NSFW ? 16 : 0)
-                                        | (item.Entry.Spoiler ? 32 : 0)
-                                        | (
-                                            item.Entry.Overlap == "Transition" ? 64
-                                            : item.Entry.Overlap == "Over" ? 128
-                                            : 0
-                                        );
                                     Interlocked.Increment(ref state.Created);
                                     if (isMovieVfsPath)
                                         Interlocked.Increment(ref state.MovieLinks);
                                     else
                                         Interlocked.Increment(ref state.TvLinks);
-                                    state.CacheEntries.Add(new WebmCacheEntry(destinationPath, item.Entry.VideoId, bitmask));
+                                    state.CacheEntries.Add(new WebmCacheEntry(destinationPath, item.Entry.VideoId));
                                     plannedBlueprintFiles.Add(new VfsBlueprintFile(isMovieVfsPath ? $"Shorts/{item.FinalName}" : item.FinalName, item.SourcePath));
                                 }
                                 else
@@ -263,60 +250,6 @@ public partial class AnimeThemesMapping
                 }
             });
 
-            // Handle WebM Cache Updates (Global vs Incremental)
-            try
-            {
-                string cachePath = Path.Combine(configProvider.CacheDirectory, ShokoRelayConstants.FileAtWebmCache);
-                if (seriesFilter == null || seriesFilter.Count == 0)
-                {
-                    var cacheLines = state.CacheEntries.Select(entry => $"{entry.VfsPath.ToForwardSlashes()}|{entry.VideoId}|{entry.Bitmask}");
-                    await VfsShared.WriteLinesAtomicAsync(cachePath, cacheLines, cancellationToken).ConfigureAwait(false);
-                    Interlocked.Increment(ref s_webmCacheVersion);
-                }
-                else
-                {
-                    var newCacheLines = new List<string>();
-                    var primaryIdsToPurge = new HashSet<string>(
-                        seriesFilter.SelectMany(id => EnforceTmdbNumbering ? OverrideHelper.GetGroup(OverrideHelper.GetPrimary(id, metadataService), metadataService) : [id]).Select(id => id.ToString())
-                    );
-                    string searchToken = $"/{vfsRoot}/";
-                    string movieSearchToken = $"/{VfsShared.ResolveMovieRootFolderName()}/";
-
-                    if (File.Exists(cachePath))
-                        foreach (var line in VfsShared.ReadLinesShared(cachePath))
-                        {
-                            var parts = line.Split('|', 2);
-                            if (parts.Length > 0)
-                            {
-                                if (TryExtractSegmentAfterToken(parts[0], searchToken) is { } seriesIdText)
-                                {
-                                    if (primaryIdsToPurge.Contains(seriesIdText) || (int.TryParse(seriesIdText, out int cachedSeriesId) && metadataService.GetShokoSeriesByID(cachedSeriesId) is null))
-                                        continue;
-                                }
-                                else if (TryExtractSegmentAfterToken(parts[0], movieSearchToken) is { } episodeIdText)
-                                {
-                                    if (
-                                        int.TryParse(episodeIdText, out int episodeId)
-                                        && (
-                                            metadataService.GetShokoEpisodeByID(episodeId) is not { ShokoSeriesID: var seriesId }
-                                            || primaryIdsToPurge.Contains((EnforceTmdbNumbering ? OverrideHelper.GetPrimary(seriesId, metadataService) : seriesId).ToString())
-                                        )
-                                    )
-                                        continue;
-                                }
-                            }
-                            newCacheLines.Add(line);
-                        }
-
-                    newCacheLines.AddRange(state.CacheEntries.Select(entry => $"{entry.VfsPath.ToForwardSlashes()}|{entry.VideoId}|{entry.Bitmask}"));
-                    await VfsShared.WriteLinesAtomicAsync(cachePath, newCacheLines, cancellationToken).ConfigureAwait(false);
-                    Interlocked.Increment(ref s_webmCacheVersion);
-                }
-            }
-            catch (Exception exception)
-            {
-                logger.LogWarning(exception, "AnimeThemes VFS: Failed to save webm cache");
-            }
             if (!state.BlueprintUpdates.IsEmpty)
                 UpdateBlueprintThemes(state.BlueprintUpdates);
 
@@ -381,7 +314,6 @@ public partial class AnimeThemesMapping
     /// <param name="themeRootName">The configured AnimeThemes folder name.</param>
     /// <param name="transferMode">The active cross-root transfer mode.</param>
     /// <param name="seriesFilter">Optional active series filter for incremental runs.</param>
-    /// <param name="entries">All parsed mapping entries.</param>
     /// <param name="entriesByAniDb">Mapping entries indexed by AniDB anime ID.</param>
     /// <param name="folderGroups">Series groups being processed in this run.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
@@ -390,7 +322,6 @@ public partial class AnimeThemesMapping
         string themeRootName,
         AnimeThemesTransferMode transferMode,
         IReadOnlyCollection<int>? seriesFilter,
-        List<AnimeThemesMappingEntry> entries,
         ILookup<int, AnimeThemesMappingEntry> entriesByAniDb,
         List<IGrouping<int, IShokoSeries?>> folderGroups,
         CancellationToken cancellationToken
@@ -444,7 +375,7 @@ public partial class AnimeThemesMapping
                 }
             }
 
-            // Include existing blueprint and WebM cache Shorts references when running an incremental filtered update
+            // Include existing blueprint Shorts references when running an incremental filtered update
             if (seriesFilter?.Count > 0)
             {
                 var normalizedManagedRoots = managedRoots.Select(path => VfsShared.TrimRoot(path)!).OrderByDescending(path => path.Length).ToList();
@@ -460,27 +391,6 @@ public partial class AnimeThemesMapping
                     string? matchedRoot = normalizedManagedRoots.FirstOrDefault(root => VfsShared.IsPathUnderDirectory(file.Source, Path.Combine(root, themeRootName)));
                     if (matchedRoot != null)
                         context.NeededInRoots.Add(BuildRootThemeKey(matchedRoot, NormalizeRelativeThemeKey(Path.GetRelativePath(Path.Combine(matchedRoot, themeRootName), file.Source))));
-                }
-
-                string cachePath = Path.Combine(configProvider.CacheDirectory, ShokoRelayConstants.FileAtWebmCache);
-                if (File.Exists(cachePath))
-                {
-                    var entriesByVideoId = entries.ToLookup(entry => entry.VideoId);
-                    var vfsBasePairs = VfsShared.GetManagedRootsByVfsBase(videoService).Select(pair => (VfsBase: pair.Key, ManagedRoots: pair.Value)).OrderByDescending(pair => pair.VfsBase.Length).ToList();
-
-                    foreach (var line in VfsShared.ReadLinesShared(cachePath))
-                    {
-                        var parts = line.Split('|', 3);
-                        if (parts.Length < 2 || !int.TryParse(parts[1], out int videoId))
-                            continue;
-
-                        string normalizedVfsFile = VfsShared.NormalizeSeparators(parts[0]);
-                        var (_, matchedManagedRoots) = vfsBasePairs.FirstOrDefault(pair => VfsShared.IsPathUnderDirectory(normalizedVfsFile, pair.VfsBase));
-                        if (matchedManagedRoots != null)
-                            foreach (var managedRoot in matchedManagedRoots)
-                            foreach (var entry in entriesByVideoId[videoId])
-                                context.NeededInRoots.Add(BuildRootThemeKey(managedRoot, NormalizeRelativeThemeKey(entry.FilePath)));
-                    }
                 }
             }
         }
@@ -629,7 +539,7 @@ public partial class AnimeThemesMapping
         /// <summary>Thread-safe collection of error messages.</summary>
         public ConcurrentBag<string> Errors = [];
 
-        /// <summary>Thread-safe collection of generated cache entries.</summary>
+        /// <summary>Thread-safe collection of planned or applied link entries for build reports.</summary>
         public ConcurrentBag<WebmCacheEntry> CacheEntries = [];
 
         /// <summary>Thread-safe collection of cross-root transfer details.</summary>
@@ -637,21 +547,6 @@ public partial class AnimeThemesMapping
 
         /// <summary>Thread-safe collection of per-season blueprint updates applied when syncing Shorts entries into <c>vfs_blueprint.cache</c>.</summary>
         public ConcurrentBag<BlueprintThemeUpdate> BlueprintUpdates = [];
-    }
-
-    /// <summary>Extracts the immediate path segment following a known VFS root token without allocating split arrays.</summary>
-    /// <param name="path">The cached VFS path string.</param>
-    /// <param name="token">The root delimiter token (e.g. <c>/!ShokoRelayVFS/</c>).</param>
-    /// <returns>The extracted segment string, or <c>null</c> if the token was not found.</returns>
-    private static string? TryExtractSegmentAfterToken(string path, string token)
-    {
-        int rootIndex = path.IndexOf(token, StringComparison.OrdinalIgnoreCase);
-        if (rootIndex < 0)
-            return null;
-
-        int startIndex = rootIndex + token.Length;
-        int endIndex = path.IndexOf('/', startIndex);
-        return endIndex > startIndex ? path[startIndex..endIndex] : null;
     }
 
     /// <summary>Captures the updated AnimeThemes blueprint entries for a single VFS root, series, and season branch.</summary>

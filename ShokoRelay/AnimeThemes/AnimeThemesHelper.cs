@@ -99,7 +99,7 @@ public sealed record AnimeThemesMappingBuildResult(
 /// <param name="Copied">Count of cross-root theme files copied.</param>
 /// <param name="Moved">Count of cross-root theme files moved.</param>
 /// <param name="Errors">List of error messages.</param>
-/// <param name="CacheEntries">Data generated for the standalone video player cache.</param>
+/// <param name="CacheEntries">Planned or applied AnimeThemes VFS link entries recorded for build reports.</param>
 /// <param name="TransferDetails">Details of cross-root theme file transfers.</param>
 /// <param name="Elapsed">Total time taken for the operation.</param>
 /// <param name="TvLinks">Count of theme links created inside TV VFS folders.</param>
@@ -123,11 +123,10 @@ public sealed record AnimeThemesMappingApplyResult(
     int FilteredByPreferNc = 0
 );
 
-/// <summary>Represents an entry for the WebM VFS cache used by the video player.</summary>
+/// <summary>Represents a planned or applied AnimeThemes VFS link entry recorded in apply results and reports.</summary>
 /// <param name="VfsPath">Relative path within the VFS.</param>
 /// <param name="VideoId">AnimeThemes video identifier.</param>
-/// <param name="Bitmask">Attribute flags bitmask.</param>
-public sealed record WebmCacheEntry(string VfsPath, int VideoId, int Bitmask);
+public sealed record WebmCacheEntry(string VfsPath, int VideoId);
 
 /// <summary>Thread-safe counters recording theme entries filtered during VFS resolution.</summary>
 internal sealed class ThemeResolutionCounters

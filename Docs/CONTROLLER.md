@@ -509,10 +509,8 @@ GET    /animethemes/vfs/map                                      -> AnimeThemesV
 POST   /animethemes/vfs/import                                   -> ImportAnimeThemesMapping
 ```
 
-- `AnimeThemesVfsBuild` applies the mapping and generates `webm_animethemes.cache` in the plugin's `CachePath`.
+- `AnimeThemesVfsBuild` applies the mapping to VFS `Shorts` folders and updates theme entries directly in `vfs_blueprint.cache` (paired with `anidb_animethemes_xrefs.csv` for metadata).
   - `filter`: (optional) comma-separated Shoko or AniDB (prefixed with an 'a') series IDs.
-  - Cache Format: `VfsPath|VideoId|Bitmask`.
-  - Bitmask flags: `1:NC, 2:Lyrics, 4:Subs, 8:Uncen, 16:NSFW, 32:Spoil, 64:Trans, 128:Over`.
   - Honours `Advanced.AnimeThemesCrossRootMode` (`Disabled`, `HardlinkOrCopy`, `Move`) to transfer missing `.webm` files across VFS-enabled managed folders before linking.
     - This records cross-root transfer counts and details in `at-vfs-build.report` too.
 - `AnimeThemesVfsMap` generates the mapping CSV, tests a single filename mapping, or updates/populates mapping fields in the CSV without re-downloading the video.
@@ -543,7 +541,8 @@ POST   /animethemes/webm/download                                -> DownloadAnim
   - Each item includes `tags`, `folderSegments`, `folderOrder`, `path`, and `videoId` (text search indexing is computed lazily on the client to shrink payload size).
   - `summary`: (default false) set to true to return only compact top-level `groups`, `folderRoots`, `totalCount`, `favourites`, and `playbackMode` for instant initial Player paint.
   - `refresh`: (default false) set to true to force an immediate rebuild of cached items and unmapped local `.webm` files.
-  - Caches pre-serialized JSON and in-memory favourites to avoid redundant disk I/O and allocation overhead.
+  - Derives placed items by joining `vfs_blueprint.cache` with `anidb_animethemes_xrefs.csv` (invalidating automatically when either changes).
+    - This also caches pre-serialized JSON and in-memory favourites to avoid redundant disk I/O and allocation overhead.
   - Differentiates deterministically between TV and Movie VFS structures.
   - When `Advanced.RequireAuth` is set to `Allow Player Access`, this unauthenticated response includes full server filesystem paths (`path`) for streaming.
   - Returns an `ETag` header and responds with `304 Not Modified` when `If-None-Match` matches (ignored when `refresh=true`).
