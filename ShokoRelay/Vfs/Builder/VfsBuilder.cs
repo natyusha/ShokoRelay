@@ -90,31 +90,58 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
         var blueprint = isFiltered ? VfsShared.LoadBlueprint() : new ConcurrentDictionary<string, ConcurrentDictionary<int, VfsBlueprintSeries>>(VfsShared.PathComparer);
         bool isCleanBuild = cleanRoot && !isFiltered;
 
-        // Delete the entire VFS root folder across all configured VFS base paths and clean up stale in-place roots when HardlinkedVfsPath redirects them
+        // Delete existing VFS roots on clean builds, then pre-create and verify every active root before spawning parallel workers
+        bool movieModeEnabled = Settings.Advanced.MovieGenerationMode != MovieGenerationMode.Disabled;
+        string movieRootName = VfsShared.ResolveMovieRootFolderName();
+        var folders = (videoService.GetAllManagedFolders() ?? []).Where(folder => !string.IsNullOrWhiteSpace(folder.Path)).ToList();
+
         if (isCleanBuild)
         {
             logger.LogInformation("VFS: Performing global root cleanup...");
-            bool doMovie = Settings.Advanced.MovieGenerationMode != MovieGenerationMode.Disabled;
-            string movieRootName = VfsShared.ResolveMovieRootFolderName();
-            var folders = (videoService.GetAllManagedFolders() ?? []).Where(folder => !string.IsNullOrWhiteSpace(folder.Path)).ToList();
-
             foreach (var baseGroup in folders.GroupBy(folder => VfsShared.ResolveVfsBasePath(folder) ?? VfsShared.TrimRoot(folder.Path)!, VfsShared.PathComparer))
             {
-                bool isVfsEnabled = baseGroup.Any(VfsShared.IsVfsEnabledFolder);
-                CleanVfsRoot(Path.Combine(baseGroup.Key, rootName), cleanupDetails, recreate: isVfsEnabled);
-                CleanVfsRoot(Path.Combine(baseGroup.Key, movieRootName), cleanupDetails, true, doMovie && isVfsEnabled);
+                CleanVfsRoot(Path.Combine(baseGroup.Key, rootName), cleanupDetails, isMovieRoot: false);
+                CleanVfsRoot(Path.Combine(baseGroup.Key, movieRootName), cleanupDetails, isMovieRoot: true);
             }
 
             var activeBases = folders.Select(folder => VfsShared.ResolveVfsBasePath(folder) ?? VfsShared.TrimRoot(folder.Path)!).ToHashSet(VfsShared.PathComparer);
             foreach (var managedRoot in folders.Select(folder => VfsShared.TrimRoot(folder.Path)!).Distinct(VfsShared.PathComparer))
                 if (!activeBases.Contains(managedRoot))
                 {
-                    CleanVfsRoot(Path.Combine(managedRoot, rootName), cleanupDetails, recreate: false);
-                    CleanVfsRoot(Path.Combine(managedRoot, movieRootName), cleanupDetails, true, recreate: false);
+                    CleanVfsRoot(Path.Combine(managedRoot, rootName), cleanupDetails, isMovieRoot: false);
+                    CleanVfsRoot(Path.Combine(managedRoot, movieRootName), cleanupDetails, isMovieRoot: true);
                 }
         }
 
+        var activeVfsRoots = new HashSet<string>(VfsShared.PathComparer);
+        if (!Settings.Advanced.DisableVfsGeneration)
+            foreach (var baseGroup in folders.GroupBy(folder => VfsShared.ResolveVfsBasePath(folder) ?? VfsShared.TrimRoot(folder.Path)!, VfsShared.PathComparer))
+            {
+                if (!baseGroup.Any(VfsShared.IsVfsEnabledFolder))
+                    continue;
+
+                string standardRoot = Path.Combine(baseGroup.Key, rootName);
+                activeVfsRoots.Add(standardRoot);
+                EnsureDirectory(standardRoot, session, isRoot: true);
+
+                if (movieModeEnabled)
+                {
+                    string movieRoot = Path.Combine(baseGroup.Key, movieRootName);
+                    activeVfsRoots.Add(movieRoot);
+                    EnsureDirectory(movieRoot, session, isRoot: true);
+                }
+            }
+
+        if (activeVfsRoots.Count > 0 && activeVfsRoots.All(session.UnavailableRoots.ContainsKey))
+        {
+            stopwatch.Stop();
+            var unavailableErrors = session.UnavailableRoots.OrderBy(static pair => pair.Key, VfsShared.PathComparer).Select(static pair => $"VFS root unavailable '{pair.Key}': {pair.Value}").ToList();
+            logger.LogError("VFS: Aborting build -> all {Count} active VFS root(s) are unavailable.", unavailableErrors.Count);
+            return new VfsBuildResult(rootName, 0, 0, 0, 0, [], unavailableErrors, 0, [], cleanupDetails, stopwatch.Elapsed, skippedFolders);
+        }
+
         // Resolve series list to process
+        int consolidatedCount = 0;
         IEnumerable<IShokoSeries> seriesList;
         if (isFiltered)
         {
@@ -137,8 +164,6 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
         }
         else
             seriesList = metadataService.GetAllShokoSeries() ?? [];
-
-        int consolidatedCount = 0;
 
         if (EnforceTmdbNumbering)
         {
@@ -288,6 +313,9 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
             throw;
         }
 
+        foreach (var (failedRoot, reason) in session.UnavailableRoots.OrderBy(static pair => pair.Key, VfsShared.PathComparer))
+            errorsBag.Add($"VFS root unavailable '{failedRoot}': {reason}");
+
         stopwatch.Stop(); // Capture total elapsed time here
         var errors = errorsBag.ToList();
 
@@ -426,6 +454,8 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
         foreach (var seriesPath in state.ResolvedVfsSeriesPaths)
         {
             string vfsRootDir = Path.GetDirectoryName(seriesPath)!;
+            if (session.UnavailableRoots.ContainsKey(vfsRootDir))
+                continue;
             string vfsBase = Path.GetDirectoryName(vfsRootDir)!;
             bool isMoviePath = string.Equals(Path.GetFileName(vfsRootDir), movieRootName, VfsShared.PathComparison);
             string folderName = Path.GetFileName(seriesPath);
@@ -470,10 +500,18 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
     /// <param name="path">The absolute path of the root directory to clean.</param>
     /// <param name="cleanupDetails">The tracking list for cleanups.</param>
     /// <param name="isMovieRoot">Whether this root is the standalone movies directory.</param>
-    /// <param name="recreate">Whether to recreate the empty directory and .ignore file after cleanup.</param>
-    private void CleanVfsRoot(string path, List<RootCleanupDetails> cleanupDetails, bool isMovieRoot = false, bool recreate = true)
+    private void CleanVfsRoot(string path, List<RootCleanupDetails> cleanupDetails, bool isMovieRoot = false)
     {
-        if (Settings.Advanced.DisableVfsGeneration || !fileSystem.DirectoryExists(path))
+        if (Settings.Advanced.DisableVfsGeneration)
+            return;
+
+        if (Path.GetDirectoryName(path) is { Length: > 0 } parentDir && !fileSystem.DirectoryExists(parentDir))
+        {
+            logger.LogWarning("VFS: Skipping cleanup for {Type}root '{Path}' -> parent directory is unavailable.", isMovieRoot ? "movie " : "", path);
+            return;
+        }
+
+        if (!fileSystem.DirectoryExists(path))
             return;
 
         if (!IsSafeToDelete(path))
@@ -507,11 +545,6 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
             fileSystem.DeleteDirectory(path, true);
             cleanupDetails.Add(new RootCleanupDetails(path, cleanStopwatch.ElapsedMilliseconds));
             logger.LogInformation("VFS: Cleaned {Type}root folder -> '{Path}' in {Elapsed}ms", isMovieRoot ? "movie " : "", path, cleanStopwatch.ElapsedMilliseconds);
-            if (recreate)
-            {
-                fileSystem.CreateDirectory(path);
-                WriteIgnoreMarker(path);
-            }
         }
         catch (Exception exception)
         {
@@ -631,14 +664,14 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
                     {
                         var options = new FileSystemListingOptions { Recursive = true, Extensions = [".webm"] };
                         foreach (string file in fileSystem.GetFilePaths(root, options))
-                            dict[Path.GetRelativePath(root, file).Replace('\\', '/').TrimLeadingSlashes()] = Path.GetFullPath(file);
+                            dict[Path.GetRelativePath(root, file).ToForwardSlashes().TrimLeadingSlashes()] = Path.GetFullPath(file);
                     }
                     catch { }
                 return dict;
             }))
             .Value;
 
-        string normalizedRelativePath = relativePath.Replace('\\', '/').TrimLeadingSlashes();
+        string normalizedRelativePath = relativePath.ToForwardSlashes().TrimLeadingSlashes();
         return cache.TryGetValue(normalizedRelativePath, out string? absPath) ? absPath : null;
     }
 
@@ -656,40 +689,50 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
         string? absoluteThemeRoot = session.AbsoluteThemeRoot;
         foreach (var seriesPath in resolvedVfsSeriesPaths)
         {
-            if (!fileSystem.DirectoryExists(seriesPath))
+            if (Path.GetDirectoryName(seriesPath) is { Length: > 0 } rootDir && session.UnavailableRoots.ContainsKey(rootDir))
                 continue;
 
-            foreach (var file in fileSystem.GetFilePaths(seriesPath, recursiveOptions))
-                if (!expectedFiles.Contains(file))
-                    try
-                    {
-                        if (fileSystem.GetStat(file, followSymbolicLinks: false) is SymbolicLinkStat symlinkStat)
-                        {
-                            // Allow AnimeThemesMapping to manage its own files
-                            if (
-                                symlinkStat.Target?.Contains(themeRootName, StringComparison.OrdinalIgnoreCase) == true
-                                || (absoluteThemeRoot != null && fileSystem.ResolveSymbolicLink(file) is { } resolvedTarget && VfsShared.IsPathUnderDirectory(resolvedTarget, absoluteThemeRoot))
-                            )
-                                continue;
+            try
+            {
+                if (!fileSystem.DirectoryExists(seriesPath))
+                    continue;
 
-                            if (symlinkStat.IsDirectoryLink == true)
-                                fileSystem.DeleteDirectory(file, recursive: false);
+                foreach (var file in fileSystem.GetFilePaths(seriesPath, recursiveOptions))
+                    if (!expectedFiles.Contains(file))
+                        try
+                        {
+                            if (fileSystem.GetStat(file, followSymbolicLinks: false) is SymbolicLinkStat symlinkStat)
+                            {
+                                // Allow AnimeThemesMapping to manage its own files
+                                if (
+                                    symlinkStat.Target?.Contains(themeRootName, StringComparison.OrdinalIgnoreCase) == true
+                                    || (absoluteThemeRoot != null && fileSystem.ResolveSymbolicLink(file) is { } resolvedTarget && VfsShared.IsPathUnderDirectory(resolvedTarget, absoluteThemeRoot))
+                                )
+                                    continue;
+
+                                if (symlinkStat.IsDirectoryLink == true)
+                                    fileSystem.DeleteDirectory(file, recursive: false);
+                                else
+                                    fileSystem.DeleteFile(file);
+                            }
                             else
                                 fileSystem.DeleteFile(file);
                         }
-                        else
-                            fileSystem.DeleteFile(file);
+                        catch { }
+
+                var directories = fileSystem.GetDirectoryPaths(seriesPath, recursiveOptions).OrderByDescending(dir => dir.Length).ToList();
+                foreach (var directory in directories)
+                    try
+                    {
+                        if (fileSystem.IsDirectoryEmpty(directory))
+                            fileSystem.DeleteDirectory(directory);
                     }
                     catch { }
-
-            var directories = fileSystem.GetDirectoryPaths(seriesPath, recursiveOptions).OrderByDescending(dir => dir.Length).ToList();
-            foreach (var directory in directories)
-                try
-                {
-                    if (fileSystem.IsDirectoryEmpty(directory))
-                        fileSystem.DeleteDirectory(directory);
-                }
-                catch { }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning(exception, "VFS: Skipping cleanup for '{Path}' due to I/O error", seriesPath);
+            }
         }
     }
 

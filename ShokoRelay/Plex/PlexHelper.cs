@@ -85,7 +85,7 @@ public static partial class PlexHelper
     /// <summary>Normalizes directory separators to forward slashes and trims trailing slashes for Plex-compatible path comparison.</summary>
     /// <param name="path">The filesystem path to normalize.</param>
     /// <returns>A normalized path string.</returns>
-    public static string NormalizePathForPlex(string? path) => string.IsNullOrWhiteSpace(path) ? string.Empty : path.Replace('\\', '/').TrimEnd('/');
+    public static string NormalizePathForPlex(string? path) => string.IsNullOrWhiteSpace(path) ? string.Empty : path.ToForwardSlashes().TrimEnd('/');
 
     /// <summary>Builds a Plex theme music URL from a linked TMDB series' TVDB cross-source ID when available.</summary>
     /// <param name="tmdbSeries">The linked TMDB series metadata, or <c>null</c>.</param>

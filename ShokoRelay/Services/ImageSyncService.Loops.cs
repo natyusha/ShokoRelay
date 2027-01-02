@@ -1,5 +1,6 @@
 using Shoko.Abstractions.Metadata.CrossReferences;
 using Shoko.Abstractions.Metadata.Image.Options;
+using Shoko.Abstractions.Video;
 
 namespace ShokoRelay.Services;
 
@@ -30,6 +31,8 @@ public partial class ImageSyncService
         var processedInRun = new ConcurrentDictionary<int, byte>();
         var fileDataCache = new ConcurrentDictionary<int, MapHelper.SeriesFileData?>();
         var dirArtCache = new ConcurrentDictionary<string, Lazy<string[]>>(VfsShared.PathComparer);
+        var folderOnlineCache = new ConcurrentDictionary<int, Lazy<bool>>();
+        bool IsManagedFolderOnlineCached(IManagedFolder? folder) => folder != null && folderOnlineCache.GetOrAdd(folder.ID, _ => new Lazy<bool>(() => VfsShared.IsManagedFolderOnline(folder, fileSystem))).Value;
         var orderedTargets = targets.OrderBy(target => target.LibraryType == PlexLibraryType.Movie ? 1 : 0).ToList();
         var targetStages = progress.InStages([.. Enumerable.Repeat(1m, Math.Max(1, orderedTargets.Count))]);
         targetStages.Report(0);
@@ -96,9 +99,14 @@ public partial class ImageSyncService
                         var episodeLogName = $"{episode.Series?.GetDisplayTitle()} [{episode.ShokoSeriesID}] - {(isMovie ? $"Movie [{episode.LocalID}]" : coordsText)}";
 
                         // File-Anchor Verification: An episode cannot receive a Plex video thumbnail if it possesses no active physical video files
-                        var hasPhysicalFiles = (episode.Videos ?? []).Any(video => video.Files?.Any(file => !string.IsNullOrWhiteSpace(file.Path) && fileSystem.FileExists(file.Path)) == true);
+                        var episodeFiles = (episode.Videos ?? []).SelectMany(static video => video.Files ?? []).ToList();
+                        var hasPhysicalFiles = episodeFiles.Any(file => !string.IsNullOrWhiteSpace(file.Path) && fileSystem.FileExists(file.Path));
                         if (!hasPhysicalFiles)
                         {
+                            // Never purge existing thumbnails when any of the episode's managed folders are offline/unmounted
+                            if (episodeFiles.Any(file => !IsManagedFolderOnlineCached(file.ManagedFolder)))
+                                return;
+
                             if (
                                 episode
                                     .GetImageCrossReferences(new ImageCrossReferenceFilteringOptions { ImageType = ImageEntityType.Backdrop, LinkedEntityImages = false })
@@ -417,6 +425,9 @@ public partial class ImageSyncService
             }
         }
 
+        var folderOnlineCache = new ConcurrentDictionary<int, Lazy<bool>>();
+        bool IsManagedFolderOnlineCached(IManagedFolder? folder) => folder != null && folderOnlineCache.GetOrAdd(folder.ID, _ => new Lazy<bool>(() => VfsShared.IsManagedFolderOnline(folder, fileSystem))).Value;
+
         var itemProgress = progress.Throttle().ForItems(allSeries.Count);
         itemProgress.Report(0);
 
@@ -447,7 +458,28 @@ public partial class ImageSyncService
                         return;
                     }
 
-                    var candidateFiles = VfsShared.ResolveSeriesVfsPaths(series, metadataService).SelectMany(path => fileSystem.GetFilePaths(path, s_artworkListingOptions, token)).ToList();
+                    bool hasOfflineFolder = MapHelper
+                        .GetActiveVideos(series, metadataService)
+                        .SelectMany(static video => video.Files ?? [])
+                        .Any(file => VfsShared.IsVfsEnabledFolder(file.ManagedFolder) && !IsManagedFolderOnlineCached(file.ManagedFolder));
+                    if (hasOfflineFolder)
+                    {
+                        logger.LogDebug("ImageSyncService: Skipping artwork sync for series [{LocalId}] because one or more managed folders are offline.", series.LocalID);
+                        return;
+                    }
+
+                    var candidateFiles = new List<string>();
+                    foreach (var seriesVfsPath in VfsShared.ResolveSeriesVfsPaths(series, metadataService))
+                        try
+                        {
+                            if (fileSystem.DirectoryExists(seriesVfsPath))
+                                candidateFiles.AddRange(fileSystem.GetFilePaths(seriesVfsPath, s_artworkListingOptions, token));
+                        }
+                        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                        {
+                            logger.LogWarning(exception, "ImageSyncService: Skipping artwork sync for series [{LocalId}] due to unreachable VFS directory -> {Path}", series.LocalID, seriesVfsPath);
+                            return;
+                        }
 
                     foreach (var config in s_seriesImageConfigs)
                     {

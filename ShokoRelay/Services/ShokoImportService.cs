@@ -83,16 +83,7 @@ public class ShokoImportService(IVideoService videoService, IVideoReleaseService
                 && managedFolderStatus
                     .GetOrAdd(folder.ID, _ => new Lazy<bool>(() =>
                     {
-                        bool online;
-                        try
-                        {
-                            // Ensure unmounted mount points never risk purging valid database records
-                            online = folder.AvailableFreeSpace != -1 && fileSystem.DirectoryExists(folder.Path) && !fileSystem.IsDirectoryEmpty(folder.Path);
-                        }
-                        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
-                        {
-                            online = false;
-                        }
+                        bool online = VfsShared.IsManagedFolderOnline(folder, fileSystem);
                         if (!online)
                         {
                             logger.LogWarning("ShokoImportService: Managed folder '{FolderName}' [{FolderId}] is offline/unmounted -> Skipping missing file checks for its contents.", folder.Name, folder.ID);

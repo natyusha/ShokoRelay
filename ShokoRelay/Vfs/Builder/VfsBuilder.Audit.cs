@@ -57,11 +57,18 @@ public partial class VfsBuilder
 
         void AuditRoot(string rootFolderName, HashSet<int> validIds, bool isMovieRoot)
         {
-            var rootFolders = allRoots
-                .Select(root => Path.Combine(root, rootFolderName))
-                .Where(fileSystem.DirectoryExists)
-                .SelectMany(vfsRoot => fileSystem.GetDirectoryPaths(vfsRoot, cancellationToken: cancellationToken))
-                .ToList();
+            var rootFolders = new List<string>();
+            foreach (var vfsRoot in allRoots.Select(root => Path.Combine(root, rootFolderName)).Where(fileSystem.DirectoryExists))
+                try
+                {
+                    rootFolders.AddRange(fileSystem.GetDirectoryPaths(vfsRoot, cancellationToken: cancellationToken));
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    errors.Add($"Failed to enumerate VFS root {vfsRoot}: {exception.Message}");
+                    logger.LogWarning(exception, "VFS Audit: Skipping unreachable root -> {Root}", vfsRoot);
+                }
+
             var rootProgress = stagedProgress.Throttle().ForItems(rootFolders.Count);
             if (rootFolders.Count == 0)
             {

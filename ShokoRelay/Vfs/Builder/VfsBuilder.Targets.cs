@@ -21,14 +21,12 @@ public partial class VfsBuilder
 
                 string rootPath = Path.Combine(sourceInfo.VfsBasePath, state.RootFolderName);
                 string seriesPath = Path.Combine(rootPath, state.FolderId.ToString());
-                state.ResolvedVfsSeriesPaths.Add(seriesPath);
-
-                EnsureDirectory(rootPath, state.Session, true);
-                EnsureDirectory(seriesPath, state.Session);
-
                 string seasonName = PlexMapping.GetSeasonFolder(mapping.Coords.Season);
                 string seasonPath = Path.Combine(seriesPath, VfsHelper.SanitizeName(seasonName));
-                EnsureDirectory(seasonPath, state.Session);
+                if (!EnsureTargetDirectories(state, rootPath, seriesPath, seasonPath))
+                    continue;
+
+                state.ResolvedVfsSeriesPaths.Add(seriesPath);
 
                 int? versionIndex = GetNextVersionIndex(state, versionCounters, mapping, out bool hasPeer);
                 bool isMultiPart = hasPeer && mapping.PartCount > 1 && mapping.PartIndex.HasValue;
@@ -130,12 +128,11 @@ public partial class VfsBuilder
             string folderName = mapping.PrimaryEpisode.ID.ID;
             string rootPath = Path.Combine(sourceInfo.VfsBasePath, state.MovieRootName);
             string moviePath = Path.Combine(rootPath, folderName);
+            if (!EnsureTargetDirectories(state, rootPath, moviePath))
+                continue;
 
             state.ResolvedVfsSeriesPaths.Add(moviePath);
             movieDirs.TryAdd(moviePath, (rootPath, folderName));
-
-            EnsureDirectory(rootPath, state.Session, true);
-            EnsureDirectory(moviePath, state.Session);
 
             int? versionIndex = GetNextVersionIndex(state, movieVersionCounters, mapping, out bool hasPeer);
             bool isMultiPart = hasPeer && mapping.PartCount > 1 && mapping.PartIndex.HasValue;
@@ -187,8 +184,9 @@ public partial class VfsBuilder
                 foreach (var (moviePath, (rootPath, folderName)) in movieDirs)
                 {
                     string extraPath = Path.Combine(moviePath, extraSeason.Folder);
-                    if (!state.Session.SettingsSnapshot.Advanced.DisableVfsGeneration)
-                        fileSystem.CreateDirectory(extraPath);
+                    if (!EnsureTargetDirectories(state, rootPath, extraPath))
+                        continue;
+
                     string destinationFilePath = Path.Combine(extraPath, fileName);
 
                     if (state.ExpectedFiles.Contains(destinationFilePath))
@@ -300,18 +298,84 @@ public partial class VfsBuilder
         return null;
     }
 
-    /// <summary>Safely ensures the existence of a target directory and marks it as ignored by Shoko if it is a VFS root.</summary>
+    /// <summary>Ensures a VFS root and its nested target directories exist, skipping cleanly with one root-level error if the root is unreachable.</summary>
+    /// <param name="state">The active series build state.</param>
+    /// <param name="rootPath">The VFS root directory path.</param>
+    /// <param name="subDirs">Ordered nested subdirectories to create under <paramref name="rootPath"/>.</param>
+    /// <returns><c>true</c> if the root and all subdirectories exist; otherwise, <c>false</c>.</returns>
+    private bool EnsureTargetDirectories(SeriesBuildState state, string rootPath, params string[] subDirs)
+    {
+        if (state.Session.UnavailableRoots.ContainsKey(rootPath) || !EnsureDirectory(rootPath, state.Session, isRoot: true))
+        {
+            state.Skipped++;
+            return false;
+        }
+
+        foreach (string subDir in subDirs)
+        {
+            if (EnsureDirectory(subDir, state.Session))
+                continue;
+
+            state.Skipped++;
+            if (!IsRootUnavailable(state.Session, rootPath))
+                state.Errors.Add($"Directory unavailable: {subDir}");
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Safely ensures the existence of a target directory using lazy synchronization so concurrent workers never race ahead of directory creation.</summary>
     /// <param name="path">The absolute path of the directory to ensure.</param>
     /// <param name="session">The active build session tracking created directories.</param>
     /// <param name="isRoot">Whether this directory is a top-level VFS root.</param>
-    private void EnsureDirectory(string path, VfsBuildSession session, bool isRoot = false)
+    /// <returns><c>true</c> if the directory exists or was created and verified; otherwise, <c>false</c>.</returns>
+    private bool EnsureDirectory(string path, VfsBuildSession session, bool isRoot = false)
     {
-        if (session.CreatedDirs.TryAdd(path, 0) && !session.SettingsSnapshot.Advanced.DisableVfsGeneration)
+        if (session.SettingsSnapshot.Advanced.DisableVfsGeneration)
+            return true;
+
+        if (session.UnavailableRoots.ContainsKey(path))
+            return false;
+
+        var lazyCreated = session.CreatedDirs.GetOrAdd(path, targetPath => new Lazy<bool>(() =>
         {
-            fileSystem.CreateDirectory(path);
-            if (isRoot)
-                WriteIgnoreMarker(path);
-        }
+            try
+            {
+                fileSystem.CreateDirectory(targetPath);
+                if (!fileSystem.DirectoryExists(targetPath))
+                    throw new DirectoryNotFoundException($"Directory could not be verified after creation: '{targetPath}'");
+
+                if (isRoot)
+                    WriteIgnoreMarker(targetPath);
+                return true;
+            }
+            catch (Exception exception)
+            {
+                if (isRoot)
+                    session.UnavailableRoots.TryAdd(targetPath, exception.Message);
+                logger.LogWarning("VFS: Failed to create {Kind}directory '{Path}' -> {Message}", isRoot ? "root " : "", targetPath, exception.Message);
+                return false;
+            }
+        }));
+        return lazyCreated.Value;
+    }
+
+    /// <summary>Checks whether a VFS root disappeared mid-build and records it in <see cref="VfsBuildSession.UnavailableRoots"/> to stop further error spam.</summary>
+    /// <param name="session">The active build session.</param>
+    /// <param name="rootPath">The VFS root directory path.</param>
+    /// <returns><c>true</c> if the root is unavailable; otherwise, <c>false</c>.</returns>
+    private bool IsRootUnavailable(VfsBuildSession session, string rootPath)
+    {
+        if (session.UnavailableRoots.ContainsKey(rootPath))
+            return true;
+
+        if (session.SettingsSnapshot.Advanced.DisableVfsGeneration || fileSystem.DirectoryExists(rootPath))
+            return false;
+
+        session.UnavailableRoots.TryAdd(rootPath, "Directory no longer exists or drive disconnected during build.");
+        logger.LogError("VFS: Root directory '{Path}' became unavailable mid-build -> skipping remaining links for this root.", rootPath);
+        return true;
     }
 
     /// <summary>Computes the collision version index and peer flag for a file mapping within its coordinate/variation bucket.</summary>
@@ -401,7 +465,8 @@ public partial class VfsBuilder
         }
 
         state.Skipped++;
-        state.Errors.Add(linkError != null ? $"Link failed: {sourcePath} -> {destinationFilePath} ({linkError})" : $"Link failed: {sourcePath} -> {destinationFilePath}");
+        if (!IsRootUnavailable(state.Session, rootPath))
+            state.Errors.Add(linkError != null ? $"Link failed: {sourcePath} -> {destinationFilePath} ({linkError})" : $"Link failed: {sourcePath} -> {destinationFilePath}");
         return false;
     }
 

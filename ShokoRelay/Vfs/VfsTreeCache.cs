@@ -74,7 +74,7 @@ public static class VfsTreeCache
             foreach (var (folderPath, rawValue) in mp3Cache)
             {
                 var parts = (rawValue ?? string.Empty).Split('|', 2);
-                normalizedMp3Cache[folderPath.Replace('\\', '/').TrimEnd('/')] = (parts[0], parts.Length > 1 ? parts[1] : string.Empty);
+                normalizedMp3Cache[folderPath.ToForwardSlashes().TrimEnd('/')] = (parts[0], parts.Length > 1 ? parts[1] : string.Empty);
             }
 
             // Steps out of a Season/Specials subfolder to locate the series' physical directory for Theme.mp3 cache lookups
@@ -83,7 +83,7 @@ public static class VfsTreeCache
                 if (string.IsNullOrWhiteSpace(sourcePath))
                     return null;
 
-                string normalized = sourcePath.Replace('\\', '/');
+                string normalized = sourcePath.ToForwardSlashes();
                 int slashIndex = normalized.LastIndexOf('/');
                 if (slashIndex <= 0)
                     return null;
@@ -101,14 +101,14 @@ public static class VfsTreeCache
                 var validSeasons = seasons.Where(static season => season.Name.StartsWith("season", StringComparison.OrdinalIgnoreCase) || season.Name.Equals("specials", StringComparison.OrdinalIgnoreCase));
                 var movieFiles = seasons.Where(static season => season.Name.StartsWith("Movie ❯ ", StringComparison.Ordinal)).SelectMany(static season => season.Files).ToList();
                 var movieFile = movieFiles.FirstOrDefault(static file => !file.Name.Contains('/') && !file.Name.Contains('\\'))
-                    ?? movieFiles.FirstOrDefault(static file => !file.Name.Replace('\\', '/').StartsWith("shorts/", StringComparison.OrdinalIgnoreCase));
+                    ?? movieFiles.FirstOrDefault(static file => !file.Name.ToForwardSlashes().StartsWith("shorts/", StringComparison.OrdinalIgnoreCase));
                 var firstFile = rootFiles.FirstOrDefault() ?? validSeasons.SelectMany(static season => season.Files).FirstOrDefault() ?? movieFile;
 
                 string? sourceDir = ResolveSeriesPhysicalDir(firstFile?.Source);
                 var (slug, upgrade) = (string.Empty, string.Empty);
                 if (hasTheme && !string.IsNullOrWhiteSpace(firstFile?.Source))
                 {
-                    string normalizedSource = firstFile.Source.Replace('\\', '/');
+                    string normalizedSource = firstFile.Source.ToForwardSlashes();
                     int slashIndex = normalizedSource.LastIndexOf('/');
                     string? directDir = slashIndex > 0 ? normalizedSource[..slashIndex].TrimEnd('/') : null;
                     if ((directDir != null && normalizedMp3Cache.TryGetValue(directDir, out var directEntry)) || (sourceDir != null && normalizedMp3Cache.TryGetValue(sourceDir.TrimEnd('/'), out directEntry)))
@@ -163,7 +163,7 @@ public static class VfsTreeCache
 
                 foreach (var file in rawRootFiles)
                 {
-                    string normalizedName = file.Name.Replace('\\', '/').TrimStart('/');
+                    string normalizedName = file.Name.ToForwardSlashes().TrimStart('/');
                     int slashIndex = normalizedName.IndexOf('/');
                     if (slashIndex <= 0)
                     {
@@ -199,7 +199,7 @@ public static class VfsTreeCache
                 var localSubfolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var file in files)
                 {
-                    string normalizedName = file.Name.Replace('\\', '/');
+                    string normalizedName = file.Name.ToForwardSlashes();
                     int slashIndex = normalizedName.IndexOf('/');
                     if (slashIndex <= 0)
                         continue;

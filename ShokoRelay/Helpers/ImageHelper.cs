@@ -36,7 +36,7 @@ public static class ImageHelper
     /// <returns>A full URL string.</returns>
     public static string GetImageUrl(IImage image, bool forceRemote = false) =>
         forceRemote && !string.IsNullOrEmpty(image.ResourceID) && ImageManager?.GetTemplateUrlForSource(image.Source) is { Length: > 0 } template
-            ? string.Format(template, template.EndsWith("/{0}", StringComparison.Ordinal) ? image.ResourceID.Replace('\\', '/').TrimStart('/') : image.ResourceID.Replace('\\', '/'))
+            ? string.Format(template, template.EndsWith("/{0}", StringComparison.Ordinal) ? image.ResourceID.ToForwardSlashes().TrimStart('/') : image.ResourceID.ToForwardSlashes())
             : $"{ServerBaseUrl}/api/v3/Image/{image.ID}";
 
     #endregion

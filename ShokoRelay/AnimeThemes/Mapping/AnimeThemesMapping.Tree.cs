@@ -244,7 +244,7 @@ public partial class AnimeThemesMapping
                     int videoId = (pipeParts.Length > 1 && int.TryParse(pipeParts[1], out var parsedVideoId)) ? parsedVideoId : 0;
                     int flags = (pipeParts.Length > 2 && int.TryParse(pipeParts[2], out var parsedFlags)) ? parsedFlags : 0;
 
-                    var segments = rawPath.Replace('\\', '/').Trim().Split('/', StringSplitOptions.RemoveEmptyEntries);
+                    var segments = rawPath.ToForwardSlashes().Trim().Split('/', StringSplitOptions.RemoveEmptyEntries);
                     int? seriesId = ResolveWebmTreeSeriesId(segments);
                     if (!seriesId.HasValue || (videoId > 0 && !seenSeriesVideoKeys.Add((seriesId.Value, videoId))))
                         continue;
@@ -270,7 +270,7 @@ public partial class AnimeThemesMapping
                             info.AniDbId,
                             Path.GetFileNameWithoutExtension(segments[^1]),
                             videoIdToRelativePath.GetValueOrDefault(videoId),
-                            rawPath.Replace('\\', '/').Trim(),
+                            rawPath.ToForwardSlashes().Trim(),
                             videoId,
                             (flags & 1) != 0,
                             (flags & 2) != 0,
@@ -431,7 +431,7 @@ public partial class AnimeThemesMapping
     )
     {
         string file = TextHelper.UnescapeUnicode(rawFile);
-        var rawParts = (string.IsNullOrWhiteSpace(relPath) ? $"Unknown/{file}" : relPath).Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var rawParts = (string.IsNullOrWhiteSpace(relPath) ? $"Unknown/{file}" : relPath).ToForwardSlashes().Split('/', StringSplitOptions.RemoveEmptyEntries);
         string[] folderSegments = [.. rawParts.Take(Math.Max(0, rawParts.Length - 1)), series];
         string folderSortKey = string.Join(
             '/',
@@ -482,7 +482,7 @@ public partial class AnimeThemesMapping
             var webmOptions = new FileSystemListingOptions { Recursive = true, Extensions = [".webm"] };
             foreach (var themeDir in VfsShared.GetAnimeThemesDirectories(videoService, onlyVfsEnabled: true, requireExists: true, fileSystem: fileSystem))
             foreach (var file in fileSystem.GetFilePaths(themeDir, webmOptions))
-                physicalThemes.TryAdd(Path.GetRelativePath(themeDir, file).Replace('\\', '/').TrimStart('/'), file);
+                physicalThemes.TryAdd(Path.GetRelativePath(themeDir, file).ToForwardSlashes().TrimStart('/'), file);
 
             if (physicalThemes.Count == 0)
                 return;
@@ -492,7 +492,7 @@ public partial class AnimeThemesMapping
 
             foreach (var entry in entries)
             {
-                string normalizedRelativePath = entry.FilePath.TrimLeadingSlashes().Replace('\\', '/');
+                string normalizedRelativePath = entry.FilePath.TrimLeadingSlashes().ToForwardSlashes();
                 if (!physicalThemes.TryGetValue(normalizedRelativePath, out var absolutePath))
                     continue;
 
@@ -520,7 +520,7 @@ public partial class AnimeThemesMapping
                         entry.AniDbId,
                         AnimeThemesHelper.BuildNewFileName(lookup, ""),
                         entry.FilePath,
-                        absolutePath.Replace('\\', '/').Trim(),
+                        absolutePath.ToForwardSlashes().Trim(),
                         entry.VideoId,
                         entry.Nc,
                         entry.Lyrics,

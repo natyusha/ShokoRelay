@@ -252,20 +252,27 @@ public partial class AnimeThemesMp3Generator
 
             Parallel.ForEach(roots, root =>
             {
-                var listingOptions = new FileSystemListingOptions
+                try
                 {
-                    Recursive = true,
-                    Extensions = [".mp3"],
-                    Filter = entry =>
-                        (entry.IsDirectory || entry.Name.Equals("Theme.mp3", StringComparison.OrdinalIgnoreCase))
-                        && !VfsShared.IsPathIgnored(entry.Path, videoService, Settings, excluded, relativeTo: root, isDirectory: entry.IsDirectory, fileSystem: fileSystem),
-                };
+                    var listingOptions = new FileSystemListingOptions
+                    {
+                        Recursive = true,
+                        Extensions = [".mp3"],
+                        Filter = entry =>
+                            (entry.IsDirectory || entry.Name.Equals("Theme.mp3", StringComparison.OrdinalIgnoreCase))
+                            && !VfsShared.IsPathIgnored(entry.Path, videoService, Settings, excluded, relativeTo: root, isDirectory: entry.IsDirectory, fileSystem: fileSystem),
+                    };
 
-                foreach (var file in fileSystem.GetFilePaths(root!, listingOptions))
+                    foreach (var file in fileSystem.GetFilePaths(root!, listingOptions))
+                    {
+                        string directory = Path.GetDirectoryName(file)!;
+                        string cachedValue = previousCache != null && previousCache.TryGetValue(directory, out var existingValue) ? existingValue : "|";
+                        newCache.TryAdd(directory, cachedValue);
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
-                    string directory = Path.GetDirectoryName(file)!;
-                    string cachedValue = previousCache != null && previousCache.TryGetValue(directory, out var existingValue) ? existingValue : "|";
-                    newCache.TryAdd(directory, cachedValue);
+                    logger.LogWarning(exception, "AnimeThemes MP3: Skipping unreachable managed root during cache scan -> {Root}", root);
                 }
             });
 

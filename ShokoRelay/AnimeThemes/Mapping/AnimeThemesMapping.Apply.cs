@@ -77,12 +77,19 @@ public partial class AnimeThemesMapping
                     .GetOrAdd(themeDir, targetDir => new Lazy<HashSet<StatIdentity>>(() =>
                     {
                         var identities = new HashSet<StatIdentity>();
-                        if (!fileSystem.DirectoryExists(targetDir))
-                            return identities;
+                        try
+                        {
+                            if (!fileSystem.DirectoryExists(targetDir))
+                                return identities;
 
-                        foreach (var themeFile in fileSystem.GetFilePaths(targetDir, webmListingOptions, cancellationToken))
-                            if (fileSystem.GetFileStat(themeFile) is { } stat)
-                                identities.Add(stat.Identity);
+                            foreach (var themeFile in fileSystem.GetFilePaths(targetDir, webmListingOptions, cancellationToken))
+                                if (fileSystem.GetFileStat(themeFile) is { } stat)
+                                    identities.Add(stat.Identity);
+                        }
+                        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                        {
+                            logger.LogWarning(exception, "AnimeThemes VFS: Skipping unreachable theme directory -> {Directory}", targetDir);
+                        }
                         return identities;
                     }))
                     .Value;
@@ -261,7 +268,7 @@ public partial class AnimeThemesMapping
                 string cachePath = Path.Combine(configProvider.CacheDirectory, ShokoRelayConstants.FileAtWebmCache);
                 if (seriesFilter == null || seriesFilter.Count == 0)
                 {
-                    var cacheLines = state.CacheEntries.Select(entry => $"{entry.VfsPath.Replace('\\', '/')}|{entry.VideoId}|{entry.Bitmask}");
+                    var cacheLines = state.CacheEntries.Select(entry => $"{entry.VfsPath.ToForwardSlashes()}|{entry.VideoId}|{entry.Bitmask}");
                     await VfsShared.WriteLinesAtomicAsync(cachePath, cacheLines, cancellationToken).ConfigureAwait(false);
                     Interlocked.Increment(ref s_webmCacheVersion);
                 }
@@ -300,7 +307,7 @@ public partial class AnimeThemesMapping
                             newCacheLines.Add(line);
                         }
 
-                    newCacheLines.AddRange(state.CacheEntries.Select(entry => $"{entry.VfsPath.Replace('\\', '/')}|{entry.VideoId}|{entry.Bitmask}"));
+                    newCacheLines.AddRange(state.CacheEntries.Select(entry => $"{entry.VfsPath.ToForwardSlashes()}|{entry.VideoId}|{entry.Bitmask}"));
                     await VfsShared.WriteLinesAtomicAsync(cachePath, newCacheLines, cancellationToken).ConfigureAwait(false);
                     Interlocked.Increment(ref s_webmCacheVersion);
                 }
@@ -391,18 +398,23 @@ public partial class AnimeThemesMapping
         var webmOptions = new FileSystemListingOptions { Recursive = true, Extensions = [".webm"] };
 
         foreach (var managedRoot in managedRoots)
-        {
-            string normalizedRoot = VfsShared.TrimRoot(managedRoot)!;
-            string themeDir = Path.Combine(normalizedRoot, themeRootName);
-            if (!fileSystem.DirectoryExists(themeDir))
-                continue;
-
-            foreach (var filePath in fileSystem.GetFilePaths(themeDir, webmOptions, cancellationToken))
+            try
             {
-                string key = NormalizeRelativeThemeKey(Path.GetRelativePath(themeDir, filePath));
-                context.PhysicalThemes.GetOrAdd(key, _ => []).Add((normalizedRoot, Path.GetFullPath(filePath)));
+                string normalizedRoot = VfsShared.TrimRoot(managedRoot)!;
+                string themeDir = Path.Combine(normalizedRoot, themeRootName);
+                if (!fileSystem.DirectoryExists(themeDir))
+                    continue;
+
+                foreach (var filePath in fileSystem.GetFilePaths(themeDir, webmOptions, cancellationToken))
+                {
+                    string key = NormalizeRelativeThemeKey(Path.GetRelativePath(themeDir, filePath));
+                    context.PhysicalThemes.GetOrAdd(key, _ => []).Add((normalizedRoot, Path.GetFullPath(filePath)));
+                }
             }
-        }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning(exception, "AnimeThemes VFS: Skipping unreachable root during cross-root scan -> {Root}", managedRoot);
+            }
 
         if (transferMode == AnimeThemesTransferMode.Move)
         {
@@ -569,7 +581,7 @@ public partial class AnimeThemesMapping
     /// <summary>Normalizes a relative theme path into a forward-slash dictionary lookup key.</summary>
     /// <param name="relativePath">The relative theme path.</param>
     /// <returns>A normalized lookup key without leading slashes.</returns>
-    private static string NormalizeRelativeThemeKey(string relativePath) => relativePath.TrimLeadingSlashes().Replace('\\', '/');
+    private static string NormalizeRelativeThemeKey(string relativePath) => relativePath.TrimLeadingSlashes().ToForwardSlashes();
 
     /// <summary>Builds an OS-aware root key combined with a case-insensitive relative theme path key.</summary>
     /// <param name="root">The normalized managed folder root path.</param>

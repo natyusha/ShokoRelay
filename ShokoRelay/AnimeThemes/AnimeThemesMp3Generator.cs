@@ -532,20 +532,26 @@ public partial class AnimeThemesMp3Generator(
         var ignoredNames = VfsShared.GetIgnoredFolderNames(Settings);
         var candidateDirs = new List<string>();
         if (!VfsShared.IsPathIgnored(root, videoService, Settings, ignoredNames, relativeTo: ignoreBaseRoot, isDirectory: true, fileSystem: fileSystem))
-        {
-            candidateDirs.Add(root);
-            candidateDirs.AddRange(
-                fileSystem.GetDirectoryPaths(
-                    root,
-                    new FileSystemListingOptions
-                    {
-                        Recursive = true,
-                        Filter = entry => !VfsShared.IsPathIgnored(entry.Path, videoService, Settings, ignoredNames, relativeTo: ignoreBaseRoot, isDirectory: true, fileSystem: fileSystem),
-                    },
-                    cancellationToken
-                )
-            );
-        }
+            try
+            {
+                candidateDirs.Add(root);
+                candidateDirs.AddRange(
+                    fileSystem.GetDirectoryPaths(
+                        root,
+                        new FileSystemListingOptions
+                        {
+                            Recursive = true,
+                            Filter = entry => !VfsShared.IsPathIgnored(entry.Path, videoService, Settings, ignoredNames, relativeTo: ignoreBaseRoot, isDirectory: true, fileSystem: fileSystem),
+                        },
+                        cancellationToken
+                    )
+                );
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning(exception, "AnimeThemes MP3: Skipping unreachable folder root -> {Root}", root);
+                return [];
+            }
         var candidateSet = candidateDirs.ToHashSet(VfsShared.PathComparer);
 
         return

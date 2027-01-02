@@ -45,6 +45,25 @@ internal static partial class VfsShared
     /// <returns>True if the folder should have a VFS generated inside it; otherwise, false.</returns>
     public static bool IsVfsEnabledFolder(IManagedFolder? folder) => IsVfsEnabledFolder(folder, null);
 
+    /// <summary>Checks whether a Shoko managed folder mount is currently online, accessible, and non-empty.</summary>
+    /// <param name="folder">The managed folder to inspect.</param>
+    /// <param name="fileSystem">Shoko file system service.</param>
+    /// <returns><c>true</c> if the managed folder is online and non-empty; otherwise, <c>false</c>.</returns>
+    public static bool IsManagedFolderOnline(IManagedFolder? folder, IFileSystem fileSystem)
+    {
+        if (folder == null || string.IsNullOrWhiteSpace(folder.Path))
+            return false;
+
+        try
+        {
+            return folder.AvailableFreeSpace != -1 && fileSystem.DirectoryExists(folder.Path) && !fileSystem.IsDirectoryEmpty(folder.Path);
+        }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Determines if a managed folder is eligible for VFS generation (i.e., not strictly a source folder and not excluded in settings).</summary>
     /// <param name="folder">The managed folder to evaluate.</param>
     /// <param name="settings">Optional configuration settings override.</param>
@@ -398,6 +417,11 @@ internal static partial class VfsShared
     /// <param name="path">The filesystem path to normalize.</param>
     /// <returns>A path string utilizing platform-specific directory separators.</returns>
     public static string NormalizeSeparators(string path) => path.Replace('/', Path.DirectorySeparatorChar).Replace('\\', Path.DirectorySeparatorChar);
+
+    /// <summary>Normalizes directory separators in a path string to forward slashes (<c>'/'</c>).</summary>
+    /// <param name="path">The path string to normalize.</param>
+    /// <returns>A path string using forward slashes, or an empty string if null.</returns>
+    public static string ToForwardSlashes(this string? path) => path?.Replace('\\', '/') ?? string.Empty;
 
     /// <summary>Trims leading directory separators (both '/' and '\\') from a path string in a null-safe manner.</summary>
     /// <param name="path">The path string to trim.</param>

@@ -184,8 +184,11 @@ public sealed class VfsBuildSession(IVideoService? videoService = null)
     /// <summary>Caches directory enumeration results for series-level metadata files like posters and backdrops.</summary>
     public ConcurrentDictionary<string, Lazy<string[]>> MetadataFileCache { get; } = new(VfsShared.PathComparer);
 
-    /// <summary>Tracks directories that have already been created during this session to avoid redundant disk operations.</summary>
-    public ConcurrentDictionary<string, byte> CreatedDirs { get; } = new(VfsShared.PathComparer);
+    /// <summary>Tracks directories created during this session using lazy publication so concurrent workers wait for creation to complete.</summary>
+    public ConcurrentDictionary<string, Lazy<bool>> CreatedDirs { get; } = new(VfsShared.PathComparer);
+
+    /// <summary>Tracks VFS root directories that failed creation or became unreachable during the build, mapped to the failure reason.</summary>
+    public ConcurrentDictionary<string, string> UnavailableRoots { get; } = new(VfsShared.PathComparer);
 
     /// <summary>Holds the loaded AnimeThemes mapping entries parsed from the local CSV configuration.</summary>
     public ILookup<int, AnimeThemesMappingEntry> ThemeMappings { get; } = AnimeThemesMapping.LoadMappingLookup(ConfigDirectory);

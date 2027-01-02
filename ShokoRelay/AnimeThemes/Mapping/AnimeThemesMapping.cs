@@ -145,8 +145,15 @@ public partial class AnimeThemesMapping(
 
             Parallel.ForEach(roots, DefaultParallelOptions(cancellationToken), root =>
             {
-                foreach (var file in fileSystem.GetFilePaths(root, listingOptions, cancellationToken))
-                    filesBag.Add((file, "/" + Path.GetRelativePath(root, file).Replace('\\', '/')));
+                try
+                {
+                    foreach (var file in fileSystem.GetFilePaths(root, listingOptions, cancellationToken))
+                        filesBag.Add((file, "/" + Path.GetRelativePath(root, file).ToForwardSlashes()));
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    logger.LogWarning(exception, "AnimeThemes Map: Skipping unreachable root -> {Root}", root);
+                }
             });
 
             var uniqueFiles = filesBag.DistinctBy(item => item.RelativePath, StringComparer.OrdinalIgnoreCase).ToList();
@@ -507,7 +514,7 @@ public partial class AnimeThemesMapping(
                     .FirstOrDefault(candidate => candidate.File != null);
 
                 if (matchedFile.File != null)
-                    relativePath = "/" + Path.GetRelativePath(matchedFile.Root, matchedFile.File).Replace('\\', '/');
+                    relativePath = "/" + Path.GetRelativePath(matchedFile.Root, matchedFile.File).ToForwardSlashes();
             }
 
             if (string.IsNullOrEmpty(relativePath))

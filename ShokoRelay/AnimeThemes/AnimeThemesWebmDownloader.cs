@@ -129,7 +129,7 @@ public class AnimeThemesWebmDownloader(
             try
             {
                 foreach (var file in fileSystem.GetFilePaths(themeDir, webmListingOptions, cancellationToken))
-                    existingFiles.TryAdd(Path.GetFileName(file), "/" + Path.GetRelativePath(themeDir, file).Replace('\\', '/'));
+                    existingFiles.TryAdd(Path.GetFileName(file), "/" + Path.GetRelativePath(themeDir, file).ToForwardSlashes());
             }
             catch { }
 

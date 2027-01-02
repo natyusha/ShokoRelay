@@ -115,13 +115,19 @@ public partial class VfsWatcher
 
         if (mode is SidecarWatchMode.Automatic or SidecarWatchMode.Watcher)
         {
-            var managedRoots = VfsShared.GetManagedFolderPaths(videoService, onlyVfsEnabled: true, requireExists: true, fileSystem: fileSystem);
+            var managedRoots = VfsShared.GetManagedFolderPaths(videoService, onlyVfsEnabled: true);
             var nonNestedRoots = managedRoots
                 .Where(candidate => !managedRoots.Any(other => !string.Equals(candidate, other, VfsShared.PathComparison) && VfsShared.IsPathUnderDirectory(candidate, other)))
                 .ToList();
 
             foreach (var root in nonNestedRoots)
-                TryAttachWatcher(root, includeSubdirectories: true, isCollectionDir: false);
+                if (fileSystem.DirectoryExists(root))
+                    TryAttachWatcher(root, includeSubdirectories: true, isCollectionDir: false);
+                else
+                {
+                    _watcherDegraded = true;
+                    logger.LogWarning("VFS: SidecarWatcher root '{Root}' is currently offline -> using polling fallback", root);
+                }
 
             if (
                 VfsShared.ResolveCollectionMetadataAbsolutePath() is { } absoluteCollectionDir
@@ -179,10 +185,17 @@ public partial class VfsWatcher
                 HandlePathEvent(eventArgs.OldFullPath, true);
                 HandlePathEvent(eventArgs.FullPath, true);
             };
+            bool loggedWatcherError = false;
             watcher.Error += (_, eventArgs) =>
             {
                 _watcherDegraded = true;
-                logger.LogWarning(eventArgs.GetException(), "VFS: SidecarWatcher error on '{Root}' -> falling back to periodic sidecar checks", trimmedRoot);
+                if (!loggedWatcherError)
+                {
+                    loggedWatcherError = true;
+                    logger.LogWarning(eventArgs.GetException(), "VFS: SidecarWatcher error on '{Root}' -> falling back to periodic sidecar checks", trimmedRoot);
+                }
+                else
+                    logger.LogDebug(eventArgs.GetException(), "VFS: SidecarWatcher repeated error on '{Root}'", trimmedRoot);
                 EnsurePollingLoopStarted();
             };
 

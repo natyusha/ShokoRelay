@@ -59,67 +59,74 @@ public partial class VfsWatcher
                 var interval = Settings.Advanced.SidecarWatchMode == SidecarWatchMode.Polling || _watcherDegraded ? s_fastPollingInterval : s_automaticReconcileInterval;
                 await Task.Delay(interval, pollToken).ConfigureAwait(false);
 
-                var affectedSeriesIds = new HashSet<int>();
-                bool collectionChanged = false;
-
-                await _pollSnapshotLock.WaitAsync(pollToken).ConfigureAwait(false);
                 try
                 {
-                    EnsureSidecarDirectoryIndex();
-                    var currentSidecarsByDir = CaptureDirectoriesSidecars(_dirToSeriesIds.Keys, Settings, pollToken);
-                    var currentCollectionImages = CaptureCollectionSnapshots(pollToken);
+                    var affectedSeriesIds = new HashSet<int>();
+                    bool collectionChanged = false;
 
-                    // Reports added, modified (timestamp changed), and deleted paths between two snapshots
-                    static void CollectSnapshotDiffs(Dictionary<string, long> previous, Dictionary<string, long> current, Action<string> onChanged)
+                    await _pollSnapshotLock.WaitAsync(pollToken).ConfigureAwait(false);
+                    try
                     {
-                        foreach (var (filePath, ticks) in current)
-                            if (!previous.TryGetValue(filePath, out long oldTicks) || oldTicks != ticks)
-                                onChanged(filePath);
+                        EnsureSidecarDirectoryIndex();
+                        var currentSidecarsByDir = CaptureDirectoriesSidecars(_dirToSeriesIds.Keys, Settings, pollToken);
+                        var currentCollectionImages = CaptureCollectionSnapshots(pollToken);
 
-                        foreach (var filePath in previous.Keys)
-                            if (!current.ContainsKey(filePath))
-                                onChanged(filePath);
-                    }
-
-                    foreach (var (directory, currentFiles) in currentSidecarsByDir)
-                    {
-                        // Newly indexed directories already had their pre-existing sidecars linked during initial VFS creation; seed as baseline without re-queuing
-                        if (!_sidecarPollSnapshot.TryGetValue(directory, out var previousFiles))
-                            continue;
-
-                        if (!_dirToSeriesIds.TryGetValue(directory, out var candidateIds) || candidateIds.Count == 0)
-                            continue;
-
-                        CollectSnapshotDiffs(previousFiles, currentFiles, filePath =>
+                        // Reports added, modified (timestamp changed), and deleted paths between two snapshots
+                        static void CollectSnapshotDiffs(Dictionary<string, long> previous, Dictionary<string, long> current, Action<string> onChanged)
                         {
-                            IEnumerable<int> targetIds = candidateIds.Count > 10 ? FilterMixedDirectorySeriesIds(filePath, candidateIds) : candidateIds;
-                            foreach (int seriesId in targetIds)
-                                affectedSeriesIds.Add(seriesId);
+                            foreach (var (filePath, ticks) in current)
+                                if (!previous.TryGetValue(filePath, out long oldTicks) || oldTicks != ticks)
+                                    onChanged(filePath);
+
+                            foreach (var filePath in previous.Keys)
+                                if (!current.ContainsKey(filePath))
+                                    onChanged(filePath);
+                        }
+
+                        foreach (var (directory, currentFiles) in currentSidecarsByDir)
+                        {
+                            // Newly indexed directories already had their pre-existing sidecars linked during initial VFS creation; seed as baseline without re-queuing
+                            if (!_sidecarPollSnapshot.TryGetValue(directory, out var previousFiles))
+                                continue;
+
+                            if (!_dirToSeriesIds.TryGetValue(directory, out var candidateIds) || candidateIds.Count == 0)
+                                continue;
+
+                            CollectSnapshotDiffs(previousFiles, currentFiles, filePath =>
+                            {
+                                IEnumerable<int> targetIds = candidateIds.Count > 10 ? FilterMixedDirectorySeriesIds(filePath, candidateIds) : candidateIds;
+                                foreach (int seriesId in targetIds)
+                                    affectedSeriesIds.Add(seriesId);
+                            });
+                        }
+
+                        CollectSnapshotDiffs(_collectionPollSnapshot, currentCollectionImages, filePath =>
+                        {
+                            _pendingCollectionMetadata[filePath] = 0;
+                            collectionChanged = true;
                         });
+
+                        _sidecarPollSnapshot = currentSidecarsByDir;
+                        _collectionPollSnapshot = currentCollectionImages;
+                    }
+                    finally
+                    {
+                        _pollSnapshotLock.Release();
                     }
 
-                    CollectSnapshotDiffs(_collectionPollSnapshot, currentCollectionImages, filePath =>
+                    if (affectedSeriesIds.Count > 0)
                     {
-                        _pendingCollectionMetadata[filePath] = 0;
-                        collectionChanged = true;
-                    });
+                        logger.LogInformation("VFS: Sidecar poll detected updates for {Count} series -> queuing VFS refresh", affectedSeriesIds.Count);
+                        EnqueueSeries(affectedSeriesIds, invalidateMetadata: true, fromSidecar: true);
+                    }
 
-                    _sidecarPollSnapshot = currentSidecarsByDir;
-                    _collectionPollSnapshot = currentCollectionImages;
+                    if (collectionChanged)
+                        ScheduleDebouncedCollectionSync();
                 }
-                finally
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
-                    _pollSnapshotLock.Release();
+                    logger.LogWarning(exception, "VFS: Sidecar poll pass skipped due to transient I/O error -> will retry next cycle");
                 }
-
-                if (affectedSeriesIds.Count > 0)
-                {
-                    logger.LogInformation("VFS: Sidecar poll detected updates for {Count} series -> queuing VFS refresh", affectedSeriesIds.Count);
-                    EnqueueSeries(affectedSeriesIds, invalidateMetadata: true, fromSidecar: true);
-                }
-
-                if (collectionChanged)
-                    ScheduleDebouncedCollectionSync();
             }
         }
         catch (OperationCanceledException) when (pollToken.IsCancellationRequested) { }
