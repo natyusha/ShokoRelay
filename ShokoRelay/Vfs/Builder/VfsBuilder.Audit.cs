@@ -143,7 +143,18 @@ public partial class VfsBuilder
                             errors.Add($"Failed to process file {entry.Path}: {exception.Message}");
                         }
 
-                    foreach (var subDir in fileSystem.GetDirectoryPaths(seriesFolder, recursiveOptions, cancellationToken).OrderByDescending(dir => dir.Length))
+                    IReadOnlyList<string> subDirsToAudit;
+                    try
+                    {
+                        subDirsToAudit = [.. fileSystem.GetDirectoryPaths(seriesFolder, recursiveOptions, cancellationToken).OrderByDescending(dir => dir.Length)];
+                    }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                    {
+                        errors.Add($"Failed to enumerate subfolders for {seriesFolder}: {exception.Message}");
+                        return;
+                    }
+
+                    foreach (var subDir in subDirsToAudit)
                         try
                         {
                             if (fileSystem.IsDirectoryEmpty(subDir))

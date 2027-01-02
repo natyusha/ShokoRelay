@@ -324,6 +324,7 @@ public partial class CollectionService
     /// <param name="recordOutcome">Callback recording upload/skip counters by asset type.</param>
     /// <param name="dryRun">Indicates whether to perform a dry run and skip writes.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="series">Optional primary Shoko series used to guard theme clearing when a managed folder is offline.</param>
     /// <returns>A <see cref="MetadataThemeSyncOutcome"/> summarizing metadata writes, skipped locks, and cache updates.</returns>
     private async Task<MetadataThemeSyncOutcome> SyncCollectionMetadataAndThemeAsync(
         PlexLibraryTarget target,
@@ -344,7 +345,8 @@ public partial class CollectionService
         List<CollectionUploadDetail> uploadedDetails,
         Action<AssetUploadOutcome, string> recordOutcome,
         bool dryRun,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        IShokoSeries? series = null
     )
     {
         bool metadataUpdated = false;
@@ -396,6 +398,12 @@ public partial class CollectionService
         async Task HandleMissingOrClearedThemeAsync()
         {
             if (collectionId <= 0 || !cache.ContainsKey(themeCacheKey))
+                return;
+
+            if (VfsShared.ResolveCollectionMetadataAbsolutePath() is { } absMetadataPath && !fileSystem.DirectoryExists(absMetadataPath))
+                return;
+
+            if (series != null && VfsShared.HasOfflineManagedFolder(series, metadataService, fileSystem))
                 return;
 
             if (!plexHasTheme)

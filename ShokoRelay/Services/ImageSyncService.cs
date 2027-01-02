@@ -126,6 +126,7 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
             logger.LogInformation("ImageSyncService: Starting image synchronization (local collection/series artwork{Details})...", syncDetails);
 
             var preferredOrderingIdCache = new ConcurrentDictionary<int, string?>();
+            var folderOnlineCache = new ConcurrentDictionary<int, Lazy<bool>>();
             var errorsBag = new ConcurrentBag<string>();
             var uploadedBag = new ConcurrentBag<string>();
             var (processed, uploaded, skipped, purged, errors) = (0, 0, 0, 0, 0);
@@ -159,17 +160,17 @@ public partial class ImageSyncService(PlexClient plexClient, IMetadataService me
 
             // Sync Episode Thumbnails (Local & Plex)
             if (targets.Count > 0)
-                await SyncEpisodeThumbnailsAsync(targets, allowedSet, preferredOrderingIdCache, errorsBag, uploadedBag, AddStats, cancellationToken, stages).ConfigureAwait(false);
+                await SyncEpisodeThumbnailsAsync(targets, allowedSet, preferredOrderingIdCache, folderOnlineCache, errorsBag, uploadedBag, AddStats, cancellationToken, stages).ConfigureAwait(false);
 
             stages.NextStage();
 
             // Sync Collection Posters
-            await SyncCollectionPostersAsync(allSeries, errorsBag, uploadedBag, AddStats, cancellationToken, stages).ConfigureAwait(false);
+            await SyncCollectionPostersAsync(allSeries, folderOnlineCache, errorsBag, uploadedBag, AddStats, cancellationToken, stages).ConfigureAwait(false);
 
             stages.NextStage();
 
             // Sync Local Series Images (Posters, Backdrops, Logos)
-            await SyncLocalSeriesImagesAsync(allSeries, errorsBag, uploadedBag, AddStats, cancellationToken, stages).ConfigureAwait(false);
+            await SyncLocalSeriesImagesAsync(allSeries, folderOnlineCache, errorsBag, uploadedBag, AddStats, cancellationToken, stages).ConfigureAwait(false);
 
             stopwatch.Stop();
             logger.LogInformation("ImageSyncService: Finished synchronization -> uploaded {UploadedCount} new images to Shoko in {Elapsed}ms", uploaded, stopwatch.ElapsedMilliseconds);

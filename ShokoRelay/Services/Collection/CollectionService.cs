@@ -458,7 +458,8 @@ public partial class CollectionService(
                                             uploadedDetails,
                                             RecordUploadOutcome,
                                             dryRun,
-                                            cancellationToken
+                                            cancellationToken,
+                                            effectivePrimarySeries
                                         )
                                         .ConfigureAwait(false);
                                     ApplyMetadataSyncOutcome(syncOutcome);

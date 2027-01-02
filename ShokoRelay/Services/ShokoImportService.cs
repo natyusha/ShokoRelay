@@ -118,6 +118,18 @@ public class ShokoImportService(IVideoService videoService, IVideoReleaseService
 
             if (!dryRun && toDelete.Count > 0)
             {
+                var verifiedOnlineFolderIds = toDelete
+                    .Select(static file => file.ManagedFolder)
+                    .OfType<IManagedFolder>()
+                    .DistinctBy(static folder => folder.ID)
+                    .Where(folder => VfsShared.IsManagedFolderOnline(folder, fileSystem))
+                    .Select(static folder => folder.ID)
+                    .ToHashSet();
+                toDelete = [.. toDelete.Where(file => file.ManagedFolder != null && verifiedOnlineFolderIds.Contains(file.ManagedFolder.ID))];
+            }
+
+            if (!dryRun && toDelete.Count > 0)
+            {
                 logger.LogInformation("ShokoImportService: Removing {Count} missing files from database...", toDelete.Count);
 
                 // Remove the file records from Shoko

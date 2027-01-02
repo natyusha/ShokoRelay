@@ -52,7 +52,14 @@ public partial class VfsWatcher
         try
         {
             await Task.Delay(TimeSpan.FromSeconds(10), pollToken).ConfigureAwait(false);
-            await RefreshPolledSnapshotsAsync(seriesIds: null, refreshCollections: true, pollToken, fullRebuild: true).ConfigureAwait(false);
+            try
+            {
+                await RefreshPolledSnapshotsAsync(seriesIds: null, refreshCollections: true, pollToken, fullRebuild: true).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning(exception, "VFS: Initial sidecar poll baseline skipped due to transient I/O error -> will retry next cycle");
+            }
 
             while (!pollToken.IsCancellationRequested)
             {

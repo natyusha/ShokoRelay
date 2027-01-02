@@ -1,6 +1,5 @@
 using Shoko.Abstractions.Metadata.CrossReferences;
 using Shoko.Abstractions.Metadata.Image.Options;
-using Shoko.Abstractions.Video;
 
 namespace ShokoRelay.Services;
 
@@ -12,6 +11,7 @@ public partial class ImageSyncService
     /// <param name="targets">Configured Plex library targets.</param>
     /// <param name="allowedSet">Optional filtered series IDs.</param>
     /// <param name="preferredOrderingIdCache">Cache dictionary for preferred TMDB ordering IDs.</param>
+    /// <param name="folderOnlineCache">Shared per-run cache memoizing managed folder online checks.</param>
     /// <param name="errorsBag">Bag to collect error messages and missing thumbnail diagnostics.</param>
     /// <param name="uploadedBag">Bag to collect uploaded item names.</param>
     /// <param name="addStats">Action callback to record execution metrics.</param>
@@ -21,6 +21,7 @@ public partial class ImageSyncService
         IReadOnlyList<PlexLibraryTarget> targets,
         HashSet<int>? allowedSet,
         ConcurrentDictionary<int, string?> preferredOrderingIdCache,
+        ConcurrentDictionary<int, Lazy<bool>> folderOnlineCache,
         ConcurrentBag<string> errorsBag,
         ConcurrentBag<string> uploadedBag,
         Action<ImageSyncCategory, bool, bool, bool, bool, int> addStats,
@@ -31,8 +32,6 @@ public partial class ImageSyncService
         var processedInRun = new ConcurrentDictionary<int, byte>();
         var fileDataCache = new ConcurrentDictionary<int, MapHelper.SeriesFileData?>();
         var dirArtCache = new ConcurrentDictionary<string, Lazy<string[]>>(VfsShared.PathComparer);
-        var folderOnlineCache = new ConcurrentDictionary<int, Lazy<bool>>();
-        bool IsManagedFolderOnlineCached(IManagedFolder? folder) => folder != null && folderOnlineCache.GetOrAdd(folder.ID, _ => new Lazy<bool>(() => VfsShared.IsManagedFolderOnline(folder, fileSystem))).Value;
         var orderedTargets = targets.OrderBy(target => target.LibraryType == PlexLibraryType.Movie ? 1 : 0).ToList();
         var targetStages = progress.InStages([.. Enumerable.Repeat(1m, Math.Max(1, orderedTargets.Count))]);
         targetStages.Report(0);
@@ -104,7 +103,7 @@ public partial class ImageSyncService
                         if (!hasPhysicalFiles)
                         {
                             // Never purge existing thumbnails when any of the episode's managed folders are offline/unmounted
-                            if (episodeFiles.Any(file => !IsManagedFolderOnlineCached(file.ManagedFolder)))
+                            if (episodeFiles.Any(file => !VfsShared.IsManagedFolderOnline(file.ManagedFolder, fileSystem, folderOnlineCache)))
                                 return;
 
                             if (
@@ -161,6 +160,7 @@ public partial class ImageSyncService
                         }
 
                         // Find a local episode thumbnail alongside the physical video files
+                        bool dirLookupFailed = false;
                         var localThumb = (episode.Videos ?? [])
                             .SelectMany(video => video.Files ?? [])
                             .Select(file => file.Path)
@@ -168,11 +168,23 @@ public partial class ImageSyncService
                             .Select(path => (Dir: Path.GetDirectoryName(path), Base: Path.GetFileNameWithoutExtension(path)))
                             .Where(entry => !string.IsNullOrEmpty(entry.Dir))
                             .SelectMany(entry =>
-                                dirArtCache
-                                    .GetOrAdd(entry.Dir!, dir => new Lazy<string[]>(() => fileSystem.GetFilePaths(dir, s_artworkListingOptions, cancellationToken)))
-                                    .Value.Where(file => string.Equals(Path.GetFileNameWithoutExtension(file), entry.Base, StringComparison.OrdinalIgnoreCase))
-                            )
+                            {
+                                try
+                                {
+                                    return dirArtCache
+                                        .GetOrAdd(entry.Dir!, dir => new Lazy<string[]>(() => fileSystem.GetFilePaths(dir, s_artworkListingOptions, cancellationToken)))
+                                        .Value.Where(file => string.Equals(Path.GetFileNameWithoutExtension(file), entry.Base, StringComparison.OrdinalIgnoreCase));
+                                }
+                                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                                {
+                                    dirLookupFailed = true;
+                                    return [];
+                                }
+                            })
                             .FirstOrDefault();
+
+                        if (dirLookupFailed || (localThumb == null && episodeFiles.Any(file => !VfsShared.IsManagedFolderOnline(file.ManagedFolder, fileSystem, folderOnlineCache))))
+                            return;
 
                         var (fileExists, wasUploaded, wasSkipped, hasError, purgedLocal) = await ProcessLocalAssetAsync(
                                 localThumb,
@@ -296,6 +308,7 @@ public partial class ImageSyncService
 
     /// <summary>Scans local collection posters to upload and mark them as preferred in Shoko.</summary>
     /// <param name="allSeries">List of all Shoko series metadata.</param>
+    /// <param name="folderOnlineCache">Shared per-run cache memoizing managed folder online checks.</param>
     /// <param name="errorsBag">Bag to collect error messages.</param>
     /// <param name="uploadedBag">Bag to collect uploaded item names.</param>
     /// <param name="addStats">Action callback to record execution metrics.</param>
@@ -303,6 +316,7 @@ public partial class ImageSyncService
     /// <param name="progress">Optional progress reporter (0 to 100).</param>
     private async Task SyncCollectionPostersAsync(
         List<IShokoSeries> allSeries,
+        ConcurrentDictionary<int, Lazy<bool>> folderOnlineCache,
         ConcurrentBag<string> errorsBag,
         ConcurrentBag<string> uploadedBag,
         Action<ImageSyncCategory, bool, bool, bool, bool, int> addStats,
@@ -313,6 +327,14 @@ public partial class ImageSyncService
         var groups = allSeries.Where(series => series.TopLevelGroupID > 0).Select(series => series.TopLevelGroup).OfType<IShokoGroup>().DistinctBy(group => group.LocalID).ToList();
         var seriesRootsCache = new Dictionary<int, IReadOnlyList<string>>();
         var directoryFilesCache = new Dictionary<string, string[]>(VfsShared.PathComparer);
+        string? absoluteMetadataPath = VfsShared.ResolveCollectionMetadataAbsolutePath();
+
+        if (absoluteMetadataPath != null && !fileSystem.DirectoryExists(absoluteMetadataPath))
+        {
+            logger.LogWarning("ImageSyncService: Skipping collection poster sync -> configured Collection Metadata Path '{Path}' is offline.", absoluteMetadataPath);
+            return;
+        }
+
         var itemProgress = progress.Throttle().ForItems(groups.Count);
         itemProgress.Report(0);
 
@@ -323,6 +345,9 @@ public partial class ImageSyncService
             {
                 var groupSeries = group.AllSeries?.ToList() is { Count: > 0 } allGroupSeries ? allGroupSeries : [.. allSeries.Where(series => series.TopLevelGroupID == group.LocalID)];
                 if (groupSeries.Count == 0)
+                    continue;
+
+                if (absoluteMetadataPath == null && groupSeries.Any(series => VfsShared.HasOfflineManagedFolder(series, metadataService, fileSystem, folderOnlineCache)))
                     continue;
 
                 var primarySeries = TextHelper.ResolvePrimarySeries(group) ?? groupSeries[0];
@@ -375,6 +400,7 @@ public partial class ImageSyncService
 
     /// <summary>Scans local series artwork (posters, backdrops, logos) and season posters (default TMDB, alternate TMDB, or custom Shoko orderings) to upload and mark them as preferred in Shoko.</summary>
     /// <param name="allSeries">List of all Shoko series metadata.</param>
+    /// <param name="folderOnlineCache">Shared per-run cache memoizing managed folder online checks.</param>
     /// <param name="errorsBag">Bag to collect error messages.</param>
     /// <param name="uploadedBag">Bag to collect uploaded item names.</param>
     /// <param name="addStats">Action callback to record execution metrics.</param>
@@ -382,6 +408,7 @@ public partial class ImageSyncService
     /// <param name="progress">Optional progress reporter (0 to 100).</param>
     private async Task SyncLocalSeriesImagesAsync(
         List<IShokoSeries> allSeries,
+        ConcurrentDictionary<int, Lazy<bool>> folderOnlineCache,
         ConcurrentBag<string> errorsBag,
         ConcurrentBag<string> uploadedBag,
         Action<ImageSyncCategory, bool, bool, bool, bool, int> addStats,
@@ -425,9 +452,6 @@ public partial class ImageSyncService
             }
         }
 
-        var folderOnlineCache = new ConcurrentDictionary<int, Lazy<bool>>();
-        bool IsManagedFolderOnlineCached(IManagedFolder? folder) => folder != null && folderOnlineCache.GetOrAdd(folder.ID, _ => new Lazy<bool>(() => VfsShared.IsManagedFolderOnline(folder, fileSystem))).Value;
-
         var itemProgress = progress.Throttle().ForItems(allSeries.Count);
         itemProgress.Report(0);
 
@@ -458,11 +482,7 @@ public partial class ImageSyncService
                         return;
                     }
 
-                    bool hasOfflineFolder = MapHelper
-                        .GetActiveVideos(series, metadataService)
-                        .SelectMany(static video => video.Files ?? [])
-                        .Any(file => VfsShared.IsVfsEnabledFolder(file.ManagedFolder) && !IsManagedFolderOnlineCached(file.ManagedFolder));
-                    if (hasOfflineFolder)
+                    if (VfsShared.HasOfflineManagedFolder(series, metadataService, fileSystem, folderOnlineCache))
                     {
                         logger.LogDebug("ImageSyncService: Skipping artwork sync for series [{LocalId}] because one or more managed folders are offline.", series.LocalID);
                         return;

@@ -48,21 +48,39 @@ internal static partial class VfsShared
     /// <summary>Checks whether a Shoko managed folder mount is currently online, accessible, and non-empty.</summary>
     /// <param name="folder">The managed folder to inspect.</param>
     /// <param name="fileSystem">Shoko file system service.</param>
+    /// <param name="folderOnlineCache">Optional per-run cache memoizing checks by managed folder ID.</param>
     /// <returns><c>true</c> if the managed folder is online and non-empty; otherwise, <c>false</c>.</returns>
-    public static bool IsManagedFolderOnline(IManagedFolder? folder, IFileSystem fileSystem)
+    public static bool IsManagedFolderOnline(IManagedFolder? folder, IFileSystem fileSystem, ConcurrentDictionary<int, Lazy<bool>>? folderOnlineCache = null)
     {
         if (folder == null || string.IsNullOrWhiteSpace(folder.Path))
             return false;
 
-        try
+        bool CheckUncached()
         {
-            return folder.AvailableFreeSpace != -1 && fileSystem.DirectoryExists(folder.Path) && !fileSystem.IsDirectoryEmpty(folder.Path);
+            try
+            {
+                return folder.AvailableFreeSpace != -1 && fileSystem.DirectoryExists(folder.Path) && !fileSystem.IsDirectoryEmpty(folder.Path);
+            }
+            catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
+            {
+                return false;
+            }
         }
-        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
-        {
-            return false;
-        }
+
+        return folderOnlineCache != null ? folderOnlineCache.GetOrAdd(folder.ID, _ => new Lazy<bool>(CheckUncached)).Value : CheckUncached();
     }
+
+    /// <summary>Determines whether any active VFS-enabled managed folder backing <paramref name="series"/> is currently offline or inaccessible.</summary>
+    /// <param name="series">The Shoko series to inspect.</param>
+    /// <param name="metadataService">Metadata service used to resolve consolidated active videos.</param>
+    /// <param name="fileSystem">Shoko file system service.</param>
+    /// <param name="folderOnlineCache">Optional per-run cache memoizing checks by managed folder ID.</param>
+    /// <returns><c>true</c> if at least one VFS-enabled managed folder for the series is offline; otherwise, <c>false</c>.</returns>
+    public static bool HasOfflineManagedFolder(IShokoSeries series, IMetadataService metadataService, IFileSystem fileSystem, ConcurrentDictionary<int, Lazy<bool>>? folderOnlineCache = null) =>
+        MapHelper
+            .GetActiveVideos(series, metadataService)
+            .SelectMany(static video => video.Files ?? [])
+            .Any(file => IsVfsEnabledFolder(file.ManagedFolder) && !IsManagedFolderOnline(file.ManagedFolder, fileSystem, folderOnlineCache));
 
     /// <summary>Determines if a managed folder is eligible for VFS generation (i.e., not strictly a source folder and not excluded in settings).</summary>
     /// <param name="folder">The managed folder to evaluate.</param>
