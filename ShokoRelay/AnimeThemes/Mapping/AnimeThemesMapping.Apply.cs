@@ -135,6 +135,7 @@ public partial class AnimeThemesMapping
                             .ToList();
                         var orderedThemeDirs = absoluteThemeRoot != null ? [absoluteThemeRoot] : orderedManagedRoots.Select(managedRoot => Path.Combine(managedRoot, themeRootName)).ToList();
                         var plannedFilenames = new HashSet<string>(VfsShared.PathComparer);
+                        var plannedBlueprintFiles = new List<VfsBlueprintFile>();
 
                         var resolvedLinks = AnimeThemesHelper.ResolveSeriesThemeLinks(
                             overrideSeries,
@@ -178,7 +179,16 @@ public partial class AnimeThemesMapping
                                     continue;
 
                                 if (!Settings.Advanced.DisableVfsGeneration)
-                                    fileSystem.CreateDirectory(shortsDir);
+                                    try
+                                    {
+                                        fileSystem.CreateDirectory(shortsDir);
+                                    }
+                                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                                    {
+                                        state.Errors.Add($"Directory unavailable: {shortsDir} ({exception.Message})");
+                                        logger.LogWarning(exception, "AnimeThemes VFS: Skipping unreachable Shorts directory -> {Directory}", shortsDir);
+                                        break;
+                                    }
                                 string? relativeTarget =
                                     absoluteThemeRoot == null && string.Equals(vfsBase, item.TargetManagedRoot, VfsShared.PathComparison)
                                         ? VfsShared.NormalizeSeparators(Path.Combine("..", "..", "..", themeRootName, item.RelativePath))
@@ -203,57 +213,48 @@ public partial class AnimeThemesMapping
                                     else
                                         Interlocked.Increment(ref state.TvLinks);
                                     state.CacheEntries.Add(new WebmCacheEntry(destinationPath, item.Entry.VideoId, bitmask));
+                                    plannedBlueprintFiles.Add(new VfsBlueprintFile(isMovieVfsPath ? $"Shorts/{item.FinalName}" : item.FinalName, item.SourcePath));
                                 }
                                 else
                                     state.Errors.Add($"Link failed: {destinationPath}");
                             }
                         }
 
-                        if (fileSystem.DirectoryExists(shortsDir))
-                            foreach (var file in fileSystem.GetFilePaths(shortsDir, cancellationToken: cancellationToken))
-                            {
-                                string fileName = Path.GetFileName(file);
-                                if (AnimeThemesHelper.CreditsFileRegex().IsMatch(fileName) || plannedFilenames.Contains(fileName))
-                                    continue;
-
-                                // Protection for Plex Local Extras: Only delete the file if it's a symlink or hardlink pointing to the AnimeThemes repository.
-                                bool isAnimeThemesSymlink =
-                                    fileSystem.ReadSymbolicLink(file) is { } linkTarget
-                                    && (
-                                        linkTarget.Contains(themeRootName, StringComparison.OrdinalIgnoreCase)
-                                        || (absoluteThemeRoot != null && fileSystem.ResolveSymbolicLink(file) is { } resolvedLink && VfsShared.IsPathUnderDirectory(resolvedLink, absoluteThemeRoot))
-                                    );
-                                bool isAnimeThemesHardlink =
-                                    !isAnimeThemesSymlink
-                                    && fileName.EndsWith(".webm", StringComparison.OrdinalIgnoreCase)
-                                    && fileSystem.GetFileStat(file, followSymbolicLinks: false) is { LinkCount: > 1 } hardlinkStat
-                                    && orderedThemeDirs.Any(themeDir => GetThemeIdentitiesForThemeDir(themeDir).Contains(hardlinkStat.Identity));
-                                if (!isAnimeThemesSymlink && !isAnimeThemesHardlink)
-                                    continue;
-
-                                if (isFilteredRun)
+                        try
+                        {
+                            if (fileSystem.DirectoryExists(shortsDir))
+                                foreach (var file in fileSystem.GetFilePaths(shortsDir, cancellationToken: cancellationToken))
                                 {
-                                    bool isMyFile = false;
-                                    if (AnimeThemesHelper.OverrideThemeFileRegex().IsMatch(fileName))
-                                    {
-                                        foreach (var prefix in myPrefixes)
-                                            if (prefix != null && fileName.StartsWith(prefix))
-                                                isMyFile = true;
-                                    }
-                                    else if (myPrefixes.Contains(null))
-                                        isMyFile = true;
-
-                                    if (!isMyFile)
+                                    string fileName = Path.GetFileName(file);
+                                    if (AnimeThemesHelper.CreditsFileRegex().IsMatch(fileName) || plannedFilenames.Contains(fileName))
                                         continue;
-                                }
 
-                                if (!Settings.Advanced.DisableVfsGeneration)
-                                    try
-                                    {
-                                        fileSystem.DeleteFile(file);
-                                    }
-                                    catch { }
-                            }
+                                    // Protection for Plex Local Extras: Only delete the file if it's a symlink or hardlink pointing to the AnimeThemes repository.
+                                    bool isAnimeThemesSymlink = VfsShared.IsAnimeThemesSymlinkTarget(file, fileSystem.ReadSymbolicLink(file), fileSystem, themeRootName, absoluteThemeRoot);
+                                    bool isAnimeThemesHardlink =
+                                        !isAnimeThemesSymlink
+                                        && fileName.EndsWith(".webm", StringComparison.OrdinalIgnoreCase)
+                                        && fileSystem.GetFileStat(file, followSymbolicLinks: false) is { LinkCount: > 1 } hardlinkStat
+                                        && orderedThemeDirs.Any(themeDir => GetThemeIdentitiesForThemeDir(themeDir).Contains(hardlinkStat.Identity));
+                                    if ((!isAnimeThemesSymlink && !isAnimeThemesHardlink) || !MatchesOwnedPrefix(fileName, isFilteredRun, myPrefixes))
+                                        continue;
+
+                                    if (!Settings.Advanced.DisableVfsGeneration)
+                                        try
+                                        {
+                                            fileSystem.DeleteFile(file);
+                                        }
+                                        catch { }
+                                }
+                        }
+                        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                        {
+                            logger.LogWarning(exception, "AnimeThemes VFS: Skipping cleanup for unreachable Shorts directory -> {Directory}", shortsDir);
+                        }
+
+                        string vfsRootDir = Path.GetDirectoryName(vfsPath)!;
+                        string seasonName = isMovieVfsPath ? $"Movie ❯ {Path.GetFileName(vfsPath)}" : "Shorts";
+                        state.BlueprintUpdates.Add(new BlueprintThemeUpdate(vfsRootDir, primaryId, seasonName, isMovieVfsPath, isFilteredRun, myPrefixes, plannedBlueprintFiles));
                     }
                 }
                 finally
@@ -316,6 +317,8 @@ public partial class AnimeThemesMapping
             {
                 logger.LogWarning(exception, "AnimeThemes VFS: Failed to save webm cache");
             }
+            if (!state.BlueprintUpdates.IsEmpty)
+                UpdateBlueprintThemes(state.BlueprintUpdates);
 
             logger.LogInformation(
                 "AnimeThemes VFS: Task finished -> {Count} links created (Cross-root: {Hardlinked} hardlinked, {Copied} copied, {Moved} moved) in {Elapsed}ms.",
@@ -631,6 +634,9 @@ public partial class AnimeThemesMapping
 
         /// <summary>Thread-safe collection of cross-root transfer details.</summary>
         public ConcurrentBag<string> TransferDetails = [];
+
+        /// <summary>Thread-safe collection of per-season blueprint updates applied when syncing Shorts entries into <c>vfs_blueprint.cache</c>.</summary>
+        public ConcurrentBag<BlueprintThemeUpdate> BlueprintUpdates = [];
     }
 
     /// <summary>Extracts the immediate path segment following a known VFS root token without allocating split arrays.</summary>
@@ -647,6 +653,93 @@ public partial class AnimeThemesMapping
         int endIndex = path.IndexOf('/', startIndex);
         return endIndex > startIndex ? path[startIndex..endIndex] : null;
     }
+
+    /// <summary>Captures the updated AnimeThemes blueprint entries for a single VFS root, series, and season branch.</summary>
+    /// <param name="VfsRootDir">The VFS root directory key used in <c>vfs_blueprint.cache</c>.</param>
+    /// <param name="PrimarySeriesId">The primary Shoko series ID key in the blueprint.</param>
+    /// <param name="SeasonName">The blueprint season name (<c>"Shorts"</c> or <c>"Movie ❯ {EpisodeId}"</c>).</param>
+    /// <param name="IsMoviePath">Whether the update targets a standalone Movie VFS branch.</param>
+    /// <param name="IsFiltered">Whether only entries matching <paramref name="AllowedPrefixes"/> should be replaced.</param>
+    /// <param name="AllowedPrefixes">Override prefixes owned by this incremental run.</param>
+    /// <param name="Files">The newly verified AnimeThemes blueprint file entries.</param>
+    private sealed record BlueprintThemeUpdate(string VfsRootDir, int PrimarySeriesId, string SeasonName, bool IsMoviePath, bool IsFiltered, HashSet<string?> AllowedPrefixes, List<VfsBlueprintFile> Files);
+
+    /// <summary>Synchronizes standalone AnimeThemes VFS link updates into <c>vfs_blueprint.cache</c> so the VFS Browser matches the Player.</summary>
+    /// <param name="updates">Captured per-season AnimeThemes blueprint updates.</param>
+    private void UpdateBlueprintThemes(ConcurrentBag<BlueprintThemeUpdate> updates)
+    {
+        if (!File.Exists(VfsShared.BlueprintFilePath))
+            return;
+
+        try
+        {
+            var blueprint = VfsShared.LoadBlueprint();
+            var animeThemesDirs = VfsShared.GetNormalizedAnimeThemesDirectories(videoService);
+            bool modified = false;
+
+            // Determines whether an existing blueprint file entry represents an AnimeThemes link owned by this update
+            bool IsOwnedThemeFile(VfsBlueprintFile file, BlueprintThemeUpdate update)
+            {
+                if (!VfsShared.IsAnimeThemesSourcePath(file.Source, animeThemesDirs))
+                    return false;
+
+                string fileName = update.IsMoviePath ? Path.GetFileName(file.Name.ToForwardSlashes()) : file.Name;
+                return (!update.IsMoviePath || file.Name.ToForwardSlashes().StartsWith("Shorts/", StringComparison.OrdinalIgnoreCase)) && MatchesOwnedPrefix(fileName, update.IsFiltered, update.AllowedPrefixes);
+            }
+
+            foreach (var update in updates)
+            {
+                if (!blueprint.TryGetValue(update.VfsRootDir, out var rootDict) || !rootDict.TryGetValue(update.PrimarySeriesId, out var seriesEntry))
+                    continue;
+
+                var seasons = seriesEntry.Seasons.ToList();
+                int seasonIndex = seasons.FindIndex(season => string.Equals(season.Name, update.SeasonName, StringComparison.OrdinalIgnoreCase));
+                if (seasonIndex < 0 && update.IsMoviePath)
+                    continue;
+
+                var existingFiles = seasonIndex >= 0 ? seasons[seasonIndex].Files.ToList() : [];
+                var updatedFiles = existingFiles.Where(file => !IsOwnedThemeFile(file, update)).ToList();
+                updatedFiles.AddRange(update.Files);
+                var sortedFiles = updatedFiles.DistinctBy(static file => (file.Name, file.Source)).OrderBy(static file => file.Name, StringComparer.OrdinalIgnoreCase).ToList();
+
+                if (seasonIndex >= 0)
+                {
+                    if (existingFiles.Count == sortedFiles.Count && existingFiles.ToHashSet().SetEquals(sortedFiles))
+                        continue;
+
+                    if (sortedFiles.Count == 0 && !update.IsMoviePath)
+                        seasons.RemoveAt(seasonIndex);
+                    else
+                        seasons[seasonIndex] = seasons[seasonIndex] with { Files = sortedFiles };
+                }
+                else if (sortedFiles.Count > 0)
+                    seasons.Add(new VfsBlueprintSeason(update.SeasonName, PlexConstants.SeasonCredits, sortedFiles));
+                else
+                    continue;
+
+                rootDict[update.PrimarySeriesId] = seriesEntry with { Seasons = seasons };
+                modified = true;
+            }
+
+            if (modified)
+                VfsShared.SaveBlueprint(blueprint);
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception, "AnimeThemes VFS: Failed to sync updated theme entries into VFS blueprint");
+        }
+    }
+
+    /// <summary>Determines whether a theme filename belongs to the override prefixes owned by the current run.</summary>
+    /// <param name="fileName">The theme filename without directory path.</param>
+    /// <param name="isFiltered">Whether the run is scoped to a subset of series in the override group.</param>
+    /// <param name="allowedPrefixes">Override prefixes owned by the run (<c>null</c> represents the primary unprefixed series).</param>
+    /// <returns><c>true</c> if the filename is owned by the current run; otherwise, <c>false</c>.</returns>
+    private static bool MatchesOwnedPrefix(string fileName, bool isFiltered, HashSet<string?> allowedPrefixes) =>
+        !isFiltered
+        || (
+            AnimeThemesHelper.OverrideThemeFileRegex().IsMatch(fileName) ? allowedPrefixes.Any(prefix => prefix != null && fileName.StartsWith(prefix, StringComparison.Ordinal)) : allowedPrefixes.Contains(null)
+        );
 
     #endregion
 }

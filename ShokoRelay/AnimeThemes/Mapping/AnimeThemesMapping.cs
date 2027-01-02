@@ -286,10 +286,10 @@ public partial class AnimeThemesMapping(
         }
     }
 
-    /// <summary>Resolves metadata and appends newly downloaded theme entries to the mapping CSV file.</summary>
+    /// <summary>Resolves metadata, appends newly downloaded theme entries to the mapping CSV, self-heals stuck entries, and applies VFS links for affected Shoko series.</summary>
     /// <param name="newFiles">Collection of relative file paths and filenames to map.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>Count of new mapping entries successfully written.</returns>
+    /// <returns>Count of new and self-healed mapping entries successfully written.</returns>
     public async Task<int> AppendEntriesToMappingFileAsync(IReadOnlyCollection<(string FilePath, string FileName)> newFiles, CancellationToken cancellationToken = default)
     {
         if (newFiles.Count == 0)
@@ -338,50 +338,73 @@ public partial class AnimeThemesMapping(
             }
         }
 
-        if (resolvedEntries.Count == 0)
-            return await HealMissingAniDbIdsAsync(cancellationToken).ConfigureAwait(false);
-
         int addedCount = 0;
-        await VfsShared.VfsLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        var affectedAniDbIds = new HashSet<int>();
+        if (resolvedEntries.Count > 0)
         {
-            var (latestComments, entries) = await ReadMappingFileAsync(mapPath, cancellationToken).ConfigureAwait(false);
-            var existingByPath = entries.ToDictionary(entry => entry.FilePath, StringComparer.OrdinalIgnoreCase);
-
-            foreach (var entry in resolvedEntries)
+            await VfsShared.VfsLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                if (existingByPath.TryGetValue(entry.FilePath, out var existingEntry))
+                var (latestComments, entries) = await ReadMappingFileAsync(mapPath, cancellationToken).ConfigureAwait(false);
+                var existingByPath = entries.ToDictionary(entry => entry.FilePath, StringComparer.OrdinalIgnoreCase);
+
+                foreach (var entry in resolvedEntries)
                 {
-                    if (existingEntry.AniDbId > 0)
-                        continue;
-                    entries.Remove(existingEntry);
+                    if (existingByPath.TryGetValue(entry.FilePath, out var existingEntry))
+                    {
+                        if (existingEntry.AniDbId > 0)
+                            continue;
+                        entries.Remove(existingEntry);
+                    }
+
+                    entries.Add(entry);
+                    existingByPath[entry.FilePath] = entry;
+                    addedCount++;
+                    if (entry.AniDbId > 0)
+                        affectedAniDbIds.Add(entry.AniDbId);
                 }
 
-                entries.Add(entry);
-                existingByPath[entry.FilePath] = entry;
-                addedCount++;
+                if (addedCount > 0)
+                {
+                    await SaveMappingFileAsync(mapPath, latestComments, entries, cancellationToken).ConfigureAwait(false);
+                    logger.LogInformation("AnimeThemes Map: Appended {Count} new entries to mapping file.", addedCount);
+                }
             }
-
-            if (addedCount > 0)
+            finally
             {
-                await SaveMappingFileAsync(mapPath, latestComments, entries, cancellationToken).ConfigureAwait(false);
-                logger.LogInformation("AnimeThemes Map: Appended {Count} new entries to mapping file.", addedCount);
+                VfsShared.VfsLock.Release();
             }
         }
-        finally
+
+        var skippedHealPaths = resolvedEntries.Where(static entry => entry.AniDbId <= 0).Select(static entry => entry.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var healedAniDbIds = await HealMissingAniDbIdsAsync(cancellationToken, holdsVfsLock: false, skippedHealPaths).ConfigureAwait(false);
+        foreach (int healedAniDbId in healedAniDbIds)
+            affectedAniDbIds.Add(healedAniDbId);
+
+        // Apply VFS links and update webm_animethemes.cache for newly mapped or healed Shoko series so they appear immediately in the Player
+        var refreshSeriesIds = affectedAniDbIds.Select(anidbId => metadataService.GetShokoSeriesByAnidbID(anidbId)?.LocalID).OfType<int>().Distinct().ToList();
+        if (refreshSeriesIds.Count > 0)
         {
-            VfsShared.VfsLock.Release();
+            await VfsShared.VfsLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                await ApplyMappingAsync(refreshSeriesIds, CancellationToken.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                VfsShared.VfsLock.Release();
+            }
         }
 
-        int healedCount = await HealMissingAniDbIdsAsync(cancellationToken).ConfigureAwait(false);
-        return addedCount + healedCount;
+        return addedCount + healedAniDbIds.Count;
     }
 
-    /// <summary>Re-queries GraphQL metadata for any mapping entries stuck with <c>AniDbId &lt;= 0</c> and atomically updates the CSV when new IDs are found.</summary>
+    /// <summary>Re-queries GraphQL metadata for mapping entries stuck with <c>AniDbId &lt;= 0</c>, updates the CSV atomically, and returns the repaired AniDB IDs.</summary>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <param name="holdsVfsLock">When <c>true</c>, assumes the caller already holds <see cref="VfsShared.VfsLock"/>.</param>
-    /// <returns>The count of entries repaired with a valid AniDB ID.</returns>
-    public async Task<int> HealMissingAniDbIdsAsync(CancellationToken cancellationToken = default, bool holdsVfsLock = false)
+    /// <param name="skipPaths">Optional set of relative paths already queried in the current run to avoid duplicate API requests.</param>
+    /// <returns>A list of AniDB IDs for each repaired entry.</returns>
+    private async Task<List<int>> HealMissingAniDbIdsAsync(CancellationToken cancellationToken = default, bool holdsVfsLock = false, IReadOnlySet<string>? skipPaths = null)
     {
         string mapPath = Path.Combine(configProvider.ConfigDirectory, ShokoRelayConstants.FileAtMapping);
         List<AnimeThemesMappingEntry> missingEntries;
@@ -391,7 +414,7 @@ public partial class AnimeThemesMapping(
         try
         {
             var (_, initialEntries) = await ReadMappingFileAsync(mapPath, cancellationToken).ConfigureAwait(false);
-            missingEntries = [.. initialEntries.Where(static entry => entry.AniDbId <= 0)];
+            missingEntries = [.. initialEntries.Where(entry => entry.AniDbId <= 0 && (skipPaths == null || !skipPaths.Contains(entry.FilePath)))];
         }
         finally
         {
@@ -400,7 +423,7 @@ public partial class AnimeThemesMapping(
         }
 
         if (missingEntries.Count == 0)
-            return 0;
+            return [];
 
         var healedByPath = new Dictionary<string, AnimeThemesMappingEntry>(StringComparer.OrdinalIgnoreCase);
         foreach (var staleEntry in missingEntries)
@@ -423,8 +446,9 @@ public partial class AnimeThemesMapping(
         }
 
         if (healedByPath.Count == 0)
-            return 0;
+            return [];
 
+        var healedAniDbIds = new List<int>();
         if (!holdsVfsLock)
             await VfsShared.VfsLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -436,6 +460,7 @@ public partial class AnimeThemesMapping(
                 if (entries[entryIndex].AniDbId <= 0 && healedByPath.TryGetValue(entries[entryIndex].FilePath, out var healedEntry))
                 {
                     entries[entryIndex] = healedEntry;
+                    healedAniDbIds.Add(healedEntry.AniDbId);
                     healedCount++;
                     logger.LogInformation(
                         "AnimeThemes Map: Self-healed missing AniDB ID for '{Path}' -> VideoID: {VideoId}, AniDB ID: {AnidbId}",
@@ -448,7 +473,7 @@ public partial class AnimeThemesMapping(
             if (healedCount > 0)
                 await SaveMappingFileAsync(mapPath, latestComments, entries, cancellationToken).ConfigureAwait(false);
 
-            return healedCount;
+            return healedAniDbIds;
         }
         finally
         {

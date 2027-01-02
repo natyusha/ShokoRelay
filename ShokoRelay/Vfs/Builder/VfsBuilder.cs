@@ -704,10 +704,7 @@ public partial class VfsBuilder(IMetadataService metadataService, VfsAssetLinker
                             if (fileSystem.GetStat(file, followSymbolicLinks: false) is SymbolicLinkStat symlinkStat)
                             {
                                 // Allow AnimeThemesMapping to manage its own files
-                                if (
-                                    symlinkStat.Target?.Contains(themeRootName, StringComparison.OrdinalIgnoreCase) == true
-                                    || (absoluteThemeRoot != null && fileSystem.ResolveSymbolicLink(file) is { } resolvedTarget && VfsShared.IsPathUnderDirectory(resolvedTarget, absoluteThemeRoot))
-                                )
+                                if (VfsShared.IsAnimeThemesSymlinkTarget(file, symlinkStat.Target, fileSystem, themeRootName, absoluteThemeRoot))
                                     continue;
 
                                 if (symlinkStat.IsDirectoryLink == true)

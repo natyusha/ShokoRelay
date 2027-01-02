@@ -338,6 +338,33 @@ internal static partial class VfsShared
     public static List<string> GetAnimeThemesDirectories(IVideoService videoService, bool onlyVfsEnabled = false, bool requireExists = false, IFileSystem? fileSystem = null, RelayConfig? settings = null) =>
         GetRootedOrPerRootDirectories(ResolveAnimeThemesAbsolutePath(settings), ResolveAnimeThemesFolderName(settings), videoService, onlyVfsEnabled, requireExists, fileSystem);
 
+    /// <summary>Returns active AnimeThemes root directories normalized as full paths with a trailing directory separator for prefix matching.</summary>
+    /// <param name="videoService">Shoko video service.</param>
+    /// <returns>A list of normalized AnimeThemes directory prefixes.</returns>
+    public static List<string> GetNormalizedAnimeThemesDirectories(IVideoService videoService) =>
+        [.. GetAnimeThemesDirectories(videoService, onlyVfsEnabled: true).Select(static directory => EnsureTrailingSeparator(Path.GetFullPath(directory)))];
+
+    /// <summary>Determines whether a rooted file source path originates under any normalized AnimeThemes directory.</summary>
+    /// <param name="source">The source path to inspect.</param>
+    /// <param name="normalizedThemeDirs">Normalized directory prefixes from <see cref="GetNormalizedAnimeThemesDirectories"/>.</param>
+    /// <returns><c>true</c> if <paramref name="source"/> is rooted inside an AnimeThemes directory; otherwise, <c>false</c>.</returns>
+    public static bool IsAnimeThemesSourcePath(string? source, IReadOnlyList<string> normalizedThemeDirs) =>
+        !string.IsNullOrEmpty(source) && Path.IsPathRooted(source) && normalizedThemeDirs.Any(themeDir => Path.GetFullPath(source).StartsWith(themeDir, PathComparison));
+
+    /// <summary>Determines whether a symbolic link target belongs to the configured AnimeThemes repository.</summary>
+    /// <param name="filePath">The symbolic link path on disk.</param>
+    /// <param name="linkTarget">The raw symbolic link target string, or <c>null</c> if not a symbolic link.</param>
+    /// <param name="fileSystem">Shoko file system service used to resolve targets against an absolute AnimeThemes root.</param>
+    /// <param name="themeRootName">The configured AnimeThemes folder name.</param>
+    /// <param name="absoluteThemeRoot">The configured absolute AnimeThemes directory path, or <c>null</c>.</param>
+    /// <returns><c>true</c> if the symlink points into the AnimeThemes repository; otherwise, <c>false</c>.</returns>
+    public static bool IsAnimeThemesSymlinkTarget(string filePath, string? linkTarget, IFileSystem fileSystem, string themeRootName, string? absoluteThemeRoot) =>
+        linkTarget != null
+        && (
+            linkTarget.Contains(themeRootName, StringComparison.OrdinalIgnoreCase)
+            || (absoluteThemeRoot != null && fileSystem.ResolveSymbolicLink(filePath) is { } resolvedTarget && IsPathUnderDirectory(resolvedTarget, absoluteThemeRoot))
+        );
+
     /// <summary>Returns all active collection metadata directories across managed folders, or the single configured absolute directory when active.</summary>
     /// <param name="videoService">Shoko video service.</param>
     /// <param name="onlyVfsEnabled">When <c>true</c>, restricts per-root lookup to folders eligible for VFS generation.</param>

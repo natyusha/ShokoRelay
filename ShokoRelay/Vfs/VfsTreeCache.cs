@@ -188,10 +188,7 @@ public static class VfsTreeCache
                 );
             }
 
-            var animeThemesDirs = VfsShared
-                .GetAnimeThemesDirectories(videoService, onlyVfsEnabled: true)
-                .Select(static directory => Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar)
-                .ToList();
+            var animeThemesDirs = VfsShared.GetNormalizedAnimeThemesDirectories(videoService);
 
             // Detects movie subfolders containing local extra or attachment files rather than purely Shoko extras or AnimeThemes .webm files
             List<string> ResolveLocalMovieSubfolders(IEnumerable<VfsBlueprintFile> files)
@@ -211,11 +208,7 @@ public static class VfsTreeCache
 
                     bool isAttach = subFolderName.EndsWith("_attach", StringComparison.OrdinalIgnoreCase);
                     bool isShokoExtra = VfsHelper.ShokoExtraFilePrefixRegex().IsMatch(innerName);
-                    bool isAnimeTheme =
-                        string.Equals(subFolderName, "Shorts", StringComparison.OrdinalIgnoreCase)
-                        && !string.IsNullOrEmpty(file.Source)
-                        && Path.IsPathRooted(file.Source)
-                        && animeThemesDirs.Any(themeDir => Path.GetFullPath(file.Source).StartsWith(themeDir, VfsShared.PathComparison));
+                    bool isAnimeTheme = string.Equals(subFolderName, "Shorts", StringComparison.OrdinalIgnoreCase) && VfsShared.IsAnimeThemesSourcePath(file.Source, animeThemesDirs);
 
                     if (isAttach || (!isShokoExtra && !isAnimeTheme))
                         localSubfolders.Add(subFolderName);
